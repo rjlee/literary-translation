@@ -73,7 +73,7 @@ class Harness:
                         ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
         bin_dir = self.sandbox / "bin"
         bin_dir.mkdir()
-        # scores.py is a symlink in bin/ — copy the real file
+        # phases invoke scores.py as a script; the sandbox gets a plain copy
         shutil.copyfile(REPO / "literary_translation" / "scores.py", bin_dir / "scores.py")
         for f in ("judge-stress.sh", "stampcheck.py"):
             src = REPO / "bin" / f
