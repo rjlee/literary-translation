@@ -218,6 +218,13 @@ def run(ctx, args):
     if note:
         print(f"run: {note}")
 
+    # -- idiom audit -----------------------------------------------------------
+    # Before the critic list: every finding becomes an entry the critic cannot
+    # drop, and publish refuses until each is closed or pinned.
+    rc = run_nested(ctx, "idiom-audit", [winner])
+    if rc != 0:
+        stop(f"idiom-audit failed for {winner}", rc)
+
     # -- critique --------------------------------------------------------------
     rc = run_nested(ctx, "critique", [winner])
     if rc != 0:

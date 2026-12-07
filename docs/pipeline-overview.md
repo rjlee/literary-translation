@@ -147,7 +147,8 @@ below the diagram.
                                         |
                                         v
    ======================= FINALISE =======================
-   critique ──> (hand edits) ──> polish (regression, 1 auto-repair) ──> publish (3 gates)
+   idiom-audit (calibrated) ──> critique ──> polish (regression, 1 auto-repair)
+                                            ──> publish (4 gates)
                                         |
                                         v
                               09_final/target.md
@@ -168,7 +169,8 @@ texts/<slug>/
   06_qa/                      questions-quality.md, rulings-uncited.md, terms.txt,
                               source-sentences.md, factqa/, mutants/, backtranslation.md,
                               rulings-publish.md (waived rulings)
-  07_fixes/                   critique.md, _hot/ (gate repair state)
+  07_fixes/                   critique.md, _hot/ (gate repair state),
+                              idiom/ (audit.md, dispositions.md, calib.md)
   08_shadow/                  independent.md (shadow's re-translation), model.txt,
                               shadow-diff.md + dispositions.md (the consensus diffs, and the person's sign-off per diff)
   09_final/                   target.md (published), target-unpolished.md, foreword.md, tokens-allow.txt
@@ -197,7 +199,7 @@ alignment coverage verdicts, the calibration verdicts and the pairwise verdicts.
 These are the files `pick` reads to decide the winner; they are always re-checked
 against the candidate that was judged before they are trusted.
 
-The phase order above is the operational order. The usage line groups the 45 phases
+The phase order above is the operational order. The usage line groups the 46 phases
 into nine groups, which is how the toolchain is laid out; the group boundaries are
 not hard gates — phases may be run individually, and `prep`/`rank`/`publish` are
 the choreography wrappers that resume where a run stopped.
@@ -251,7 +253,7 @@ plumbing end to end. It is not a certification. See Part 6.
 
 ## Part 4 — The pipeline in order
 
-The 45 phases, grouped the way the usage line groups them. Phases may be run
+The 46 phases, grouped the way the usage line groups them. Phases may be run
 individually; `prep`, `rank`, `publish` and `run` are choreography wrappers that
 resume where the run stopped. Each entry notes the phase's purpose, what it
 actually does, and the important parts.
@@ -259,7 +261,8 @@ actually does, and the important parts.
 ### 4.0 Orchestrate
 
 **`run`** — the one-command, end-to-end pipeline: prep → sweep → canary → produce
-→ gate/mutate → rank → critique → polish, then shadow → publish with `--publish`.
+→ gate/mutate → rank → idiom-audit → critique → polish, then shadow → publish with
+`--publish`.
 Human sign-offs are auto-approved through the real content-addressed machinery
 (`APPROVALS.tsv`, note `auto (e2e)`, lapsing on edit), while every deterministic
 gate — contradiction checks, calibration, gate/pick, critique, polish and
@@ -291,17 +294,23 @@ first artefact that needs a person.
 text is, and the two inventories the rest of the pipeline draws on — the reader-gap list
 (the places the English reader will be left to understand without the original) and the
 marked-feature inventory (gender, honorifics, accent spelling, anything the brief must
-say must survive). The digest is the only place these live; the qlist's coverage rule
-reads it. The brief chains off digest automatically.
+say must survive), and Appendix C, the idiom inventory: one row per idiom, fixed
+collocation or unit of wordplay, with the word-for-word rendering and the calque to
+avoid. The digest is the only place these live; the qlist's coverage rule reads it. The
+brief chains off digest automatically.
 
 **`brief`** — drafts `02_brief/brief.md`. This is the contract: 20-35 numbered `[Rn]`
 decisions, one per contested choice the translator must settle (the ruling list);
 reader-bridge MARK rows (the places the English reader is left to infer — each row
 carries an `INFER:` what the reader must still understand); and a tabled-or-none
 inventory of licensed departures (the deliberate non-faithful choices, each with a why).
-The brief model reads only the source and the two digests. A present `00_source/audience.md`
-(the pinned reader expectation) is attached and must be pinned by a numbered Audience
-decision — `check-audience` enforces it at prep time.
+The brief also carries an `## Idiom decisions` table: one decision per Appendix C row,
+marked PIN (this exact rendering), FREE (any natural rendering, provided the calque is
+avoided) or LICENSE (a deliberate departure, with its reason). `check-brief --idiom-inventory`
+fails when a digest row has no decision, and a PIN joins the binding term list so every
+candidate is held to it. The brief model reads only the source and the two digests. A
+present `00_source/audience.md` (the pinned reader expectation) is attached and must be
+pinned by a numbered Audience decision — `check-audience` enforces it at prep time.
 
 **`glossary`** — drafts `03_glossary/binding.md`: 10-20 binding items, each traceable
 to a ruling. "Binding" means the French term and its pinned English rendering have to
@@ -457,6 +466,18 @@ time. Freshness is per candidate, not wholesale.
 
 ### 4.8 Finalise
 
+**`idiom-audit`**: the calibrated idiomaticity gate, run on the winner before
+`critique`. Each independent judge (panel models, never the critic; at least two are
+required) first audits two fixtures with planted faults and must find them without
+inventing findings. A judge that cannot demonstrate recall and precision is dropped
+rather than trusted. The surviving judges then audit the candidate text for places where
+the English is stiff or a calque of the source, and their findings are unioned into
+`07_fixes/idiom/audit.md` (a judge that finds nothing must say `NO-ISSUES`; a truncated
+judge is refused). `critique` turns every surviving finding into a numbered polish entry
+tagged with its audit id; publish refuses while any finding is OPEN. The audit is
+advisory in direction only: it never rewrites prose, it feeds the normal critique →
+polish path.
+
 **`critique`** — drafts the winner's critique: voice, flow, rhythm and content, missed source conventions and the UCP inventory, into `07_fixes/critique.md`. The critique is approved before polish runs; polish reads the approved critique and re-drafts the staged `-P`.
 
 **`polish`** — re-verifies the staged candidate (`05_pass2/<alias>-P.md`): the
@@ -469,19 +490,21 @@ approval), 2 failed (publish refuses).
 
 **`foreword`** — drafts `09_final/foreword.md`, the translator's note, published with the target. The check requires every quote in the foreword to be present in the published text.
 
-**`publish`** — the final gate. Re-runs the fact-QA regression, then three
-publication gates — all three must pass:
+**`publish`** — the final gate. Re-runs the fact-QA regression, then four
+publication gates — all four must pass:
 1. the **protected-token diff** vs the previous target: does this target lose any
    protected term, number or italic emphasis? (Deliberate losses go in
    `09_final/tokens-allow.txt`, which must be approved.)
 2. the **reader probe** (`read --gate` — every source fact question is answered
    from the target alone; a missing answer fails publish),
 3. the **shadow consensus** (every DIFF dispositioned in
-   `08_shadow/dispositions.md`).
+   `08_shadow/dispositions.md`),
+4. the **idiom gate** (every calibrated audit finding is closed by a polish entry or
+   ruled by an approved pin; a missing, stale or OPEN audit refuses).
 
 A refusal leaves the previous target in place. A foreword approved before a late -P edit cannot send the reader after a phrase that is no longer there; the foreword is re-checked against the text being published.
 
-**`idiom-check`** — advisory idiomaticity spike: re-rates the critique's UNIDIOMATIC COLLOCATION phrases with a native-ear judge. Never gates; never changes an exit code.
+**`idiom-check`**: superseded by `idiom-audit`; kept only as an advisory second opinion. It re-rates the critique's UNIDIOMATIC COLLOCATION phrases with a native-ear judge and never gates.
 
 ### 4.9 Utility
 
@@ -509,7 +532,7 @@ Four mechanisms, none of them optional, keep a run honest:
 
 1. **Approvals** — `APPROVALS.tsv`, one row per approval, last row wins. Each row binds a file path to the sha of its bytes. Editing an approved file lapses the approval; `require_approved` refuses with the exact shell message.
 2. **Dependency stamps** — `.deps/*.json` record what a phase consumed (inputs) and a hash of the artefact it produced. A stale stamp — an input changed since the phase ran — refuses the phase that reads it (or re-runs the phase that wrote it). The `dep-check` check is what `check`, `gate`, `pick` and `publish` all run. In plain terms: stamps say "this verdict was computed from these exact inputs", so a stale verdict can never masquerade as fresh.
-3. **Deterministic checks** — `scores.py` is the in-process deterministic check suite, wired through `checks.py`. The important ones: `check-brief`, `check-audience`, `check-questions`, `check-foreword`, `shadow-diff`, `rulings-check`, `inventions-check`, `policy-check`, `gate-status`, `calib-gate-failed`, `ruling-quoted`, `voice-consistency`, `tokens-diff`, `reader-gaps`, `verify`, `pick`, `flags`, `typeset` — all exit codes and outputs byte-pinned by `tests/test_scores.py`.
+3. **Deterministic checks** — `scores.py` is the in-process deterministic check suite, wired through `checks.py`. The important ones: `check-brief` (with `--idiom-inventory`), `check-audience`, `check-questions`, `check-foreword`, `shadow-diff`, `rulings-check`, `inventions-check`, `policy-check`, `gate-status`, `calib-gate-failed`, `ruling-quoted`, `voice-consistency`, `tokens-diff`, `reader-gaps`, `idiom-calib`, `idiom-merge`, `idiom-link`, `idiom-gate`, `verify`, `pick`, `flags`, `typeset` — all exit codes and outputs byte-pinned by `tests/test_scores.py`.
 4. **The run log** — `RUNLOG.tsv` (repo root) appends one row per model call: timestamp, model, prompt, output file, tokens, cost. It is the audit trail for the whole run.
 
 `check` is the compiled-in-one-command summary of all of this readiness evidence — the runbook's three shell one-liners — and is the required verification before `rank`.
@@ -518,7 +541,7 @@ Four mechanisms, none of them optional, keep a run honest:
 
 ## Part 6 — Two modes
 
-**Real mode** is the certification path: producers, judges, critics, the shadow and the reader are distinct families; the full gate and the three publication gates run; publish is only possible on a clean run.
+**Real mode** is the certification path: producers, judges, critics, the shadow and the reader are distinct families; the full gate and the four publication gates run; publish is only possible on a clean run.
 
 **Single-model mode** (`LT_SINGLE=1`) is one voice for producers and judges, family rules waived, publish refused. The point of single-model mode is to prove the plumbing end to end — from prep to polish — on a single voice. Everything: health, prep, sweep, canary, produce, rank, polish run; publish refuses unconditionally; every artefact, log line and stamp carries the single-model marker. **Nothing the pipeline produces under `LT_SINGLE=1` is a reviewed translation.** Do not treat it as one.
 

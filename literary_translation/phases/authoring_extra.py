@@ -128,6 +128,10 @@ def terms(ctx, args):
     approvals.require_approved(ctx, "03_glossary/binding.md")
     out = t / "06_qa" / "terms.txt"
     call.run(ctx, ctx.roster.utility, "terms", str(out), str(glos), str(brief))
+    # A PIN in the brief's idiom table is a fixed rendering. Append it to the
+    # term list mechanically: the model's term draft may skip a phrase, and a
+    # PIN nothing enforces is not a decision.
+    checks.run_scores("terms-add-pins", [str(brief), str(out)])
     deps.dep_record_required(ctx, "terms", str(glos), str(brief),
                             str(ctx.root / "prompts" / "terms.md"))
     print(f"terms draft in {t}/06_qa/terms.txt - review, then approve")

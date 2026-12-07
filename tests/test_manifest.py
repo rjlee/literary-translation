@@ -241,6 +241,29 @@ class TestNextStep(unittest.TestCase):
         self.assertIsNone(manifest.next_step(self.ctx))
 
 
+class TestIdiomAuditPhase(_Tmp):
+    """The calibrated idiom audit is a first-class phase, ordered before critique:
+    the critique appends its findings, and publish refuses until each is closed."""
+
+    def test_phase_is_registered_and_ordered_before_critique(self):
+        names = [p.name for p in manifest.PHASES]
+        self.assertIn("idiom-audit", names)
+        self.assertLess(names.index("idiom-audit"), names.index("critique"))
+
+    def test_phase_metadata(self):
+        p = next(p for p in manifest.PHASES if p.name == "idiom-audit")
+        self.assertEqual(p.group, "finalise")
+        self.assertEqual(p.args, "<alias>")
+        self.assertEqual(p.budget(self.ctx), "9")
+
+    def test_next_hint_points_at_critique(self):
+        self.assertIn("critique", manifest.next_hint_for(self.ctx, "idiom-audit"))
+
+    def test_idiom_check_is_marked_superseded(self):
+        p = next(p for p in manifest.PHASES if p.name == "idiom-check")
+        self.assertIn("SUPERSEDED", p.help_text)
+
+
 class TestRegistryManifestMatch(unittest.TestCase):
     def test_every_registered_phase_has_a_manifest_entry(self):
         registered = set(phase_names())

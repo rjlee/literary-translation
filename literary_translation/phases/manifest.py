@@ -120,6 +120,11 @@ def _budget_critique(ctx):
     return str((ctx.roster.critique_runs or 1) + 1)
 
 
+def _budget_idiom_audit(ctx):
+    # two calibrated fixtures + one target read per judge
+    return str(3 * (len(ctx.roster.judges) or 1))
+
+
 def _budget_polish(ctx):
     return "10"
 
@@ -168,6 +173,10 @@ def _hint_shadow(ctx):
 
 def _hint_critique(ctx):
     return "review 07_fixes/critique.md, then approve it"
+
+
+def _hint_idiom_audit(ctx):
+    return f"review 07_fixes/idiom/audit.md, then run: literary-translation {ctx.textslug} critique <alias>"
 
 
 def _hint_foreword(ctx):
@@ -311,6 +320,11 @@ PHASES = (
           help_text="reader test: source+brief -> questions; a non-producing model answers them",
           budget=_budget_read),
     # -- finalise ------------------------------------------------------------
+    Phase("idiom-audit", "finalise", "<alias>",
+          help_text="calibrated two-judge whole-text audit for stiff English and calques; "
+                    "writes 07_fixes/idiom/audit.md (publish requires it)",
+          next_hint=_hint_idiom_audit,
+          budget=_budget_idiom_audit),
     Phase("critique", "finalise", "<alias>",
           help_text="self-driven winner polish (critique)",
           next_hint=_hint_critique,
@@ -321,10 +335,10 @@ PHASES = (
           next_hint=_hint_polish,
           budget=_budget_polish),
     Phase("publish", "finalise", "<alias>",
-          help_text="re-run the regression and three publication gates",
+          help_text="re-run the regression and four publication gates",
           next_hint=_hint_publish),
     Phase("idiom-check", "finalise", "<alias>",
-          help_text="ADVISORY idiomaticity spike: re-rate the critique's UNIDIOMATIC COLLOCATION phrases with a native-ear judge; never gates (IDIOM_MODEL overrides the judge)"),
+          help_text="SUPERSEDED by idiom-audit: advisory re-rating of the critique's UNIDIOMATIC COLLOCATION phrases; never gates (kept for a second opinion)"),
     Phase("foreword", "finalise",
           help_text="drafts 09_final/foreword.md (the translator's note, published with the target)",
           next_hint=_hint_foreword,

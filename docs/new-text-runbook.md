@@ -6,11 +6,11 @@ phase reference is the CLI with no arguments (`literary-translation`).
 
 **One command instead of the whole order.** `literary-translation <slug> run`
 walks the same chain — prep → sweep → canary → produce → gate/mutate → rank →
-critique → polish, then shadow → publish with `--publish` — auto-approving each
+idiom-audit → critique → polish, then shadow → publish with `--publish` — auto-approving each
 human sign-off through the real approval machinery (recorded in `APPROVALS.tsv`
 with the note `auto (e2e)`, lapsing on edit) while every deterministic gate still
 runs. The default stops before publish and prints the publish command; `--publish`
-opts into publish's three gates; `--winner <alias>` asserts the winner when the
+opts into publish's four gates; `--winner <alias>` asserts the winner when the
 decision sheet ESCALATES (honoured only for a gate-PASS candidate). It is not a
 substitute for reviewing the artefacts — it is the same chain with the
 checkpoints machine-waived, so read the run summary and the artefacts before
@@ -210,7 +210,7 @@ What each gate is for, and what to look at:
 
 | Gate | Good looks like |
 |---|---|
-| `02_brief/brief.md` | 20-35 numbered `[Rn]` decisions, one per contested choice; every reader-bridge MARK row carries `INFER: what the reader must still understand`; licensed departures tabled with a why, or "Licensed inventions: none" |
+| `02_brief/brief.md` | 20-35 numbered `[Rn]` decisions, one per contested choice; every reader-bridge MARK row carries `INFER: what the reader must still understand`; licensed departures tabled with a why, or "Licensed inventions: none"; the `## Idiom decisions` table carries one PIN/FREE/LICENSE row per Appendix C row of every digest (a missing decision fails `check-brief --idiom-inventory`) |
 | `03_glossary/binding.md` | 10-20 binding items, each traceable to a ruling; the "not binding" tail leaves ordinary words alone |
 | `06_qa/terms.txt` | one term per line, exactly the spellings the binding pins; no line that a faithful candidate could not contain |
 | `03_glossary/inventions.md` (only if the brief invents names) | one row per item, sound and joke both accounted for; `inventions-check` decides publishability |
@@ -310,10 +310,33 @@ Two of three abstaining returns CONTESTED, never PASS.
 ```bash
 literary-translation <slug> produce          # pass1 + pass2 A/B per producer + baseline
 literary-translation <slug> rank             # gate (auto-fix) -> factqa -> pick
+literary-translation <slug> idiom-audit <alias>   # calibrated idiomaticity audit (runs before critique)
 literary-translation <slug> critique <alias>
 literary-translation <slug> polish <alias>
 literary-translation <slug> publish <alias>
 ```
+
+### The idiom audit is a gate, not a preference
+
+`idiom-audit` runs on the winner before `critique`. It is calibrated: each
+independent judge (panel models, never the critic; at least two are required) is
+first shown two fixtures with planted faults, and must find them without inventing
+findings. A judge that cannot demonstrate that is not trusted with the real text
+and is dropped from the audit; if too few survive, the phase refuses rather than
+publishing an uncalibrated opinion.
+
+The surviving judges then read the candidate for stiff or calque English, and
+their findings are unioned into `07_fixes/idiom/audit.md` with the calibration
+record in its header. `critique` must turn every finding into a numbered polish
+entry tagged with its audit id (`[audit: IDIOMnn]`), and `publish` refuses while
+any finding is OPEN, the audit is missing or stale, or the calibration record is
+absent. There is no hand-edit path: a real finding is fixed by reopening the
+critique → polish cycle (a `v1.1`), never by editing the prose.
+
+A clean audit says `NO-ISSUES`, and a judge that finds nothing must say exactly
+that; an empty output is treated as a truncated judge and refused. Calibration
+answers that arrive empty are also refused, so a silent model can never look like
+a pass.
 
 ### Before `rank`: verify, do not hope
 
@@ -365,9 +388,9 @@ text that is no longer the one `pick` will test.
 
 `mutate`/`calib` on the final candidate is optional when the canary calibration
 still matches the current questions; the canary's line says when to re-derive.
-`publish` re-runs the regression and the three publication gates (protected-token
-diff, reader probe with `--gate`, shadow consensus). A refusal leaves the previous
-target in place.
+`publish` re-runs the regression and the four publication gates (protected-token
+diff, reader probe with `--gate`, shadow consensus, idiom gate). A refusal leaves
+the previous target in place.
 
 One `publish` quirk worth knowing: `publish` checks the polish stamp twice — once
 before the fact-QA regression and once after the regression's adjudication writes

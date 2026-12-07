@@ -68,8 +68,10 @@ Notes on the phases that bind humans and models:
 - `critique <alias>` unions the independent critique runs and binds the list to
   the candidate it was approved against; `polish <alias>` runs the full
   regression (gate/align/fact-QA verdicts for the polished `-P`) and stages the
-  repaired text. `publish` re-runs the three publication gates and refuses
-  unverified targets.
+  repaired text. `idiom-audit <alias>` runs before `critique`: independent,
+  calibrated judges flag stiff/calque English, and every finding must be
+  closed by a polish entry or an approved pin before `publish` will run.
+  `publish` re-runs the four publication gates and refuses unverified targets.
 
 ## How you are invoked
 
@@ -118,9 +120,9 @@ Notes on the phases that bind humans and models:
    then `literary-translation <slug> rank`
    (gate → factqa → pick — one step, not three). This is the expensive
    stretch.
-8. **Finalise** — `literary-translation <slug> critique <alias>`,
-   `polish <alias>` (the full regression for the polished `-P`), and
-   `publish <alias>` (three publication gates).
+8. **Finalise** — `literary-translation <slug> idiom-audit <alias>`,
+   `critique <alias>`, `polish <alias>` (the full regression for the polished
+   `-P`), and `publish <alias>` (four publication gates).
 
 The exact command for each checkpoint is printed by the phase that stopped.
 The canonical order and every flag live in `docs/new-text-runbook.md`; the
@@ -130,12 +132,13 @@ decision sheet, gate semantics and fact-QA chain are in
 ### The `run` wrapper (auto-approve)
 
 `literary-translation <slug> run` walks the same chain — prep → sweep →
-canary → produce → gate + mutate → rank → critique → polish → foreword, then —
+canary → produce → gate + mutate → rank → idiom-audit → critique → polish →
+foreword, then —
 with `--publish` — the tokens-allow check → shadow → publish — auto-approving the human sign-offs through the real
 content-addressed machinery (`APPROVALS.tsv`, note `auto (e2e)`, lapsing on
 edit exactly like any other approval) while every deterministic gate still runs
 and any failure stops the run. The default stops before publish and prints the
-publish command; `--publish` opts into publish's three gates;
+publish command; `--publish` opts into publish's four gates;
 `--no-canary` skips the sharpness test; `--winner <alias>` asserts the winner
 when the decision sheet ESCALATES (honoured only for a gate-PASS candidate,
 refused when the sheet's AUTO-SELECT names a different one).
@@ -241,6 +244,6 @@ Bring up the console script for development with `pip install -e .` (see
 
 - `README.md` — setup, the harness-first operating path, the CLI, single-model mode, key semantics
 - `docs/new-text-runbook.md` — the operational order for a new text
-- `docs/pipeline-overview.md` — the approach and process, the 45 phases, the verification spine
+- `docs/pipeline-overview.md` — the approach and process, the 46 phases, the verification spine
 - `bin/judge-stress.sh` — live stress test for the fidelity gate (calls real engines; keep out of automated paths)
 - `literary_translation/scores.py` — the deterministic check suite in this repository; part of this repo, not a read-only import (edit with its golden tests updated in the same commit)

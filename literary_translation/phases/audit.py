@@ -18,6 +18,17 @@ def _slug(ctx):
     return ctx.textslug
 
 
+def _brief_check_args(t):
+    """check-brief argv including every digest that exists, so the idiom
+    inventory is cross-checked when the digest prompt carries Appendix C."""
+    args = [str(t / "02_brief" / "brief.md")]
+    for name in ("digest-1.md", "digest-2.md", "big-pickle.md", "deepseek.md"):
+        p = t / "01_digest" / name
+        if p.is_file():
+            args += ["--idiom-inventory", str(p)]
+    return args
+
+
 PREP_STEPS = (
     # The authoring choreography: (phase, artefact it must leave behind).
     # "rulings" is the last step and has no artefact. An existing artefact
@@ -39,7 +50,7 @@ REQUIRED_PROMPTS = (
     "qlist judge-fidelity judge-pair judge-core align mutate factqa-questions "
     "factqa-answer factqa-compare factqa-source-agree backtranslate shadow ping "
     "fix-gate critique fix-polish polish-review reader-questions reader-probe "
-    "idiom-check foreword"
+    "idiom-check idiom-audit foreword"
 )
 
 
@@ -730,7 +741,7 @@ def prep(ctx, args):
         out = t / out_rel if out_rel else None
         if out is not None and out.is_file():
             if step == "digest":
-                if checks.run_scores("check-brief", [str(t / "02_brief" / "brief.md")]) != 0:
+                if checks.run_scores("check-brief", _brief_check_args(t)) != 0:
                     print("prep: existing 02_brief/brief.md fails check-brief; fix it, then re-run prep", file=sys.stderr)
                     raise SystemExit(1)
             print(f"prep: {step} done ({out.name})")
@@ -795,7 +806,7 @@ def sweep(ctx, args):
     brief = t / "02_brief" / "brief.md"
     if brief.is_file():
         checked += 1
-        run_check("brief decisions are numbered", "check-brief", [str(brief)])
+        run_check("brief decisions are numbered", "check-brief", _brief_check_args(t))
         aud = t / "00_source" / "audience.md"
         if aud.is_file():
             checked += 1

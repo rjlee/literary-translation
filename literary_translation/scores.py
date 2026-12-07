@@ -3255,6 +3255,663 @@ def cmd_ruling_quoted(argv):
     return 1
 
 
+# ---------- idiom inventory and brief decisions ----------
+
+IDIOM_AUDIT_LINE_RE = re.compile(r"^IDIOM(\d+)\s*\|(.*)$", re.I)
+IDIOM_AUDIT_ROW_RE = re.compile(
+    r"^IDIOM(\d+)\s*\|\s*(.+?)\s*\|\s*(.+?)\s*\|\s*(STIFF|CALQUE)\s*"
+    r"\|\s*(.*?)\s*\|\s*(.*?)\s*$", re.I)
+IDIOM_TAG_RE = re.compile(r"\[audit:\s*IDIOM(\d+)\]", re.I)
+IDIOM_INVENTORY_RE = re.compile(
+    r"^\s*FR:\s*(?P<fr>.+?)\s*\|\s*LITERAL:\s*(?P<literal>.*?)\s*"
+    r"\|\s*TRAP:\s*(?P<trap>.*?)\s*\|\s*KIND:\s*(?P<kind>.*?)\s*$", re.I)
+IDIOM_KEY_RE = re.compile(r"^K(\d+)\s*\|\s*(FAULT|CONTROL)\s*\|\s*(.*)$", re.I)
+IDIOM_DISP_RE = re.compile(r"^IDIOM(\d+)\s*\|\s*(FIXED|RULED|OPEN)\s*\|\s*(.*)$", re.I)
+
+
+def _idiom_norm(s):
+    """Fold an idiom snippet for matching: typography, case, guillemets, space."""
+    s = _norm_quote(s or "")
+    return re.sub(r"\s+", " ", s).strip(" \t\u00ab\u00bb\"'").strip().lower()
+
+
+def _idiom_match(a, b):
+    """True when one normalised idiom span contains the other as whole words.
+
+    A minimum length keeps a two-letter function word from matching everything;
+    containment lets a brief decide the digest's longer sentence with the shorter
+    idiom that carries it.
+    """
+    na, nb = _idiom_norm(a), _idiom_norm(b)
+    if len(na) < 6 or len(nb) < 6:
+        return False
+    for needle, hay in ((na, nb), (nb, na)):
+        if re.search(r"(?<!\w)" + re.escape(needle) + r"(?!\w)", hay):
+            return True
+    return False
+
+
+def parse_idiom_inventory(path):
+    """Appendix C rows from a digest: [(fr, literal, trap, kind)]."""
+    rows = []
+    for line in read(path).splitlines():
+        m = IDIOM_INVENTORY_RE.match(line.strip())
+        if m:
+            rows.append((m.group("fr").strip(), m.group("literal").strip(),
+                         m.group("trap").strip(), m.group("kind").strip()))
+    return rows
+
+
+def parse_idiom_decisions(brief):
+    """Rows of the brief's '## Idiom decisions' table: [(fr, decision, en, note)].
+
+    None when the section is absent, so a legacy brief stays distinguishable
+    from a present-but-empty table, which is a fault.
+    """
+    text = read(brief)
+    m = re.search(r"^##\s+Idiom decisions\s*$", text, re.I | re.M)
+    if not m:
+        return None
+    rest = text[m.end():]
+    nxt = re.search(r"^##\s+", rest, re.M)
+    if nxt:
+        rest = rest[:nxt.start()]
+    rows = []
+    for line in rest.splitlines():
+        t = line.strip()
+        if not t.startswith("|"):
+            continue
+        cells = [c.strip() for c in t.strip("|").split("|")]
+        if len(cells) < 4:
+            continue
+        if re.fullmatch(r":?-{2,}:?", cells[0]) or cells[0].upper() == "FR":
+            continue
+        rows.append((cells[0], cells[1], cells[2], cells[3]))
+    return rows
+
+
+def _brief_invention_rows(brief):
+    """The licensed-inventions table rows, one text blob per row."""
+    rows = []
+    in_table = False
+    for line in read(brief).splitlines():
+        t = line.strip()
+        if t.startswith("|") and re.search(r"LICENSED\s+ENGLISH", t, re.I):
+            in_table = True
+            continue
+        if in_table:
+            if not t.startswith("|"):
+                break
+            cells = [c.strip() for c in t.strip("|").split("|")]
+            if not cells or all(re.fullmatch(r":?-{2,}:?", c) for c in cells):
+                continue
+            rows.append(" | ".join(cells))
+    return rows
+
+
+def parse_idiom_audit(path):
+    """Findings from an audit judge or an audit file: [(n, span, source, verdict, reason, direction)].
+
+    A malformed IDIOM line is an error, not a silently dropped finding. Other
+    lines (a model's preamble) are ignored: the format is what the row carries.
+    """
+    rows, errs = [], []
+    for line in read(path).splitlines():
+        t = line.strip()
+        if not t.upper().startswith("IDIOM"):
+            continue
+        if t.upper() == "NO-ISSUES":
+            continue
+        m = IDIOM_AUDIT_ROW_RE.match(t)
+        if not m:
+            errs.append(f"{os.path.basename(path)}: malformed audit line: {t[:90]!r}")
+            continue
+        rows.append((int(m.group(1)), m.group(2).strip(), m.group(3).strip(),
+                     m.group(4).upper(), m.group(5).strip(), m.group(6).strip()))
+    nums = [r[0] for r in rows]
+    if len(set(nums)) != len(nums):
+        errs.append(f"{os.path.basename(path)}: duplicate IDIOM id(s): {nums}")
+    return rows, errs
+
+
+def parse_idiom_key(path):
+    """Calibration key rows: [(kind, span)] with kind FAULT or CONTROL."""
+    rows = []
+    for line in read(path).splitlines():
+        m = IDIOM_KEY_RE.match(line.strip())
+        if m:
+            rows.append((m.group(2).upper(), m.group(3).strip()))
+    return rows
+
+
+def parse_idiom_dispositions(path):
+    """[(n, status, target)] from a dispositions file, or (None, errors)."""
+    rows, errs = [], []
+    for line in read(path).splitlines():
+        t = line.strip()
+        if not t or t.startswith("#"):
+            continue
+        m = IDIOM_DISP_RE.match(t)
+        if not m:
+            errs.append(f"{os.path.basename(path)}: malformed disposition: {t[:90]!r}")
+            continue
+        rows.append((int(m.group(1)), m.group(2).upper(), (m.group(3) or "").strip()))
+    return rows, errs
+
+
+def _idiom_audit_span_ok(span, target):
+    """True when the verbatim English span occurs in the target.
+
+    Typography and emphasis are presentation; the words are the claim.
+    """
+    nspan = _idiom_norm(span)
+    ntarget = _idiom_norm(target)
+    if len(nspan) < 3 or not ntarget:
+        return False
+    return bool(re.search(r"(?<!\w)" + re.escape(nspan) + r"(?!\w)", ntarget))
+
+
+def _idiom_pin_lines(brief):
+    """Numbered [Rn] rulings that pin an English rendering, with the literal.
+
+    Polarity is the same idea as a QG pin: a quote introduced by a negative
+    marker ("never", "avoid", "rather than") is the form to avoid, not a pin.
+    A pin needs a positive governing verb, so a ruling that merely quotes a bad
+    rendering cannot certify it. Polarity is read from the nearest marker, so
+    'never use X; write Y' pins Y and forbids X.
+    """
+    polarity = re.compile(
+        r"\b(never|avoid|do not|don't|not|rather than|instead of|no"
+        r"|keep|keeps|use|uses|render|renders|rendered as|write|writes|spell|spells"
+        r"|call|calls|say|says|must|exactly|stays|retained|preserve|pinned|fixed)\b", re.I)
+    negative = {"never", "avoid", "do not", "don't", "not", "rather than",
+                "instead of", "no"}
+    # A negative construction governs the quote even when a positive verb sits
+    # inside it ("never use X"), so read the nearest clause and let a negative
+    # marker within a short window win. A semicolon starts a new decision:
+    # "never use X; write Y" forbids X and pins Y.
+    neg_near = re.compile(
+        r"\b(?:never|avoid|do not|don't|not|rather than|instead of|no)\b[^.;]{0,25}$",
+        re.I)
+    out = []
+    for rid, line, waived in ruling_ids(brief):
+        if waived:
+            continue
+        for m in QUOTED_LITERAL_RE.finditer(line):
+            lit = (m.group(1) or m.group(2) or "").strip()
+            if not lit:
+                continue
+            before = line[max(0, m.start() - 100):m.start()]
+            clause = re.split(r"[.;]", before)[-1]
+            if neg_near.search(clause):
+                continue
+            marks = list(polarity.finditer(clause))
+            if not marks or marks[-1].group(1).lower() in negative:
+                continue
+            out.append((rid, lit))
+    return out
+
+
+def _critique_entries_with_numbers(path):
+    """[(pn, category, body)] for every P entry, keeping the number."""
+    out = []
+    for line in read(path).splitlines():
+        m = re.match(r"^P(\d+)\s*\|\s*([^|]+?)\s*\|\s*(.*)$", line.strip())
+        if m:
+            out.append((int(m.group(1)), m.group(2).strip(), m.group(3).strip()))
+    return out
+
+
+def _entry_matches_span(body, span):
+    """True when a critique entry's quoted English span and an audit span name
+    the same words (either may carry the other's context)."""
+    q = re.search(r'["\u201c\u201d]([^"\u201c\u201d]+)["\u201c\u201d]', body)
+    return bool(q) and _idiom_match(q.group(1), span)
+
+
+def compute_idiom_dispositions(audit_rows, critique, brief, questions):
+    """Map every audit finding to FIXED|Pn, RULED|Qn/Rn, or OPEN.
+
+    Deterministic; no model judgement. A QG or brief pin outranks a polish
+    entry (the pin is the approved requirement). An entry that explicitly
+    carries the audit id is authoritative; otherwise the first quoted English
+    span in any entry is matched to the finding.
+    """
+    qg = qg_pinned_literals(read(questions)) if questions else []
+    pins = _idiom_pin_lines(brief) if brief else []
+    entries = _critique_entries_with_numbers(critique) if critique else []
+    out = []
+    for n, span, _source, _verdict, _reason, _direction in audit_rows:
+        hit = next(((qn, lit) for qn, lit in qg if _idiom_match(span, lit)), None)
+        if hit:
+            out.append((n, "RULED", f"Q{hit[0]:02d}"))
+            continue
+        hit = next(((rid, lit) for rid, lit in pins if _idiom_match(span, lit)), None)
+        if hit:
+            out.append((n, "RULED", f"R{hit[0]}"))
+            continue
+        tagged = next((pn for pn, _cat, body in entries
+                       if n in [int(x) for x in IDIOM_TAG_RE.findall(body)]), None)
+        if tagged is not None:
+            out.append((n, "FIXED", f"P{tagged}"))
+            continue
+        hit = next((pn for pn, _cat, body in entries if _entry_matches_span(body, span)), None)
+        if hit is not None:
+            out.append((n, "FIXED", f"P{hit}"))
+            continue
+        out.append((n, "OPEN", ""))
+    return out
+
+
+def _audit_header(path):
+    """Key/value header lines before the '---' separator of an audit file."""
+    head = {}
+    for line in read(path).splitlines():
+        if line.strip() == "---":
+            break
+        m = re.match(r"^([A-Za-z][A-Za-z0-9_-]*):\s*(.*)$", line.strip())
+        if m:
+            head.setdefault(m.group(1).lower(), []).append(m.group(2).strip())
+    return head
+
+
+def _audit_fixture_dir():
+    return os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "idiom")
+
+
+def check_idiom_calibration(verdicts, key, target, label="calibration"):
+    """Score one judge's audit output against a fixture key.
+
+    Returns (errors, stats). Every planted fault must be found; every finding
+    must match a key row, and a finding that matches a CONTROL is a false
+    positive. The fixture is the only text in play, so precision is exact.
+    """
+    rows, errs = parse_idiom_audit(verdicts)
+    key_rows = parse_idiom_key(key)
+    if not key_rows:
+        errs.append(f"{os.path.basename(key)}: no K<nn>|FAULT|span or K<nn>|CONTROL|span rows")
+    target_text = read(target)
+    for n, span, _src, _v, _r, _d in rows:
+        if not _idiom_audit_span_ok(span, target_text):
+            errs.append(f"{label}: IDIOM{n:02d} span is not in the fixture target: {span[:70]!r}")
+    faults = [s for k, s in key_rows if k == "FAULT"]
+    controls = [s for k, s in key_rows if k == "CONTROL"]
+    found = [f for f in faults
+             if any(_idiom_match(f, span) for _n, span, _s, _v, _r, _d in rows)]
+    missed = [f for f in faults if f not in found]
+    false_pos = []
+    for n, span, _s, _v, _r, _d in rows:
+        if any(_idiom_match(span, c) for c in controls):
+            false_pos.append((n, span, "control"))
+        elif not any(_idiom_match(span, f) for f in faults):
+            false_pos.append((n, span, "not in key"))
+    for f in missed:
+        errs.append(f"{label}: missed planted fault: {f[:70]!r}")
+    for n, span, why in false_pos:
+        errs.append(f"{label}: false positive (IDIOM{n:02d}, {why}): {span[:70]!r}")
+    return errs, {"faults": len(faults), "found": len(found),
+                  "controls": len(controls), "false_positives": len(false_pos)}
+
+
+def cmd_idiom_calib(argv):
+    """idiom-calib <verdicts> <key> <target> [--label NAME]
+
+    Deterministic calibration scoring for one judge. Exit 2 on a failed
+    calibration (a missed fault or a false positive), so a phase never writes a
+    gating audit from a judge whose recall is unmeasured."""
+    ap = argparse.ArgumentParser(prog="scores.py idiom-calib")
+    ap.add_argument("verdicts")
+    ap.add_argument("key")
+    ap.add_argument("target")
+    ap.add_argument("--label", default="calibration")
+    a = ap.parse_args(argv)
+    errs, stats = check_idiom_calibration(a.verdicts, a.key, a.target, a.label)
+    if errs:
+        print(f"idiom-calib FAIL: {a.label}: {stats['found']}/{stats['faults']} faults, "
+              f"{stats['false_positives']} false positive(s)")
+        for e in errs:
+            print("  - " + e)
+        sys.exit(2)
+    print(f"idiom-calib PASS: {a.label}: {stats['found']}/{stats['faults']} faults, "
+          f"{stats['controls']} control(s), 0 false positives")
+
+
+def check_idiom_merge(target, verdict_paths):
+    """Validate and union judge outputs. Returns (rows, errors).
+
+    Every span must occur in the target: a finding on text that is not there
+    cannot be fixed or pinned, so it rejects that judge's whole output rather
+    than entering the audit as an unactionable line.
+    """
+    target_text = read(target)
+    rows, errs = [], []
+    seen = {}
+    for path in verdict_paths:
+        judge_rows, jerrs = parse_idiom_audit(path)
+        errs.extend(jerrs)
+        # A judge must say something: no rows and no NO-ISSUES is a truncated
+        # output, not a clean audit, and must not be read as "nothing found".
+        if not judge_rows and not re.search(r"(?mi)^\s*NO-ISSUES\s*$", read(path)):
+            errs.append(f"{os.path.basename(path)}: no IDIOM findings and no NO-ISSUES line")
+        for n, span, source, verdict, reason, direction in judge_rows:
+            if not _idiom_audit_span_ok(span, target_text):
+                errs.append(f"{os.path.basename(path)}: IDIOM{n:02d} span not found in "
+                            f"the target: {span[:70]!r}")
+                continue
+            key = _idiom_norm(span)
+            if key in seen:
+                continue
+            seen[key] = True
+            rows.append((span, source, verdict, reason, direction))
+    return rows, errs
+
+
+def cmd_idiom_merge(argv):
+    """idiom-merge <target> <out> <verdicts>...
+
+    Union the judges' findings by normalised span and write the body of the
+    audit (no header; the phase writes that). Exit 2 when any judge's output is
+    malformed or cites a span the target does not carry."""
+    ap = argparse.ArgumentParser(prog="scores.py idiom-merge")
+    ap.add_argument("target")
+    ap.add_argument("out")
+    ap.add_argument("verdicts", nargs="+")
+    a = ap.parse_args(argv)
+    rows, errs = check_idiom_merge(a.target, a.verdicts)
+    if errs:
+        print("idiom-merge FAIL:")
+        for e in errs:
+            print("  - " + e)
+        sys.exit(2)
+    os.makedirs(os.path.dirname(a.out) or ".", exist_ok=True)
+    with open(a.out, "w", encoding="utf-8") as f:
+        if not rows:
+            f.write("NO-ISSUES\n")
+        for i, (span, source, verdict, reason, direction) in enumerate(rows, 1):
+            f.write(f"IDIOM{i:02d}|{span}|{source}|{verdict}|{reason}|{direction}\n")
+    print(f"idiom-merge: {len(rows)} finding(s) from {len(a.verdicts)} judge run(s) -> {a.out}")
+
+
+def cmd_idiom_link(argv):
+    """idiom-link <audit> <critique> <brief> --out <dispositions> [--questions Q]
+
+    Deterministic disposition of every audit finding: FIXED by a polish entry,
+    RULED by an approved QG or brief pin, or OPEN. OPEN is a finding nothing
+    has closed; the critique phase appends it and publish refuses it."""
+    ap = argparse.ArgumentParser(prog="scores.py idiom-link")
+    ap.add_argument("audit")
+    ap.add_argument("critique")
+    ap.add_argument("brief")
+    ap.add_argument("--questions")
+    ap.add_argument("--out", required=True)
+    a = ap.parse_args(argv)
+    rows, errs = parse_idiom_audit(a.audit)
+    if errs:
+        for e in errs:
+            print("idiom-link: " + e, file=sys.stderr)
+        sys.exit(2)
+    # A clean audit legitimately has no rows; `idiom-merge` writes NO-ISSUES
+    # so an empty file is distinguishable from a truncated one.
+    if not rows and not re.search(r"(?mi)^\s*NO-ISSUES\s*$", read(a.audit)):
+        print(f"idiom-link: no IDIOM rows and no NO-ISSUES in {a.audit}", file=sys.stderr)
+        sys.exit(2)
+    disp = compute_idiom_dispositions(rows, a.critique, a.brief, a.questions)
+    os.makedirs(os.path.dirname(a.out) or ".", exist_ok=True)
+    with open(a.out, "w", encoding="utf-8") as f:
+        for n, status, target in disp:
+            f.write(f"IDIOM{n:02d}|{status}|{target}\n")
+    counts = Counter(s for _n, s, _t in disp)
+    print(f"idiom-link: {counts.get('FIXED', 0)} fixed, {counts.get('RULED', 0)} ruled, "
+          f"{counts.get('OPEN', 0)} open -> {a.out}")
+    if counts.get("OPEN"):
+        print("  open: " + ", ".join(f"IDIOM{n:02d}" for n, s, _t in disp if s == "OPEN"))
+
+
+def check_idiom_gate(audit, dispositions, critique, brief, questions, candidate,
+                     polished, fixlog):
+    """Errors that block publication of a polished text against its audit.
+
+    This is the hard gate: the audit must be fresh and calibrated, every
+    finding must be closed, a FIXED span must be gone and logged, and a RULED
+    span must still be present (a deliberate keep, not a silent rewrite).
+    """
+    errs = []
+    rows, aerrs = parse_idiom_audit(audit)
+    errs.extend(aerrs)
+    # A clean audit is a valid outcome, but only when the merged body says so:
+    # an empty file could be a truncated judge run and must not publish.
+    if not rows and not re.search(r"(?mi)^\s*NO-ISSUES\s*$", read(audit)):
+        return [f"{os.path.basename(audit)}: no audit findings and no NO-ISSUES"]
+    head = _audit_header(audit)
+    def one(key):
+        return (head.get(key) or [""])[0]
+    cand_text = read(candidate)
+    if one("target-sha") != _sha256(candidate):
+        errs.append("audit is stale: target-sha does not match the candidate")
+    prompt = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                          "prompts", "idiom-audit.md")
+    if one("prompt-sha") != _sha256(prompt):
+        errs.append("audit is stale: the idiom-audit prompt changed since it ran")
+    fx = _audit_fixture_dir()
+    for key, fname in (("calib-sha", "calib.md"), ("calib-key-sha", "calib.key"),
+                       ("regression-sha", "regression.md"),
+                       ("regression-key-sha", "regression.key")):
+        if one(key) != _sha256(os.path.join(fx, fname)):
+            errs.append(f"audit is stale: {fname} changed since calibration ran")
+    judges = head.get("judge") or []
+    if len(judges) < 2:
+        errs.append(f"audit carries {len(judges)} judge(s); two independent judges are required")
+    for j in judges:
+        if (head.get("calib") or []).count(f"{j} PASS") == 0:
+            errs.append(f"judge {j} has no PASS calibration record")
+        if (head.get("regression") or []).count(f"{j} PASS") == 0:
+            errs.append(f"judge {j} has no PASS regression record")
+    for n, span, _src, _v, _r, _d in rows:
+        if not _idiom_audit_span_ok(span, cand_text):
+            errs.append(f"IDIOM{n:02d}: the audited span is not in the candidate: {span[:60]!r}")
+    # Recompute rather than trust the file: a changed critique or question set
+    # makes the recorded disposition stale, and the gate must see that.
+    recomputed = compute_idiom_dispositions(rows, critique, brief, questions)
+    recorded, derrs = parse_idiom_dispositions(dispositions)
+    errs.extend(derrs)
+    rec = {}
+    for n, status, target in recorded:
+        if n in rec:
+            errs.append(f"IDIOM{n:02d}: duplicate disposition")
+            continue
+        rec[n] = (status, target)
+    expected = {n: (status, target) for n, status, target in recomputed}
+    for n in sorted(set(rec) | set(expected)):
+        if n not in rec:
+            errs.append(f"IDIOM{n:02d}: no recorded disposition")
+        elif n not in expected:
+            errs.append(f"IDIOM{n:02d}: disposition names an audit id that does not exist")
+        elif rec[n] != expected[n]:
+            errs.append(f"IDIOM{n:02d}: recorded {rec[n][0]}|{rec[n][1]} but the "
+                        f"critique/brief/questions say {expected[n][0]}|{expected[n][1]}")
+    pol = read(polished)
+    log = read(fixlog)
+    pnums = {int(m.group(1)) for m in
+             (re.match(r"^\s*\**\s*P(\d+)\b", line) for line in log.splitlines()) if m}
+    entries = {pn: (cat, body) for pn, cat, body in _critique_entries_with_numbers(critique)}
+    for n, span, _src, _v, _r, _d in rows:
+        status, target = expected.get(n, ("OPEN", ""))
+        if status == "OPEN":
+            errs.append(f"IDIOM{n:02d}: OPEN - no polish entry and no approved pin: {span[:60]!r}")
+            continue
+        if status == "RULED":
+            if not _idiom_audit_span_ok(span, pol):
+                errs.append(f"IDIOM{n:02d}: RULED by {target} but the span is gone from the "
+                            f"polished text (a pin is a keep, not a rewrite): {span[:60]!r}")
+            continue
+        try:
+            pn = int(target.lstrip("P"))
+        except ValueError:
+            errs.append(f"IDIOM{n:02d}: bad FIXED target {target!r}")
+            continue
+        if pn not in entries:
+            errs.append(f"IDIOM{n:02d}: FIXED by {target}, but that entry is not in the critique")
+            continue
+        if _span_present(entries[pn][1], pol):
+            errs.append(f"IDIOM{n:02d}: {target} still quotes a span present in the polished "
+                        f"text: {span[:60]!r}")
+        if pn not in pnums:
+            errs.append(f"IDIOM{n:02d}: {target} has no FIXLOG entry")
+    # An audit tag on a P entry must name a real finding.
+    valid = {n for n, _s, _src, _v, _r, _d in rows}
+    for pn, _cat, body in _critique_entries_with_numbers(critique):
+        for tag in IDIOM_TAG_RE.findall(body):
+            if int(tag) not in valid:
+                errs.append(f"P{pn}: tags unknown audit id IDIOM{int(tag):02d}")
+    return errs
+
+
+def cmd_idiom_gate(argv):
+    """idiom-gate --audit A --dispositions D --critique C --brief B --questions Q
+                  --candidate BASE --polished P --fixlog F
+
+    The publication gate for the idiom audit. Exit 2 on any failure; publish
+    refuses the text. No model call, no heuristics beyond the recorded rules.
+    """
+    ap = argparse.ArgumentParser(prog="scores.py idiom-gate")
+    ap.add_argument("--audit", required=True)
+    ap.add_argument("--dispositions", required=True)
+    ap.add_argument("--critique", required=True)
+    ap.add_argument("--brief", required=True)
+    ap.add_argument("--questions", required=True)
+    ap.add_argument("--candidate", required=True)
+    ap.add_argument("--polished", required=True)
+    ap.add_argument("--fixlog", required=True)
+    a = ap.parse_args(argv)
+    errs = check_idiom_gate(a.audit, a.dispositions, a.critique, a.brief,
+                            a.questions, a.candidate, a.polished, a.fixlog)
+    if errs:
+        print("idiom-gate FAIL:")
+        for e in errs:
+            print("  - " + e)
+        sys.exit(2)
+    rows, _ = parse_idiom_audit(a.audit)
+    print(f"idiom-gate PASS: {len(rows)} finding(s), all closed")
+
+
+def check_idiom_closure(audit, critique, brief, questions):
+    """Audit-specific errors for a critique list: OPEN findings and bad tags.
+
+    Separate from the general format checks so the critique phase can keep the
+    old contract (format problems warn) while an unclosed audit finding is
+    fatal: the approved list is the only way a finding gets fixed.
+    """
+    arows, errs = parse_idiom_audit(audit)
+    if not arows and not re.search(r"(?mi)^\s*NO-ISSUES\s*$", read(audit)):
+        errs.append(f"{os.path.basename(audit)}: no audit findings and no NO-ISSUES")
+        return errs
+    if not arows:
+        return errs
+    disp = compute_idiom_dispositions(arows, critique, brief, questions)
+    for n, status, _target in disp:
+        if status == "OPEN":
+            errs.append(f"IDIOM{n:02d}: OPEN - no polish entry closes the audit "
+                        f"finding and no approved pin rules it")
+    valid = {n for n, _s, _src, _v, _r, _d in arows}
+    for pn, _cat, body in _critique_entries_with_numbers(critique):
+        for tag in IDIOM_TAG_RE.findall(body):
+            if int(tag) not in valid:
+                errs.append(f"P{pn}: tags unknown audit id IDIOM{int(tag):02d}")
+    return errs
+
+
+def cmd_idiom_closure(argv):
+    """idiom-closure <audit> <critique> <brief> [--questions Q]
+
+    Exit 2 when any audit finding is OPEN or a critique entry tags an unknown
+    audit id. Called by the critique phase after the generic format check, so
+    format problems still warn while an unclosed finding cannot be approved.
+    """
+    ap = argparse.ArgumentParser(prog="scores.py idiom-closure")
+    ap.add_argument("audit")
+    ap.add_argument("critique")
+    ap.add_argument("brief")
+    ap.add_argument("--questions")
+    a = ap.parse_args(argv)
+    errs = check_idiom_closure(a.audit, a.critique, a.brief, a.questions or "")
+    if errs:
+        print("idiom-closure FAIL:")
+        for e in errs:
+            print("  - " + e)
+        sys.exit(2)
+    print("idiom-closure PASS: every audit finding is closed")
+
+
+def check_idiom_inventory(brief, inventory_paths):
+    """Cross-check the brief's idiom decisions against the digests' Appendix C.
+
+    Returns a list of errors. The check is dormant when no digest carries an
+    inventory (legacy runs); a digest that prints the Appendix C heading but no
+    parseable row is a fault, not silence.
+    """
+    errs = []
+    digest_rows = []
+    for p in inventory_paths:
+        rows = parse_idiom_inventory(p)
+        if not rows and re.search(r"Appendix C", read(p), re.I):
+            errs.append(f"{os.path.basename(p)}: Appendix C is present but has no "
+                        f"parseable 'FR: ... | LITERAL: ... | TRAP: ... | KIND: ...' row")
+        digest_rows.extend((p, r[0]) for r in rows)
+    if not digest_rows:
+        if not errs:
+            print("check-brief: no idiom inventory in the digest(s); idiom decisions skipped")
+        return errs
+    decisions = parse_idiom_decisions(brief)
+    if decisions is None:
+        return errs + [f"missing '## Idiom decisions'; the digests list {len(digest_rows)} idiom row(s)"]
+    if not decisions:
+        return errs + ["'## Idiom decisions' has no rows"]
+    brief_rows = []
+    for fr, dec, en, note in decisions:
+        nfr = _idiom_norm(fr)
+        if not nfr:
+            errs.append("idiom row with no FR snippet")
+            continue
+        if any(nfr == seen for seen, _fr in brief_rows):
+            errs.append(f"duplicate idiom row: {fr[:60]!r}")
+        brief_rows.append((nfr, fr))
+        d = dec.strip().strip("*_ ").upper()
+        if d not in ("PIN", "FREE", "LICENSE"):
+            errs.append(f"{fr[:50]!r}: DECISION must be PIN, FREE or LICENSE (got {dec!r})")
+            continue
+        if d == "PIN":
+            m = re.search(r'"([^"]+)"', en) or re.search(r"\u201c([^\u201d]+)\u201d", en)
+            if not m:
+                errs.append(f"{fr[:50]!r}: PIN needs EN in double quotes")
+            else:
+                lit = m.group(1).strip()
+                tagged = [line for _rid, line, waived in ruling_ids(brief) if not waived]
+                if not any(lit.lower() in line.lower() for line in tagged):
+                    errs.append(f"{fr[:50]!r}: PIN {lit!r} appears in no numbered [Rn] decision")
+        elif d == "FREE":
+            if en.strip().strip("\"' ") not in ("", "-", "\u2013"):
+                errs.append(f"{fr[:50]!r}: FREE must have EN '-' (got {en!r})")
+        else:  # LICENSE
+            inv = _brief_invention_rows(brief)
+            hay = " || ".join(inv)
+            m = re.search(r'"([^"]+)"', en)
+            if not inv:
+                errs.append(f"{fr[:50]!r}: LICENSE but the brief has no licensed-inventions table")
+            elif not (_idiom_match(fr, hay) or (m and _idiom_match(m.group(1), hay))):
+                errs.append(f"{fr[:50]!r}: LICENSE row is not in the licensed-inventions table")
+    for p, dfr in digest_rows:
+        if not any(_idiom_match(dfr, fr) for _n, fr in brief_rows):
+            errs.append(f"{os.path.basename(p)}: idiom row not decided in the brief: {dfr[:70]!r}")
+    for nfr, fr in brief_rows:
+        if not any(_idiom_match(fr, dfr) for _p, dfr in digest_rows):
+            errs.append(f"brief idiom row is not in either digest: {fr[:70]!r}")
+    counts = Counter(dec.strip().strip("*_ ").upper() for _fr, dec, _en, _n in decisions)
+    print(f"check-brief: {len(decisions)} idiom row(s): "
+          f"{counts.get('PIN', 0)} PIN, {counts.get('FREE', 0)} FREE, "
+          f"{counts.get('LICENSE', 0)} LICENSE")
+    return errs
+
+
 def cmd_check_brief(argv):
     """check-brief <brief>
 
@@ -3265,6 +3922,10 @@ def cmd_check_brief(argv):
     """
     ap = argparse.ArgumentParser(prog="scores.py check-brief")
     ap.add_argument("brief")
+    ap.add_argument("--idiom-inventory", action="append", default=[], metavar="DIGEST",
+                    help="a digest carrying Appendix C; repeat for each digest. "
+                         "When present, every inventory row must have exactly one "
+                         "PIN/FREE/LICENSE decision in the brief")
     a = ap.parse_args(argv)
     rows = ruling_ids(a.brief)
     errs = []
@@ -3284,6 +3945,8 @@ def cmd_check_brief(argv):
     bad = mark_rows_without_infer(a.brief)
     if bad:
         errs.append("MARK row(s) with no INFER: " + ", ".join(bad))
+    if a.idiom_inventory:
+        errs.extend(check_idiom_inventory(a.brief, a.idiom_inventory))
     if errs:
         print("check-brief: gaps:", file=sys.stderr)
         for e in errs:
@@ -3291,6 +3954,42 @@ def cmd_check_brief(argv):
         return 2
     print(f"check-brief: {len(rows)} numbered decision(s)")
     return 0
+
+
+def cmd_terms_add_pins(argv):
+    """terms-add-pins <brief> <terms>
+
+    Append every PIN rendering from the brief's idiom table to the term list.
+    A PIN the terms file does not carry is a brief decision nothing enforces,
+    so the append is mandatory and idempotent.
+    """
+    ap = argparse.ArgumentParser(prog="scores.py terms-add-pins")
+    ap.add_argument("brief")
+    ap.add_argument("terms")
+    a = ap.parse_args(argv)
+    rows = parse_idiom_decisions(a.brief) or []
+    pins = []
+    for fr, dec, en, _note in rows:
+        if dec.strip().strip("*_ ").upper() != "PIN":
+            continue
+        m = re.search(r'"([^"]+)"', en) or re.search(r"\u201c([^\u201d]+)\u201d", en)
+        if not m or not m.group(1).strip():
+            print(f"terms-add-pins: PIN row has no quoted EN rendering: {fr[:60]!r}",
+                  file=sys.stderr)
+            sys.exit(2)
+        pins.append(m.group(1).strip())
+    lines = [line for line in read(a.terms).splitlines() if line.strip()]
+    have = {_idiom_norm(line) for line in lines}
+    added = []
+    for pin in pins:
+        if _idiom_norm(pin) not in have:
+            lines.append(pin)
+            have.add(_idiom_norm(pin))
+            added.append(pin)
+    os.makedirs(os.path.dirname(a.terms) or ".", exist_ok=True)
+    with open(a.terms, "w", encoding="utf-8") as f:
+        f.write("\n".join(lines) + ("\n" if lines else ""))
+    print(f"terms-add-pins: {len(added)} added, {len(pins) - len(added)} already present")
 
 
 def cmd_check_audience(argv):
@@ -3926,6 +4625,11 @@ def cmd_verify(argv):
     ap.add_argument("--adjudicate")
     ap.add_argument("--write-adj", action="store_true",
                     help="draft <alias>.adj.md for each fact-QA miss (needs --factqa)")
+    ap.add_argument("--idiom-audit", help="approved idiom audit; when present the gate is "
+                                          "part of verification (publish refuses an OPEN finding)")
+    ap.add_argument("--idiom-dispositions")
+    ap.add_argument("--idiom-brief")
+    ap.add_argument("--idiom-fixlog")
     ap.add_argument("aliases", nargs="+")
     a = ap.parse_args(argv)
 
@@ -3983,6 +4687,29 @@ def cmd_verify(argv):
                 print(f"{alias} names: {'ok' if not nmiss else 'missing=' + ','.join(nmiss)}")
                 if nmiss:
                     parts.append("FAIL")
+        if a.idiom_audit:
+            if not alias.endswith("-P") or not a.cand:
+                print(f"{alias} idiom: FAIL (the audit gate applies to a polished -P alias)")
+                parts.append("FAIL")
+            elif not (a.idiom_dispositions and a.idiom_brief and a.idiom_fixlog):
+                print(f"{alias} idiom: FAIL (audit gate needs --idiom-dispositions, "
+                      f"--idiom-brief and --idiom-fixlog)")
+                parts.append("FAIL")
+            else:
+                idiom_dir = os.path.dirname(a.idiom_audit)
+                critique = os.path.join(os.path.dirname(idiom_dir), "critique.md")
+                base = alias[:-2]
+                gerrs = check_idiom_gate(
+                    a.idiom_audit, a.idiom_dispositions, critique, a.idiom_brief,
+                    a.questions, os.path.join(a.cand, base + ".md"),
+                    os.path.join(a.cand, alias + ".md"), a.idiom_fixlog)
+                if gerrs:
+                    print(f"{alias} idiom: FAIL ({len(gerrs)} problem(s))")
+                    for e in gerrs:
+                        print("  - " + e)
+                    parts.append("FAIL")
+                else:
+                    print(f"{alias} idiom: PASS")
         if a.factqa:
             try:
                 miss = factqa_miss(a.factqa, alias)
@@ -4216,6 +4943,11 @@ def cmd_check_critique(argv):
     ap.add_argument("candidate")
     ap.add_argument("--max", type=int, default=DEFAULT_CRITIQUE_MAX)
     ap.add_argument("--questions", help="approved question set; QG pins are binding")
+    ap.add_argument("--idiom-audit", help="approved idiom audit; every non-RULED finding "
+                                         "must be closed by an entry and no finding may be OPEN")
+    ap.add_argument("--idiom-brief", help="brief for the audit's RULED dispositions")
+    ap.add_argument("--idiom-questions", help="question set for the audit's RULED dispositions "
+                                              "(defaults to --questions)")
     a = ap.parse_args(argv)
     critique, candidate = a.critique, a.candidate
     lines = read(critique).splitlines()
@@ -4256,6 +4988,10 @@ def cmd_check_critique(argv):
                 errs.append(
                     f"P{n}: targets a rendering pinned by Q{qn:02d} ({lit!r}); a polish "
                     f"entry cannot overrule an approved QG - drop the entry or amend the question")
+    if a.idiom_audit:
+        errs.extend(check_idiom_closure(a.idiom_audit, critique,
+                                        a.idiom_brief or "",
+                                        a.idiom_questions or a.questions or ""))
     if errs:
         print("check-critique FAIL:")
         for e in errs:
@@ -5699,6 +6435,8 @@ def main():
         sys.exit(cmd_ruling_quoted(argv))
     elif sub == "check-brief":
         sys.exit(cmd_check_brief(argv))
+    elif sub == "terms-add-pins":
+        cmd_terms_add_pins(argv)
     elif sub == "check-audience":
         sys.exit(cmd_check_audience(argv))
     elif sub == "rulings-check":
@@ -5745,6 +6483,16 @@ def main():
         cmd_idiom_candidates(argv)
     elif sub == "idiom-report":
         cmd_idiom_report(argv)
+    elif sub == "idiom-calib":
+        cmd_idiom_calib(argv)
+    elif sub == "idiom-merge":
+        cmd_idiom_merge(argv)
+    elif sub == "idiom-link":
+        cmd_idiom_link(argv)
+    elif sub == "idiom-closure":
+        cmd_idiom_closure(argv)
+    elif sub == "idiom-gate":
+        cmd_idiom_gate(argv)
     elif sub == "polish-review":
         cmd_polish_review(argv)
     elif sub == "pick":

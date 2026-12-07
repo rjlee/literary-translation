@@ -142,9 +142,10 @@ literary-translation <slug> produce                       # pass1 + pass2 A/B + 
 literary-translation <slug> rank                          # gate → factqa-all → pick
 
 # 8. Finalise the winner
+literary-translation <slug> idiom-audit <alias>            # calibrated idiomaticity audit (before critique)
 literary-translation <slug> critique <alias>
 literary-translation <slug> polish <alias>
-literary-translation <slug> publish <alias>               # three publication gates; refuses unverified
+literary-translation <slug> publish <alias>               # four publication gates; refuses unverified
 ```
 
 Every human-gated stage prints the exact command to resume and stops until you
@@ -160,7 +161,7 @@ any failure stops the run.
 
 ```bash
 literary-translation <slug> run                # stop before publish, print the publish command
-literary-translation <slug> run --publish      # also run publish's three gates
+literary-translation <slug> run --publish      # also run publish's four gates
 literary-translation --source path/to/text.txt run --no-canary
 ```
 
@@ -273,7 +274,7 @@ See [docs/pipeline-overview.md](docs/pipeline-overview.md#part-6--two-modes).
 ### Tests
 
 ```bash
-python3 -m unittest discover -s tests            # full suite (865 tests, fully mocked)
+python3 -m unittest discover -s tests            # full suite (919 tests, fully mocked)
 python3 -m unittest discover -s tests -p 'test_scores.py' -v
 ```
 
@@ -301,7 +302,7 @@ literary_translation/            the Python package
   helpers.py           model/judge calls, caches, regression, verdict guards
   scores.py            the deterministic check suite in this repository
   phases/              one module per phase group; registry + run_nested
-prompts/               38 prompt templates (tokenised for the source language;
+prompts/               39 prompt templates (tokenised for the source language;
                        French renders byte-identical to the pre-token files)
 .opencode/             the pipeline's OpenCode context: the two runner agents,
                        the literary-translation skill, and a project config
@@ -332,7 +333,7 @@ commit, and are reviewed like any other part of the port.
 ## Documentation
 
 - [docs/pipeline-overview.md](docs/pipeline-overview.md) — the approach and process,
-  the 45 phases, the cast, the verification spine
+  the 46 phases, the cast, the verification spine
 - [docs/new-text-runbook.md](docs/new-text-runbook.md) — the operational order for a new text
 - [docs/software-review-prompt.md](docs/software-review-prompt.md) — the review prompt to hand a
   fresh reviewer

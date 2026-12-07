@@ -3,8 +3,8 @@
 Byte-for-byte ports of the three phases in the shell pipeline:
   - critique: independent critic runs merged into an approved polish list
   - polish:   re-translate the approved list passages, regress, auto-repair once
-  - publish:  regression + three gates (protected tokens, reader probe, shadow
-              consensus) and the audit.md finale
+  - publish:  regression + four gates (protected tokens, reader probe, shadow
+              consensus, calibrated idiom audit) and the audit.md finale
 
 Everything is faithful to the shell pipeline: scores.py is this repository's
 own deterministic check suite, so every subcommand the shell uses is available
@@ -30,6 +30,172 @@ RX_P_ENTRY = r"^P[0-9]+\|"
 
 def _stderr(msg):
     print(msg, file=sys.stderr)
+
+
+# --------------------------------------------------------------------------
+# idiom-audit <alias>
+# --------------------------------------------------------------------------
+
+def _idiom_fixture_dir():
+    return Path(__file__).resolve().parent.parent / "data" / "idiom"
+
+
+def _idiom_safe(model):
+    return re.sub(r"[^A-Za-z0-9_.-]", "_", model) or "model"
+
+
+def _idiom_judges(ctx):
+    """The audit's independent judges: panel models, never the critic.
+
+    Two voices are the point: the defect this gate exists for is one reader's
+    blind spot. A judge from a producer's family is judging work its own family
+    may have produced, so it is excluded unless single-model mode waives the
+    independence guards (loudly, and publish is refused there anyway).
+    """
+    critic_models = {m for m in (ctx.roster.critic, ctx.roster.critic2) if m}
+    judges = []
+    for name in ctx.roster.judges:
+        model = ctx.roster.engine_model(name)
+        if not ctx.roster.single_mode:
+            if model in critic_models:
+                continue
+            if ctx.roster.family_conflicts(model):
+                continue
+        if model not in judges:
+            judges.append(model)
+    return judges
+
+
+def _idiom_hash(path):
+    return approvals.sha256_of(Path(path))
+
+
+@register("idiom-audit")
+def idiom_audit(ctx, args):
+    """Calibrated, two-judge audit of the whole candidate for stiff English and
+    calques. Writes 07_fixes/idiom/audit.md, the gate publish reads."""
+    t = ctx.t
+    alias = args[0] if args else ""
+    if not alias:
+        print(f"idiom-audit needs the winner alias: literary-translation {ctx.textslug} idiom-audit <alias>")
+        raise SystemExit(1)
+    src = ctx.src_file()
+    if not src:
+        print(f"no source in {t}/00_source/")
+        raise SystemExit(1)
+    cand = t / "05_pass2" / f"{alias}.md"
+    if not cand.is_file():
+        print(f"missing {cand}")
+        raise SystemExit(1)
+    approvals.require_approved(ctx, "02_brief/brief.md", "03_glossary/binding.md")
+    brief = t / "02_brief" / "brief.md"
+    glos = t / "03_glossary" / "binding.md"
+
+    judges = _idiom_judges(ctx)
+    minimum = 1 if ctx.roster.single_mode else 2
+    if len(judges) < minimum:
+        print("idiom-audit refused: the roster supplies "
+              f"{len(judges)} independent judge(s); {minimum} required", file=sys.stderr)
+        print("  judges must be panel models and must not be the critic; "
+              "add a judge to JUDGES", file=sys.stderr)
+        raise SystemExit(2)
+    if ctx.roster.single_mode:
+        print("idiom-audit: [SINGLE MODE] one judge; the audit is not a certification "
+              "(publish is refused)", file=sys.stderr)
+
+    prompt = "prompts/idiom-audit.md"
+    prompt_path = Path(ctx.root) / prompt
+    if not prompt_path.is_file():
+        print(f"idiom-audit refused: missing {prompt}", file=sys.stderr)
+        raise SystemExit(1)
+    fx = _idiom_fixture_dir()
+    fixtures = {
+        "calib": (fx / "calib.src.md", fx / "calib.md", fx / "calib.key"),
+        "regression": (fx / "regression.src.md", fx / "regression.md", fx / "regression.key"),
+    }
+    for name, (fsrc, ftgt, fkey) in fixtures.items():
+        for p in (fsrc, ftgt, fkey):
+            if not p.is_file():
+                print(f"idiom-audit refused: missing calibration fixture {p}", file=sys.stderr)
+                raise SystemExit(1)
+
+    idiom_dir = t / "07_fixes" / "idiom"
+    idiom_dir.mkdir(parents=True, exist_ok=True)
+    audit = idiom_dir / "audit.md"
+    # A failed re-run must not leave the previous audit able to publish a new
+    # candidate; the header would be stale, but deleting it is unambiguous.
+    try:
+        audit.unlink()
+    except FileNotFoundError:
+        pass
+
+    calib_dir = idiom_dir / "calib"
+    calib_dir.mkdir(parents=True, exist_ok=True)
+    calib_lines = ["# Idiom calibration", "",
+                   f"prompt-sha: {_idiom_hash(prompt_path)}"]
+    for key, fname in (("calib-sha", "calib.md"), ("calib-key-sha", "calib.key"),
+                       ("regression-sha", "regression.md"),
+                       ("regression-key-sha", "regression.key")):
+        calib_lines.append(f"{key}: {_idiom_hash(fx / fname)}")
+    for j in judges:
+        calib_lines.append(f"judge: {j}")
+    failed = False
+    for fixture, (fsrc, ftgt, fkey) in fixtures.items():
+        for j in judges:
+            out = calib_dir / f"{fixture}-{_idiom_safe(j)}.md"
+            call.run(ctx, j, prompt, str(out), str(fsrc), str(ftgt))
+            rc = checks.run_scores("idiom-calib", [str(out), str(fkey), str(ftgt),
+                                                   "--label", f"{fixture} {j}"])
+            calib_lines.append(f"{fixture}: {j} {'PASS' if rc == 0 else 'FAIL'}")
+            if rc != 0:
+                failed = True
+    (idiom_dir / "calib.md").write_text("\n".join(calib_lines) + "\n", encoding="utf-8")
+    if failed:
+        print("idiom-audit refused: calibration failed; no gating audit was written", file=sys.stderr)
+        print(f"  see {idiom_dir / 'calib.md'} and the per-run outputs in {calib_dir}", file=sys.stderr)
+        raise SystemExit(1)
+    print(f"idiom-audit: calibration PASS for {len(judges)} judge(s)")
+
+    runs = []
+    runs_dir = idiom_dir / "runs"
+    runs_dir.mkdir(parents=True, exist_ok=True)
+    for j in judges:
+        out = runs_dir / f"{_idiom_safe(j)}.md"
+        call.run(ctx, j, prompt, str(out), str(src), str(cand), str(brief))
+        runs.append(str(out))
+    body = idiom_dir / "audit.body.md"
+    checks.run_scores_or_exit("idiom-merge", [str(cand), str(body)] + runs)
+
+    head = [
+        "# Idiom audit",
+        f"target: 05_pass2/{alias}.md",
+        f"target-sha: {_idiom_hash(cand)}",
+        f"prompt-sha: {_idiom_hash(prompt_path)}",
+        f"calib-sha: {_idiom_hash(fx / 'calib.md')}",
+        f"calib-key-sha: {_idiom_hash(fx / 'calib.key')}",
+        f"regression-sha: {_idiom_hash(fx / 'regression.md')}",
+        f"regression-key-sha: {_idiom_hash(fx / 'regression.key')}",
+    ]
+    for j in judges:
+        head.append(f"judge: {j}")
+        head.append(f"calib: {j} PASS")
+        head.append(f"regression: {j} PASS")
+    head.append("---")
+    body_text = body.read_text(encoding="utf-8") if body.is_file() else ""
+    audit.write_text("\n".join(head) + "\n" + body_text, encoding="utf-8")
+    body.unlink(missing_ok=True)
+    n = sum(1 for line in body_text.splitlines() if line.startswith("IDIOM"))
+    print(f"idiom-audit: {n} finding(s) from {len(judges)} judge(s) -> {audit}")
+
+    critique = t / "07_fixes" / "critique.md"
+    disp = idiom_dir / "dispositions.md"
+    if critique.is_file():
+        qfile = t / "06_qa" / "questions-quality.md"
+        link_args = [str(audit), str(critique), str(brief), "--out", str(disp)]
+        if qfile.is_file():
+            link_args += ["--questions", str(qfile)]
+        checks.run_scores("idiom-link", link_args)
+    return 0
 
 
 # --------------------------------------------------------------------------
@@ -145,9 +311,79 @@ def critique(ctx, args):
     if qfile.is_file():
         checks.run_scores("drop-critique", [str(critique_md), "--questions", str(qfile), "--candidate", str(cand)])
         qg_args = ["--questions", str(qfile)]
-    rc = checks.run_scores("check-critique", [str(critique_md), str(cand), "--max", "12"] + qg_args)
+    # The idiom audit is a separate reader's findings. Every finding that is not
+    # ruled by an approved pin must become a real polish entry, appended by
+    # machine: a critic cannot silently drop another reader's finding, and an
+    # operator approving the list is approving every one of them.
+    audit = t / "07_fixes" / "idiom" / "audit.md"
+    disp = t / "07_fixes" / "idiom" / "dispositions.md"
+    audit_args = []
+    audit_count = 0
+    if audit.is_file():
+        link_args = [str(audit), str(critique_md), str(brief), "--out", str(disp)]
+        if qfile.is_file():
+            link_args += ["--questions", str(qfile)]
+        if checks.run_scores("idiom-link", link_args) != 0:
+            _stderr("critique: the idiom audit could not be linked; refusing to approve a list "
+                    "that may drop a finding")
+            raise SystemExit(2)
+        scores = checks.load_scores()
+        arows, aerrs = scores.parse_idiom_audit(str(audit))
+        if aerrs:
+            for e in aerrs:
+                _stderr("critique: " + e)
+            raise SystemExit(2)
+        drows, derrs = scores.parse_idiom_dispositions(str(disp))
+        if derrs:
+            for e in derrs:
+                _stderr("critique: " + e)
+            raise SystemExit(2)
+        open_ids = {n for n, status, _target in drows if status == "OPEN"}
+        by_id = {n: (span, source, verdict, reason, direction)
+                 for n, span, source, verdict, reason, direction in arows}
+        if open_ids:
+            text = critique_md.read_text(encoding="utf-8")
+            lines = text.splitlines()
+            last = max((i for i, line in enumerate(lines) if re.match(RX_P_ENTRY, line)),
+                       default=len(lines))
+            added = []
+            for n in sorted(open_ids):
+                span, source, verdict, reason, direction = by_id[n]
+                body = (f'"{span}" vs {source} - {reason}; direction: {direction} '
+                        f"[audit: IDIOM{n:02d}]")
+                added.append(f"P0|UNIDIOMATIC COLLOCATION|{body}")
+            # Number after the last existing entry, not from the count of open ids.
+            existing = [int(re.match(r"^P(\d+)", line).group(1))
+                        for line in lines if re.match(RX_P_ENTRY, line)]
+            start = max(existing, default=0)
+            fixed = []
+            for i, line in enumerate(added, 1):
+                fixed.append(re.sub(r"^P0", f"P{start + i}", line, count=1))
+            lines[last + 1:last + 1] = fixed
+            critique_md.write_text("\n".join(lines) + "\n", encoding="utf-8")
+            audit_count = len(fixed)
+            print(f"critique: appended {audit_count} idiom finding(s) from the audit")
+        # Update dispositions now that the entries exist.
+        if checks.run_scores("idiom-link", link_args) != 0:
+            _stderr("critique: could not record the idiom dispositions after appending")
+            raise SystemExit(2)
+        audit_args = ["--idiom-audit", str(audit)]
+    audit_cap = 12 + audit_count if audit_count else 12
+    # Format problems have always warned here (the operator reviews the list);
+    # an unclosed audit finding is different: it is fatal, because the list is
+    # the only path from finding to fix.
+    rc = checks.run_scores("check-critique", [str(critique_md), str(cand), "--max", str(audit_cap)]
+                           + qg_args)
     if rc != 0:
         _stderr("critique: WARNING - the merged polish list failed format checks; fix or regenerate before approving")
+    if audit_args:
+        closure_args = [str(audit), str(critique_md), str(brief)]
+        if qfile.is_file():
+            closure_args += ["--questions", str(qfile)]
+        if checks.run_scores("idiom-closure", closure_args) != 0:
+            _stderr("critique: the merged list does not close every idiom finding; refusing "
+                    "to present a list that would publish with an OPEN finding")
+            raise SystemExit(2)
     sha = approvals.sha256_of(cand)
     critique_sha.write_text(sha + "\n", encoding="utf-8")
     print(f"polish list in {critique_md} (union of {len(runs)} run(s); bound to {cand} @ {sha[:12]})")
@@ -549,6 +785,32 @@ def publish(ctx, args):
                 _stderr(f"  {line}")
         if not roster_ok:
             _stderr("  roster does not match the live roster")
+        raise SystemExit(2)
+    # The idiom audit is hard-blocking: a text whose stiff English or calques
+    # nothing measured is not publishable. Publish refuses when the audit is
+    # missing, stale, uncalibrated, OPEN, or a FIXED span survived.
+    idiom_dir = t / "07_fixes" / "idiom"
+    audit = idiom_dir / "audit.md"
+    disp = idiom_dir / "dispositions.md"
+    fixlog = t / "07_fixes" / f"{alias}.fixlog.md"
+    missing = [str(p.relative_to(t)) for p in (audit, disp, fixlog) if not p.is_file()]
+    if missing:
+        _stderr("publish refused: missing " + ", ".join(missing)
+                + " (the idiom audit is required; run idiom-audit <alias> before critique)")
+        raise SystemExit(2)
+    questions = t / "06_qa" / "questions-quality.md"
+    g_rc = checks.run_scores("idiom-gate", [
+        "--audit", str(audit),
+        "--dispositions", str(disp),
+        "--critique", str(t / "07_fixes" / "critique.md"),
+        "--brief", str(brief),
+        "--questions", str(questions),
+        "--candidate", str(cand),
+        "--polished", str(t / rel),
+        "--fixlog", str(fixlog),
+    ])
+    if g_rc != 0:
+        _stderr("publish refused: the idiom gate failed; close every finding and re-run polish")
         raise SystemExit(2)
     # The brief's §10 context note requires the foreword to be published too.
     # The approval binds the draft, not the text it quotes: re-check against the

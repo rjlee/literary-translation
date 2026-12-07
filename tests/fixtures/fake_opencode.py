@@ -48,6 +48,23 @@ DEFAULT_INVENTIONS = """| SOURCE | CANDIDATE | IPA SOURCE | IPA CANDIDATE | JOKE
 | Ted Deulars | Ted Doolally | /tɛt dəlaʁ/ | /tɛd duːlæli/ | doolally | /duːlæli/ | mad; pejorative surname | homophone |
 | Ted Deulars | Ted DeLout | /tɛt dəlaʁ/ | /tɛd də laʊt/ | the lout | /ðə laʊt/ | a lout is a yob | homophone |"""
 
+# Perfect audit answers for the calibration fixtures. Kept in sync by
+# tests/test_idiom_gate.py, which scores these against the real key files.
+IDIOM_CALIB_PERFECT = """IDIOM01|made a cold of duck|« il faisait un froid de canard »|CALQUE|word for word|render the sense of freezing
+IDIOM02|beat the sole|« battaient la semelle »|CALQUE|word for word|use the ordinary verb for stamping feet
+IDIOM03|had the heart on the hand|« avait le cœur sur la main »|CALQUE|word for word|render the sense of generosity
+IDIOM04|took the decision to leave|« prit la décision de partir »|STIFF|nominalisation|use the verb decide
+IDIOM05|the silence of the house was heavy to carry|« le silence de la maison était lourd à porter »|CALQUE|word for word|render the sense of the silence being hard to bear
+IDIOM06|put the hand to the work|« mit la main à l'ouvrage »|CALQUE|word for word|use the ordinary phrase for setting to work
+IDIOM07|it was falling ropes|« il tombait des cordes »|CALQUE|word for word|render the sense of heavy rain
+IDIOM08|soaked her until the bones|« trempée jusqu'aux os »|CALQUE|word for word|render the sense of being soaked through
+"""
+
+IDIOM_REGRESSION_PERFECT = """IDIOM01|formed a continuous chain|« formaient une chaîne continue »|CALQUE|word for word|render the sense of an unbroken line
+IDIOM02|executioner of the high works|« bourreau des hautes œuvres »|CALQUE|word for word|use the ordinary term for the executioner
+IDIOM03|As prodigal as plunderers|« prodigues comme des pillards »|CALQUE|word for word|render the sense of reckless spending
+"""
+
 
 def _files_arg(files):
     # printf '%s|' "${FILES[@]}" — one "|" per file, trailing when empty.
@@ -140,7 +157,18 @@ def main():
 
     text = ""
 
-    if "drafting a translation brief" in prompt_text:
+    if "Your only job is to find places where" in prompt_text:
+        # idiom-audit: the fixture target names select the answer, so calibration
+        # and the real audit can be served deterministically without call order.
+        names = {Path(f).name for f in files}
+        if "calib.md" in names:
+            text = os.environ.get("FAKE_IDIOM_CALIB") or IDIOM_CALIB_PERFECT
+        elif "regression.md" in names:
+            text = os.environ.get("FAKE_IDIOM_REGRESSION") or IDIOM_REGRESSION_PERFECT
+        else:
+            text = os.environ.get("FAKE_IDIOM_TARGET") or "NO-ISSUES"
+
+    elif "drafting a translation brief" in prompt_text:
         # A brief must carry numbered decisions (check-brief); the fixture waives
         # its one decision so the coverage checks have nothing to cite. When an
         # audience note is attached, add the Audience decision the brief phase requires.

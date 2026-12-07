@@ -75,6 +75,46 @@ derived from [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **A calibrated idiom gate, so a stiff or calque rendering cannot reach
+  publish.** The pipeline had no machine check for the defect a bilingual
+  reader notices first: English that is grammatical, faithful and unidiomatic
+  ("made a cold of duck" for « il faisait un froid de canard »). A person
+  catching it by eye was the only defence, and a hand-edit was the only fix.
+  The gate is now two mechanisms, and both are machine-settled:
+  - **brief-time inventory (B)**: `prompts/digest.md` gains Appendix C, one row
+    per idiom, fixed collocation or unit of wordplay with the word-for-word
+    rendering and the calque to avoid; `prompts/brief.md` gains an
+    `## Idiom decisions` table with exactly one PIN/FREE/LICENSE decision per
+    row. `check-brief --idiom-inventory` (repeatable, wired into the prep and
+    audit phases) fails when a digest row has no decision, and a PIN joins the
+    binding term list so `terms-add-pins`/`check-terms` hold every candidate to
+    it.
+  - **calibrated full-text audit gate (A)**: the new `idiom-audit` phase runs
+    on the winner before `critique`. Each independent judge (panel models, never
+    the critic; two voices required) first audits two fixtures with planted
+    faults and 6 controls and must demonstrate recall *and* precision; a judge
+    that cannot is dropped, and fewer than two survivors refuses the phase. The
+    survivors audit the text; `idiom-merge` unions findings (deduplicating on
+    the normalised span) and refuses a hallucinated span or an empty answer.
+    `critique` runs `idiom-link` to turn each finding into a numbered polish
+    entry tagged `[audit: IDIOMnn]`, and `publish` runs `idiom-gate`, which
+    refuses a missing/stale audit, an absent calibration record, an OPEN
+    finding, a duplicate disposition or an unknown tag. A clean audit is the
+    literal line `NO-ISSUES`; a truncated judge can never look like a clean
+    one. `verify` and `check-critique` take the audit/dispositions/brief/fixlog
+    evidence, and `idiom-check` is marked superseded.
+  - The gate is hard for every run after it lands, with no legacy exception: a
+    run whose audit is missing simply cannot publish. A finding is fixed by
+    reopening critique → polish (a `v1.1`), never by editing the prose.
+  - `tests/test_idiom_gate.py` (50 tests) covers the inventory, calibration
+    precision/recall, merge dedup and hallucinated spans, every disposition
+    (QG pin, forbidden QG form, brief pin, forbidden brief form, entry match,
+    audit tag) and the gate negatives (stale sha, OPEN, span still present, no
+    FIXLOG, RULED span gone, duplicate disposition, unknown id, missing
+    calibration/regression record); the fake engine serves both fixtures and
+    the orchestration fixtures seed the audit so the end-to-end chain still
+    exercises the gate.
+
 - **`SECURITY.md`**: a private-reporting path (GitHub vulnerability reporting,
   enabled on the repository) plus an explicit scope — the interesting failures
   are gates that pass without their evidence, and path handling that escapes

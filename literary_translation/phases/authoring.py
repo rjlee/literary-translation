@@ -113,8 +113,12 @@ def brief(ctx, args):
     call.run(ctx, model, "brief", str(brief_path), *attachments)
     # A brief with no [Rn] bullets is invisible to the coverage machinery: rulings
     # reports an empty gap list and every check passes vacuously. Refuse it here,
-    # before a person is asked to approve it.
-    if checks.run_scores("check-brief", [str(brief_path)]) != 0:
+    # before a person is asked to approve it. The idiom inventory is checked
+    # against both digests, so a source idiom cannot be left undecided.
+    brief_check = [str(brief_path)]
+    for dig in (dig_bp, dig_ds):
+        brief_check += ["--idiom-inventory", str(dig)]
+    if checks.run_scores("check-brief", brief_check) != 0:
         print("brief: rejected - the draft needs numbered '- [Rn]' decisions and an INFER column;", file=sys.stderr)
         print(f"brief: the draft is on disk; edit it, then re-run: literary-translation {ctx.textslug} prep", file=sys.stderr)
         print("brief: (do not re-run the brief phase: it would redraft over your edit)", file=sys.stderr)

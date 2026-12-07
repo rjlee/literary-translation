@@ -26,7 +26,7 @@ judgement it can deterministically (never asks a model to count or hash), and
 finishes with independent cross-model evidence. Nothing reaches
 `09_final/target.md` without passing all of it.
 
-- Status: 1.0.0. The offline suite is green (865 tests, fully mocked). No live
+- Status: 1.0.0. The offline suite is green (919 tests, fully mocked). No live
   text run is certified by CI; that is always a manual, human-reviewed step.
 - Python ≥ 3.11, standard library only — no third-party runtime dependencies.
 - All model calls go through the `opencode` CLI, via two project-local runner
@@ -139,8 +139,8 @@ authoritative flag contract; README covers the primary `--source`/`--out` forms.
 | `literary_translation/languages.py` | source-language profiles + detection |
 | `literary_translation/runlog.py` | `RUNLOG.tsv` rows and the run-summary block |
 | `literary_translation/phases/` | one module per phase group; `_registry.py` holds the callables, `manifest.py` the metadata |
-| `prompts/` | 38 prompt templates, tokenised for the source language (`{{SOURCE_LANG}}`) |
-| `tests/` | 17 modules, 865 mocked tests, invented fixtures under `tests/fixtures/` |
+| `prompts/` | 39 prompt templates, tokenised for the source language (`{{SOURCE_LANG}}`) |
+| `tests/` | 18 modules, 919 mocked tests, invented fixtures under `tests/fixtures/` |
 | `docs/` | `new-text-runbook.md` (operations), `pipeline-overview.md` (design), review prompt |
 | `.opencode/` | runner agents, the `literary-translation` skill, project config |
 | `bin/` | `judge-stress.sh` (live stress test, never automated), `stampcheck.py` (byte-identical artefacts) |
@@ -239,5 +239,5 @@ or a live phase "just to check" — the mocked suite is the check.
 - `README.md` — setup, harness-first usage, roster configuration, single-model mode
 - `.opencode/skills/literary-translation/SKILL.md` — the operating contract for driving a run
 - `docs/new-text-runbook.md` — the operational order for a new text, house rules, real costs
-- `docs/pipeline-overview.md` — the 45 phases, the cast, the verification spine
+- `docs/pipeline-overview.md` — the 46 phases, the cast, the verification spine
 - `CHANGELOG.md` — what changed and why, newest first

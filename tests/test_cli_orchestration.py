@@ -29,6 +29,38 @@ FIXTURES = Path(__file__).resolve().parent / "fixtures"
 INDEP_SHADOW = "example/foxtrot-flash"
 
 
+def seed_idiom_audit(text, cand):
+    """Stage a clean, calibrated audit for a hand-seeded finalise tree.
+
+    The publish gate requires the audit for every run. A NO-ISSUES audit is a
+    legitimate clean result; the fixture stages it directly so these tests keep
+    exercising publish, not the auditor.
+    """
+    import hashlib
+
+    def sha(path):
+        return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+    fx = REPO / "literary_translation" / "data" / "idiom"
+    d = Path(text) / "07_fixes" / "idiom"
+    d.mkdir(parents=True, exist_ok=True)
+    lines = [
+        "# Idiom audit",
+        f"target: 05_pass2/{Path(cand).name}",
+        f"target-sha: {sha(cand)}",
+        f"prompt-sha: {sha(REPO / 'prompts' / 'idiom-audit.md')}",
+        f"calib-sha: {sha(fx / 'calib.md')}",
+        f"calib-key-sha: {sha(fx / 'calib.key')}",
+        f"regression-sha: {sha(fx / 'regression.md')}",
+        f"regression-key-sha: {sha(fx / 'regression.key')}",
+    ]
+    for j in ("mm", "gem"):
+        lines += [f"judge: {j}", f"calib: {j} PASS", f"regression: {j} PASS"]
+    lines += ["---", "NO-ISSUES"]
+    (d / "audit.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    (d / "dispositions.md").write_text("", encoding="utf-8")
+
+
 class TestOrchestration(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -1231,6 +1263,7 @@ class TestOrchestration(unittest.TestCase):
         for rel in ("02_brief/brief.md", "03_glossary/binding.md",
                     "06_qa/questions-quality.md", "06_qa/terms.txt"):
             self.approve("fin8", rel)
+        seed_idiom_audit(text, text / "05_pass2" / "ds-A.md")
         return text
 
     def test_54_winner_finalisation(self):
@@ -1712,6 +1745,7 @@ class TestOrchestration(unittest.TestCase):
         for rel in ("02_brief/brief.md", "03_glossary/binding.md",
                     "06_qa/questions-quality.md", "06_qa/terms.txt"):
             self.approve(slug, rel)
+        seed_idiom_audit(text, text / "05_pass2" / "ds-A.md")
         r = self.run_cli(slug, "critique", "ds-A", env={
             "FAKE_VERDICT": 'P1|TOO LITERAL|"candidate" vs « le texte » - flat; direction: re-solve'})
         self.assertEqual(r.rc, 0, r.text)
@@ -2286,6 +2320,7 @@ class TestOrchestration(unittest.TestCase):
         PD.mkdir(parents=True, exist_ok=True)
         (PD / "fix-1.txt").write_text(f"variant polished text\nFIXLOG\n{fixlog}\n",
                                       encoding="utf-8")
+        seed_idiom_audit(text, text / "05_pass2" / f"{WIN}.md")
         r = self.run_cli("e2e16", "polish", WIN, env={
             "FAKE_VERDICT": MUTANTS, "FAKE_TERMS": "variant",
             "FAKE_POLISH_DIR": str(PD)})
@@ -4033,6 +4068,16 @@ class TestRunPhase(unittest.TestCase):
         self.assertTrue((self.tx / "05_pass2" / "bp-A-P.md").is_file())
         self.assertIn("variant polished text",
                       (self.tx / "05_pass2" / "bp-A-P.md").read_text(encoding="utf-8"))
+        # the calibrated audit ran before critique, and its evidence is staged
+        self.assertIn("idiom-audit: calibration PASS", r.text)
+        audit = (self.tx / "07_fixes" / "idiom" / "audit.md").read_text(encoding="utf-8")
+        self.assertIn("NO-ISSUES", audit)
+        self.assertEqual(audit.count("judge: "), 2)
+        for j in ("mm", "mimo", "gem"):
+            if f"judge: {j}" in audit:
+                self.assertIn(f"calib: {j} PASS", audit)
+                self.assertIn(f"regression: {j} PASS", audit)
+        self.assertTrue((self.tx / "07_fixes" / "idiom" / "calib.md").is_file())
         # every human sign-off the run waived is recorded by the real machinery
         rows = self._auto_approvals()
         for rel in ("02_brief/brief.md", "03_glossary/binding.md", "06_qa/terms.txt",

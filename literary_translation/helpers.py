@@ -722,7 +722,7 @@ def verify_polished(ctx, alias_p, qfile):
     t = ctx.t
     if (t / "03_glossary" / "inventions.md").is_file():
         approvals.require_approved(ctx, "03_glossary/inventions.md")
-    return checks.run_scores("verify", [
+    args = [
         "--gate", str(t / "05_pass2" / "_jury" / "gate"),
         "--questions", qfile,
         "--align", str(t / "05_pass2" / "_jury" / "align"),
@@ -733,7 +733,16 @@ def verify_polished(ctx, alias_p, qfile):
         "--factqa", str(t / "06_qa" / "factqa"),
         "--adjudicate", str(t / "05_pass2" / "_jury" / "factqa"),
         "--write-adj", alias_p,
-    ])
+    ]
+    audit = t / "07_fixes" / "idiom" / "audit.md"
+    if audit.is_file():
+        args += [
+            "--idiom-audit", str(audit),
+            "--idiom-dispositions", str(t / "07_fixes" / "idiom" / "dispositions.md"),
+            "--idiom-brief", str(t / "02_brief" / "brief.md"),
+            "--idiom-fixlog", str(t / "07_fixes" / f"{alias_p[:-2]}.fixlog.md"),
+        ]
+    return checks.run_scores("verify", args)
 
 
 def polish_dep_paths(ctx, alias_p, candidate, src, brief, glos):
@@ -756,6 +765,22 @@ def polish_dep_paths(ctx, alias_p, candidate, src, brief, glos):
         str(ctx.root / "prompts" / "factqa-compare.md"),
         str(ctx.root / "prompts" / "backtranslate.md"),
     ]
+    # The idiom evidence is part of what polish verified. Record only what
+    # exists: a missing path hashes as null, which would make the stamp stale
+    # forever (the same rule as the optional -r2 evidence below). A run that
+    # skipped the audit is refused at publish, not by a poisoned stamp.
+    for p in (
+        t / "07_fixes" / "idiom" / "audit.md",
+        t / "07_fixes" / "idiom" / "dispositions.md",
+        t / "07_fixes" / "idiom" / "calib.md",
+        ctx.root / "prompts" / "idiom-audit.md",
+        ctx.root / "literary_translation" / "data" / "idiom" / "calib.md",
+        ctx.root / "literary_translation" / "data" / "idiom" / "calib.key",
+        ctx.root / "literary_translation" / "data" / "idiom" / "regression.md",
+        ctx.root / "literary_translation" / "data" / "idiom" / "regression.key",
+    ):
+        if p.is_file():
+            paths.append(str(p))
     import glob
     for j in ctx.roster.judges:
         # Run-2 evidence exists only when the regression actually re-ran a

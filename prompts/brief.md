@@ -19,6 +19,19 @@ Produce one lean brief (~300-500 words) covering:
 
 Keep the body lean (~300-500 words). Put the reader-bridge decisions in one appendix table, capped at 10 rows, one line each: `| FR item | DECISION | NOTE | INFER |`. DECISION is HELP-IN, MARK, GENERALISE or OMIT. NOTE says what English must do (at most one short narration-placed clarification, never inside dialogue). INFER says what the reader must still understand from context alone when the decision is MARK; write `-` for the other decisions. A MARK row with no INFER is refused, because the reader probe is generated from it.
 
+Idiom inventory. The digests' Appendix C lists the source idioms. Copy every row into a section headed `## Idiom decisions`, one row each, and decide it:
+
+| FR | DECISION | EN | NOTE |
+|---|---|---|---|
+| « le snippet » | PIN | "the exact English" | why |
+
+Copy the FR snippet verbatim, guillemets included. DECISION is exactly one of:
+- PIN: the brief fixes the English rendering. EN is required, in double quotes, and the same literal must appear in a numbered `[Rn]` decision. The term list enforces it.
+- FREE: render by sense, with no fixed wording. EN is `-`.
+- LICENSE: the departure is licensed in the brief's licensed-inventions table. EN is the licensed rendering, or `-`.
+
+Do not merge rows, do not add rows the digests did not list, and do not leave a row undecided. When the digests list no idioms, write the single row `| none | FREE | - | the digests list no idioms |`.
+
 End the brief with a section headed `## Decisions`, one bullet per binding choice, numbered consecutively:
 `- [R1] <the decision, including any exact English wording it pins or forbids>`
 `- [R2] ...`
