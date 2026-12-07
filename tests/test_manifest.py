@@ -465,3 +465,32 @@ class TestRenderPhaseRows(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestApprovalKeysAreSeparatorNeutral(unittest.TestCase):
+    """Approval rows are keyed "05_pass2/bp-A-P.md" — always forward slashes.
+
+    On Windows, callers derive the key with ``str(path.relative_to(t))``, which
+    yields backslashes, so is_approved() never matched its own row and
+    next_step() suggested "publish" forever. The key is normalised at the
+    boundary now; this pins it on every platform.
+    """
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name)
+        self.t = self.root / "texts" / "t1"
+        (self.t / "02_brief").mkdir(parents=True)
+        (self.t / "02_brief" / "brief.md").write_text("# brief\n", encoding="utf-8")
+        self.ctx = context_mod.Context(root=self.root, textslug="t1",
+                                       roster=_roster(), roster_pinned=None, t=self.t)
+
+    def test_backslash_key_matches_a_forward_slash_approval(self):
+        approvals.approve(self.ctx, "02_brief/brief.md")
+        self.assertTrue(approvals.is_approved(self.ctx, "02_brief\\brief.md"))
+
+    def test_approving_with_a_backslash_key_records_forward_slashes(self):
+        approvals.approve(self.ctx, "02_brief\\brief.md")
+        row = (self.t / "APPROVALS.tsv").read_text(encoding="utf-8").splitlines()[0]
+        self.assertEqual(row.split("\t")[0], "02_brief/brief.md")

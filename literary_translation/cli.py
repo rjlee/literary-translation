@@ -355,6 +355,16 @@ def main(argv=None):
     if argv is None:
         argv = sys.argv[1:]
 
+    # A Windows console defaults to a legacy codepage (cp1252), so printing a
+    # French guillemet, a Chinese name or an em dash would raise
+    # UnicodeEncodeError mid-run. Force UTF-8 on the standard streams once, here.
+    # errors="replace" keeps a hostile stream from turning a report into a crash.
+    for _stream in (sys.stdout, sys.stderr):
+        try:
+            _stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError):
+            pass
+
     # call subcommand (the original generic-runner CLI contract) — before anything else; call
     # takes no input flags at all.
     if argv and argv[0] == "call":

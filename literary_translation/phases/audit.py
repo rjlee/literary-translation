@@ -224,7 +224,7 @@ def health(ctx, args):
                 failed = 1
     # baseline hygiene (warn, not fail)
     try:
-        proc = subprocess.run(["git", "-C", str(ctx.root), "status", "--porcelain"], capture_output=True, text=True, timeout=15)
+        proc = subprocess.run(["git", "-C", str(ctx.root), "status", "--porcelain"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15)
         if proc.returncode == 0:
             if proc.stdout.strip():
                 print("  [warn] working tree has uncommitted changes (audit baseline not clean)")

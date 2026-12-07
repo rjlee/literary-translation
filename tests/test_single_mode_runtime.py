@@ -332,3 +332,29 @@ class TestProduceSkipsBaselineUnderLean(_Fixture):
         self.assertIn("zero-shot baselines x1", text)
 
 
+
+
+class TestWindowsSeparators(unittest.TestCase):
+    """Stamp bookkeeping must work when paths carry backslashes.
+
+    The roster-key pattern was POSIX-only, so on Windows no roster entry ever
+    matched: a model swap (or a single-mode flip) silently failed to invalidate
+    the stamp. These assert the parsing directly, which fails on any platform
+    if the pattern regresses to forward slashes only.
+    """
+
+    def test_roster_key_with_backslashes_is_recognised(self):
+        key = "C:\\run\\texts\\t1\\.deps\\engines-polish.txt"
+        self.assertEqual(deps_mod._roster_name_from_key(key), "polish")
+
+    def test_roster_key_with_mixed_separators_is_recognised(self):
+        key = "C:\\run/texts/t1/.deps/engines.txt"
+        self.assertEqual(deps_mod._roster_name_from_key(key), "")
+
+    def test_roster_key_on_posix_is_unchanged(self):
+        key = "/run/texts/t1/.deps/engines-rank.txt"
+        self.assertEqual(deps_mod._roster_name_from_key(key), "rank")
+
+    def test_a_plain_input_path_is_not_a_roster_key(self):
+        self.assertIsNone(deps_mod._roster_name_from_key(
+            "C:\\run\\texts\\t1\\06_qa\\questions-quality.md"))

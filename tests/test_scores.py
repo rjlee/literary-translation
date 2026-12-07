@@ -812,11 +812,11 @@ class TestRulings(unittest.TestCase):
     def test_tagging_is_idempotent_and_numbered(self):
         b = self.brief("- first decision of the brief", "- second decision of the brief")
         self.assertEqual(run_scores("rulings-tag", b).returncode, 0)
-        once = open(b).read()
+        once = open(b, encoding="utf-8").read()
         self.assertIn("[R1]", once)
         self.assertIn("[R2]", once)
         self.assertEqual(run_scores("rulings-tag", b).returncode, 0)
-        self.assertEqual(open(b).read(), once)
+        self.assertEqual(open(b, encoding="utf-8").read(), once)
 
 
 class TestCheckBrief(unittest.TestCase):
@@ -1015,7 +1015,7 @@ class TestVoiceConsistency(unittest.TestCase):
     def test_both_forms_is_a_fault(self):
         r, out = self.run_on("\u201cUp!\u201d croak I. Later: I croak nothing.\n")
         self.assertEqual(r.returncode, 1)
-        self.assertIn("croak I", open(out).read())
+        self.assertIn("croak I", open(out, encoding="utf-8").read())
 
     def test_one_form_is_clean(self):
         # only the ruled inversion appears; no plain "I croak" anywhere.
@@ -1195,7 +1195,7 @@ class TestUntaggedPinnedLiterals(unittest.TestCase):
     def check(self, brief_text, terms=""):
         b = tmpfile(self.d, "brief.md", brief_text)
         t = tmpfile(self.d, "terms.txt", terms) if terms else ""
-        return [x[0] for x in scores.untagged_pinned_literals(b, open(t).read() if t else "")]
+        return [x[0] for x in scores.untagged_pinned_literals(b, open(t, encoding="utf-8").read() if t else "")]
 
     def test_pinned_rendering_in_prose_is_named(self):
         got = self.check('Address him "Mister Beaumont" throughout.\n')
@@ -1602,7 +1602,7 @@ class TestFunnyJudging(unittest.TestCase):
         r = run_scores("pick-inventions", self.cands(), self.gloss(), out,
                        "--funny-dir", d, "--sound-floor", "0.3")
         self.assertEqual(r.returncode, 0, r.stderr)
-        pinned = open(out).read()
+        pinned = open(out, encoding="utf-8").read()
         self.assertIn("| Ted E. Ous |", pinned)
         self.assertIn("| 6pt/2x1 |", pinned)
 
@@ -1615,7 +1615,7 @@ class TestFunnyJudging(unittest.TestCase):
         r = run_scores("pick-inventions", self.cands(), self.gloss(), out,
                        "--funny-dir", d, "--sound-floor", "0.3")
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn("3x1", open(out).read())
+        self.assertIn("3x1", open(out, encoding="utf-8").read())
 
     def test_funny_winner_wins_even_when_the_score_is_low(self):
         # The phonetic score is advisory now: the blind hearing test is the gate.
@@ -1627,7 +1627,7 @@ class TestFunnyJudging(unittest.TestCase):
         r = run_scores("pick-inventions", self.cands(), self.gloss(), out,
                        "--funny-dir", d)
         self.assertEqual(r.returncode, 0, r.stderr)
-        pinned = open(out).read()
+        pinned = open(out, encoding="utf-8").read()
         self.assertIn("| Ted E. Ous |", pinned)
         self.assertIn("(advisory)", pinned)
 
@@ -1791,7 +1791,7 @@ class TestInventions(unittest.TestCase):
         out = os.path.join(self.d, "pinned.md")
         r = run_scores("pick-inventions", c, g, out, "--funny-dir", f, "--carry", old)
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn("| Don Key |", open(out).read())
+        self.assertIn("| Don Key |", open(out, encoding="utf-8").read())
         self.assertIn("kept Don Key", r.stderr)
 
     def test_free_needs_the_license_pun_policy(self):

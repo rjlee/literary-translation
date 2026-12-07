@@ -155,8 +155,12 @@ def dep_check_paths(ctx, name, *paths):
 
 
 def _roster_name_from_key(key):
-    """-> phase name for a roster stamp key, or None for a non-roster key."""
-    m = re.search(r"/\.deps/engines(?:-([^/]+))?\.txt$", str(key))
+    """-> phase name for a roster stamp key, or None for a non-roster key.
+
+    Stamp keys are written with the host separator, so match both `/` and `\\`
+    (a POSIX-only pattern silently skipped every roster check on Windows).
+    """
+    m = re.search(r"[\\/]\.deps[\\/]engines(?:-([^\\/]+))?\.txt$", str(key))
     if not m:
         return None
     return m.group(1) or ""

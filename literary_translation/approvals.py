@@ -32,7 +32,18 @@ def sha256_of(path):
     return h.hexdigest()
 
 
+def _rel_key(rel) -> str:
+    """Approval rows are keyed with forward slashes.
+
+    On Windows ``str(Path.relative_to(...))`` yields backslashes, so a caller
+    that derives a key from a path would never match its own recorded row.
+    Normalise once, here, rather than trusting every caller.
+    """
+    return str(rel).replace("\\", "/")
+
+
 def is_approved(ctx, rel) -> bool:
+    rel = _rel_key(rel)
     abs_path = ctx.t / rel
     if not abs_path.is_file():
         return False
@@ -73,8 +84,8 @@ def sanitize_note(note):
 
 
 def approve(ctx, rel, note=""):
-    art = rel
-    abs_path = ctx.t / rel
+    art = _rel_key(rel)
+    abs_path = ctx.t / art
     if not abs_path.is_file():
         print(f"cannot approve missing {abs_path}", file=sys.stderr)
         raise SystemExit(1)

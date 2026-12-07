@@ -98,7 +98,8 @@ def _run_engine(argv_list, out_fh, call_env, timeout):
     124/137 as the model's own budget verdict and never retry the same budget.
     """
     proc = subprocess.Popen(argv_list, stdout=out_fh, stderr=subprocess.PIPE,
-                            text=True, env=call_env)
+                            text=True, encoding="utf-8", errors="replace",
+                            env=call_env)
     try:
         _, err = proc.communicate(timeout=timeout)
         return proc.returncode if proc.returncode is not None else 0, err or ""
@@ -264,7 +265,7 @@ def _snapshot_tree(root, out_rel):
     try:
         proc = subprocess.run(
             ["git", "-C", str(root), "status", "--porcelain", "--untracked-files=all"],
-            capture_output=True, text=True,
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
         )
         if proc.returncode != 0:
             return None
@@ -501,7 +502,9 @@ def run(ctx, model, prompt, out, *attachments, timeout=None, reasoning_effort=No
                 except Exception:
                     pass
                 raise SystemExit(1)
-            os.rename(tmp_dest, out_path)
+            # os.replace, not os.rename: on Windows rename refuses an existing
+            # destination, so every artefact overwrite failed with WinError 183.
+            os.replace(tmp_dest, out_path)
             tmp_dest = None
         except OSError as e:
             # The model call succeeded but the artefact did not land — say so

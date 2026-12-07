@@ -93,6 +93,13 @@ def _sed_capture(line, pattern):
 def main():
     argv = sys.argv[1:]
 
+    # Match the real engine, which writes UTF-8 regardless of console codepage.
+    for _stream in (sys.stdout, sys.stderr):
+        try:
+            _stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError):
+            pass
+
     model = ""
     files = []
     prompt = ""

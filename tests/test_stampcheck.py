@@ -65,3 +65,32 @@ class TestStampcheck(unittest.TestCase):
         r = run_check(empty)
         self.assertEqual(r.returncode, 2)
         self.assertIn("no", r.stderr)
+
+
+class TestWindowsPaths(unittest.TestCase):
+    """Reported paths must be displayed relative to the text dir on every
+    platform. The first cut stripped ``str(t) + "/"``, which never matches a
+    Windows path, so CI printed the full ``C:\\Users\\...`` path."""
+
+    def test_display_path_strips_a_windows_prefix(self):
+        from pathlib import Path
+        sys.path.insert(0, str(STAMPCHECK.parent))
+        import stampcheck
+        t = Path("C:/Users/runner/AppData/Local/Temp/t1")
+        self.assertEqual(
+            stampcheck.display_path("C:\\Users\\runner\\AppData\\Local\\Temp\\t1\\a.md", t),
+            "a.md")
+
+    def test_display_path_strips_a_posix_prefix(self):
+        from pathlib import Path
+        sys.path.insert(0, str(STAMPCHECK.parent))
+        import stampcheck
+        t = Path("/tmp/t1")
+        self.assertEqual(stampcheck.display_path("/tmp/t1/a.md", t), "a.md")
+
+    def test_display_path_leaves_an_outside_path_alone(self):
+        from pathlib import Path
+        sys.path.insert(0, str(STAMPCHECK.parent))
+        import stampcheck
+        self.assertEqual(stampcheck.display_path("/elsewhere/a.md", Path("/tmp/t1")),
+                         "/elsewhere/a.md")

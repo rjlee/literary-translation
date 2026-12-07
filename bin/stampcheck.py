@@ -22,6 +22,20 @@ def sha(p: Path) -> str:
     return h.hexdigest()
 
 
+def display_path(path: str, t: Path) -> str:
+    """Show a recorded path relative to the text dir, on either separator.
+
+    A stamp may have been written on another OS (a run dir can be moved), and
+    Windows records backslashes. Normalise both sides before comparing, so the
+    report never prints an absolute temp path.
+    """
+    p_norm = str(path).replace("\\", "/")
+    t_norm = str(t).replace("\\", "/").rstrip("/") + "/"
+    if p_norm.startswith(t_norm):
+        return p_norm[len(t_norm):]
+    return str(path)
+
+
 def main(argv):
     t = Path(argv[1] if len(argv) > 1 else ".").resolve()
     deps = t / ".deps"
@@ -54,7 +68,7 @@ def main(argv):
                 bad.append(("changed", path))
         print(f"{'STALE' if bad else 'ok':5} {f.name}")
         for why, path in bad:
-            print(f"        {why}: {path.replace(str(t) + '/', '')}")
+            print(f"        {why}: {display_path(path, t)}")
         stale_any = stale_any or bool(bad)
     return 1 if stale_any else 0
 

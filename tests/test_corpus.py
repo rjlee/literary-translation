@@ -99,11 +99,11 @@ class TestInventionsCorpus(unittest.TestCase):
         Same table, same hearings, brief switched to the default homophone
         policy: the free row becomes illegal and the check must say so.
         """
-        with open(os.path.join(INV, "02_brief", "brief.md")) as fh:
+        with open(os.path.join(INV, "02_brief", "brief.md"), encoding="utf-8") as fh:
             brief = fh.read()
         d = tempfile.mkdtemp()
         p = os.path.join(d, "brief.md")
-        with open(p, "w") as fh:
+        with open(p, "w", encoding="utf-8") as fh:
             fh.write(brief.replace("Inventions policy: license-pun",
                                    "Inventions policy: homophone"))
         r = run_scores(
@@ -116,11 +116,11 @@ class TestInventionsCorpus(unittest.TestCase):
         self.assertIn("MECHANISM free needs", r.stderr)
 
     def test_a_missing_pin_is_refused(self):
-        with open(os.path.join(INV, "03_glossary", "inventions.md")) as fh:
+        with open(os.path.join(INV, "03_glossary", "inventions.md"), encoding="utf-8") as fh:
             rows = [l for l in fh if not l.startswith("| hamster-de-brumaire ")]
         d = tempfile.mkdtemp()
         p = os.path.join(d, "inventions.md")
-        with open(p, "w") as fh:
+        with open(p, "w", encoding="utf-8") as fh:
             fh.writelines(rows)
         r = run_scores("inventions-check", p,
                        os.path.join(INV, "03_glossary", "binding.md"),
@@ -130,11 +130,11 @@ class TestInventionsCorpus(unittest.TestCase):
         self.assertIn("hamster-de-brumaire: marked invent in the glossary but missing", r.stderr)
 
     def test_a_question_that_demands_the_waived_homophone_is_refused(self):
-        with open(os.path.join(INV, "06_qa", "questions-quality.md")) as fh:
+        with open(os.path.join(INV, "06_qa", "questions-quality.md"), encoding="utf-8") as fh:
             qs = fh.read()
         d = tempfile.mkdtemp()
         p = os.path.join(d, "questions.md")
-        with open(p, "w") as fh:
+        with open(p, "w", encoding="utf-8") as fh:
             fh.write(qs + "\nQ99|QG|escargot-de-brumaire lands as a homophone of the "
                           "French name.\n")
         r = run_scores("policy-check", p,

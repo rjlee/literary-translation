@@ -295,3 +295,20 @@ class TestMalformedOutput(unittest.TestCase):
                                           "LT_TIMEOUT_JUDGE": "bad"}):
             # neither valid: default wins
             self.assertEqual(call._timeout_for("example/delta-flash"), 600)
+
+
+class TestArtefactOverwriteIsPortable(unittest.TestCase):
+    """Re-writing an existing artefact must work on Windows.
+
+    The atomic write used os.rename, which on Windows refuses an existing
+    destination (WinError 183), so every retry over a prior artefact failed
+    with "could not write output artefact". os.replace is the portable
+    primitive; this pins the call site so a future edit cannot restore rename.
+    """
+
+    def test_the_artefact_write_uses_replace_not_rename(self):
+        import inspect
+        from literary_translation import call as call_mod
+        src = inspect.getsource(call_mod)
+        self.assertNotIn("os.rename(", src)
+        self.assertIn("os.replace(", src)

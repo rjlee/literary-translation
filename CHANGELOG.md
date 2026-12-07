@@ -14,6 +14,31 @@ derived from [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   project-local agents too, exactly as a clean clone ships them. The suite
   failed this way on a fresh CI runner and not locally.
 
+- **Windows: artefact writes, roster stamps, approval keys, stampcheck paths,
+  and non-ASCII output.** The first CI run on `windows-latest` failed 45 tests
+  in five distinct ways, every one a real portability defect rather than test
+  noise:
+  - the atomic artefact write used `os.rename`, which on Windows refuses an
+    existing destination (`WinError 183`), so any overwrite — a retry, a
+    `health` ping, a second `digest` — failed with "could not write output
+    artefact"; it now uses `os.replace`;
+  - the roster-stamp key pattern was POSIX-only (`/\.deps/engines…`), so no
+    roster entry ever matched on Windows and a model or profile swap silently
+    failed to invalidate a stamp; the pattern accepts either separator;
+  - approval rows are keyed with forward slashes, but callers derived the key
+    with `str(path.relative_to(t))`, which yields backslashes on Windows, so
+    `is_approved` never matched its own row and `next_step` suggested
+    `publish` forever; keys are normalised at the boundary;
+  - `stampcheck` stripped `str(t) + "/"`, which never matches a Windows path,
+    so the report printed absolute `C:\Users\…` paths; display now normalises
+    separators (and tolerates a run dir moved between platforms);
+  - the CLI, the git snapshot reader, and the engine's stderr were decoded
+    with the locale codepage, so a French guillemet or an IPA glyph raised
+    `UnicodeEncodeError`/`UnicodeDecodeError` mid-run on a cp1252 console;
+    standard streams are UTF-8 with `errors="replace"`.
+
+  Five regression tests pin the call sites so these cannot return silently.
+
 ### Added
 
 - **`LT_SINGLE_PROFILE=lean|full` for single-model runs**: `lean` (now the
