@@ -59,6 +59,14 @@ on Ubuntu and Windows for Python 3.11–3.13; the tests that exercise a POSIX-on
 primitive — a symlink escape test and the live bash `judge-stress.sh` tool —
 skip themselves on Windows.
 
+Windows support was earned in CI, not assumed: the first green run surfaced
+several host-portability defects and they are fixed — stamp keys are canonicalised
+for 8.3 vs long paths, catalogue files are written newline-untranslated so a
+file's bytes match its recorded hash, approval keys use forward slashes, and
+subprocess output is decoded as UTF-8 rather than the console codepage. Those
+paths are covered by the Windows jobs, so a regression fails CI rather than a
+Windows run.
+
 ## How to use — via the harness (primary)
 
 **The primary way to use the pipeline: open this repository in OpenCode** —

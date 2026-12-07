@@ -26,6 +26,9 @@ classifiers = [
 [project.scripts]
 literary-translation = "literary_translation.cli:main"
 
+[project.urls]
+Repository = "https://github.com/rjlee/literary-translation"
+
 [tool.setuptools]
 packages = ["literary_translation", "literary_translation.phases"]
 
