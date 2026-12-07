@@ -378,3 +378,39 @@ class TestRosterFileHashInvariant(unittest.TestCase):
         on_disk = hashlib.sha256(Path(path).read_bytes()).hexdigest()
         self.assertEqual(on_disk, deps_mod.roster_sha(ctx, "polish"))
         self.assertNotIn(b"\r\n", Path(path).read_bytes())
+
+
+class TestCandFreshRosterRequirement(unittest.TestCase):
+    """A caller-supplied roster path must still be recorded in the stamp.
+
+    cand_fresh() exempts the roster entry from the per-path hash check because
+    the recorded-keys loop already verified it against roster_sha(). Once stamp
+    keys were canonicalised, the exemption briefly skipped the *membership*
+    check too, so a stamp with no roster entry read as fresh. Pin both halves.
+    """
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        r = _resolve(_local_model_env(single_mode=True))
+        self.ctx, self.t = _make_ctx(self.root, "cand-fresh", r)
+        (self.t / "05_pass2").mkdir(parents=True, exist_ok=True)
+        self.cand = self.t / "05_pass2" / "ds-A.md"
+        self.cand.write_text("candidate\n", encoding="utf-8")
+        self.stamp = self.t / ".deps" / "gate-ds-A.json"
+
+    def _record(self, *paths):
+        deps_mod.cand_stamp(self.ctx, str(self.stamp), *paths)
+
+    def test_a_recorded_roster_entry_is_fresh(self):
+        roster = self.t / ".deps" / "engines-gate.txt"
+        deps_mod.engine_roster(self.ctx, "gate")
+        self._record(self.cand, roster)
+        self.assertTrue(deps_mod.cand_fresh(self.ctx, str(self.stamp),
+                                            str(roster)))
+
+    def test_an_unrecorded_roster_path_is_not_fresh(self):
+        roster = self.t / ".deps" / "engines-gate.txt"
+        deps_mod.engine_roster(self.ctx, "gate")
+        self._record(self.cand)
+        self.assertFalse(deps_mod.cand_fresh(self.ctx, str(self.stamp),
+                                             str(roster)))

@@ -433,10 +433,15 @@ def cand_fresh(ctx, stamp, *paths):
         by_key[dep_key(key)] = recorded
     for p in paths:
         s = str(p)
+        canonical = dep_key(s)
         kn = _roster_name_from_key(s)
         if kn is not None:
-            continue  # the roster entry was verified above
-        canonical = dep_key(s)
+            # The hash was verified above. The caller's path must still be
+            # recorded: a missing roster entry is not fresh (the pre-canonical
+            # code required ``s in data`` before this exemption).
+            if canonical not in by_key:
+                return False
+            continue
         if canonical not in by_key:
             return False
         if by_key[canonical] != _sha256_file(s):

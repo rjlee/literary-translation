@@ -59,13 +59,13 @@ on Ubuntu and Windows for Python 3.11–3.13; the tests that exercise a POSIX-on
 primitive — a symlink escape test and the live bash `judge-stress.sh` tool —
 skip themselves on Windows.
 
-Windows support was earned in CI, not assumed: the first green run surfaced
-several host-portability defects and they are fixed — stamp keys are canonicalised
-for 8.3 vs long paths, catalogue files are written newline-untranslated so a
-file's bytes match its recorded hash, approval keys use forward slashes, and
-subprocess output is decoded as UTF-8 rather than the console codepage. Those
-paths are covered by the Windows jobs, so a regression fails CI rather than a
-Windows run.
+Windows support was earned in CI, not assumed: getting the Windows jobs green
+surfaced several host-portability defects, now fixed — stamp keys are
+canonicalised for 8.3 vs long paths, the roster stamp is written
+newline-untranslated so its bytes match its recorded hash, approval keys use
+forward slashes, and subprocess output is decoded as UTF-8 rather than the
+console codepage. Those paths are covered by the Windows jobs, so a regression
+fails CI rather than a Windows run.
 
 ## How to use — via the harness (primary)
 
@@ -271,7 +271,7 @@ See [docs/pipeline-overview.md](docs/pipeline-overview.md#part-6--two-modes).
 ### Tests
 
 ```bash
-python3 -m unittest discover -s tests            # full suite (863 tests, fully mocked)
+python3 -m unittest discover -s tests            # full suite (865 tests, fully mocked)
 python3 -m unittest discover -s tests -p 'test_scores.py' -v
 ```
 

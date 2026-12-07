@@ -37,7 +37,7 @@ derived from [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
     `UnicodeEncodeError`/`UnicodeDecodeError` mid-run on a cp1252 console;
     standard streams are UTF-8 with `errors="replace"`.
 
-  Five regression tests pin the call sites so these cannot return silently.
+  Regression tests pin each call site so these cannot return silently.
 
 - **Dep stamps are keyed by file identity, not by path spelling.** The second
   Windows CI run showed every recorded input of every verdict reported as
@@ -52,7 +52,8 @@ derived from [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   LF text, but `engine_roster()` wrote the file in text mode, which on Windows
   emits CRLF, so the file's bytes could never hash to the value being compared.
   Every roster check then reported "judged under a different roster" on
-  Windows — the cause of the last 28 CI failures. A regression test asserts the
+  Windows — the cause of the 28 failures in the next Windows run. A regression
+  test asserts the
   written file's bytes hash to `roster_sha()`.
 
 - **Per-candidate freshness compares canonical stamp keys.** `dep-write` stores
