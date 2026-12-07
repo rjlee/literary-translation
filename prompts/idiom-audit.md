@@ -11,6 +11,7 @@ IDIOMnn|<verbatim English span>|« the {{SOURCE_LANG}} phrase it renders »|STIF
 Rules:
 - Copy the English span verbatim from the translation. Quote the shortest run of words that carries the fault; it must occur in the attached text character for character. Typography is copied too.
 - Quote the {{SOURCE_LANG}} phrase in guillemets, as it appears in the source.
+- A CALQUE claim is a claim about the words: the English must reuse the {{SOURCE_LANG}} words, so the cited phrase has to be the one the span actually renders. If the translation replaced the source image or collocation with a different one of its own, the English may be odd but it is not a calque, and an idiom that is ordinary English is not a fault at all however the source phrased it.
 - Print exactly one of STIFF or CALQUE, never both.
 - The reason is one short clause. Do not use a pipe character anywhere after the source field.
 - Direction is intent, never a replacement sentence: say what effect the English must achieve ("render the sense of ...", "use the ordinary verb for ..."), never a finished wording.

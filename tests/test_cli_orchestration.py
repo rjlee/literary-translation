@@ -1221,8 +1221,8 @@ class TestOrchestration(unittest.TestCase):
 
     # 54 -- winner finalisation: critique -> polish (regression) -> publish ----
 
-    def _fin8_seed(self):
-        text = self.text("fin8")
+    def _fin8_seed(self, slug="fin8"):
+        text = self.text(slug)
         for d in ("00_source", "02_brief", "03_glossary", "06_qa/factqa",
                   "05_pass2/_jury/gate", "05_pass2/_jury/align",
                   "09_final", "08_shadow"):
@@ -1262,9 +1262,32 @@ class TestOrchestration(unittest.TestCase):
         )
         for rel in ("02_brief/brief.md", "03_glossary/binding.md",
                     "06_qa/questions-quality.md", "06_qa/terms.txt"):
-            self.approve("fin8", rel)
+            self.approve(slug, rel)
         seed_idiom_audit(text, text / "05_pass2" / "ds-A.md")
         return text
+
+    def test_54a_idiom_audit_retries_a_short_calibration_draw(self):
+        """One missing item on the first draw must not fail the gate.
+
+        A judge is a sampling process: Qwen passed the same fixture 8/8 and then
+        missed one item minutes later on an unchanged file. The phase takes a
+        second sample, and the header must describe the file that survived.
+        """
+        text = self._fin8_seed("fin8a")
+        counter = text / "07_fixes"
+        counter.mkdir(parents=True, exist_ok=True)
+        env = {"FAKE_IDIOM_CALIB_FIRST_MISS": "1",
+               "FAKE_IDIOM_CALIB_COUNTER": str(counter)}
+        r = self.run_cli("fin8a", "idiom-audit", "ds-A", env=env)
+        self.assertEqual(r.rc, 0, r.text)
+        self.assertIn("missed on the first sample", r.text)
+        audit = (text / "07_fixes" / "idiom" / "audit.md").read_text(encoding="utf-8")
+        self.assertIn("calib: example/golf-flash PASS", audit)
+        self.assertIn("calib: example/delta-flash PASS", audit)
+        # the surviving calibration output is the second draw: all 8 faults
+        self.assertEqual(audit.count("IDIOM"), 0)  # the audit body is clean
+        calib = (text / "07_fixes" / "idiom" / "calib.md").read_text(encoding="utf-8")
+        self.assertNotIn("FAIL", calib)
 
     def test_54_winner_finalisation(self):
         text = self._fin8_seed()

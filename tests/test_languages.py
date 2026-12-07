@@ -47,7 +47,7 @@ FRENCH_PROMPT_SHA256 = {
     "fix-ucp.md": "7bc2ea9cc749543e9a5205336eef3a346175f9d7f25d7a5f3331fede1bd11f3b",
     "foreword.md": "1d1177c9e0a177ebdb9268a91dc808e33c9c48b7c89c8f987cf43f9e4066989e",
     "glossary.md": "896410a2cf7dbae4e1296663eb0c243edcf0c3deac8d132699b7028a0e93af5f",
-    "idiom-audit.md": "c795e06bbbfe0c377151b352697f64f3b7ac8e337c53cc6d13bf8fdc5558def1",
+    "idiom-audit.md": "9b93cf2e968e073e5ca56a5dde4be415838abefab137ce2ce10fa6618f84cb13",
     "idiom-check.md": "8ca4cf18513508023e3181bf6672562c2e19ecf47fff41500ce04f84cff297c0",
     "invent.md": "1857218599168afb32a0308155b229b7ab8cda36906261a2b22e9aee1bbe54dd",
     "judge-core.md": "4d8a1ca18013562a618ec52927eb46215389a131ded6f8045606a66e17c4bfc7",

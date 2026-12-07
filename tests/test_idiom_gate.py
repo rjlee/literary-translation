@@ -76,6 +76,14 @@ class TestPromptContract(unittest.TestCase):
         self.assertIn("Do not edit any files", t)
         self.assertIn("Do not identify the author or the title", t)
 
+    def test_audit_prompt_requires_a_source_word_correspondence(self):
+        # A judge that invents the source correspondence can call any ordinary
+        # English phrase a calque; the rule has to be stated.
+        t = read_prompt("idiom-audit.md")
+        self.assertIn("the English must reuse the", t)
+        self.assertIn("it is not a calque", t)
+        self.assertIn("not a fault at all", t)
+
     def test_audit_prompt_has_no_em_dash(self):
         self.assertNotIn("\u2014", read_prompt("idiom-audit.md"))
 

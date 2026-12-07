@@ -143,9 +143,24 @@ def idiom_audit(ctx, args):
     for fixture, (fsrc, ftgt, fkey) in fixtures.items():
         for j in judges:
             out = calib_dir / f"{fixture}-{_idiom_safe(j)}.md"
-            call.run(ctx, j, prompt, str(out), str(fsrc), str(ftgt))
-            rc = checks.run_scores("idiom-calib", [str(out), str(fkey), str(ftgt),
-                                                   "--label", f"{fixture} {j}"])
+            # A judge is a sampling process, not a function: the same model on
+            # the same fixture can pass 8/8 on one draw and miss one item on the
+            # next (Qwen did exactly that, minutes apart, on an unchanged file).
+            # A single-sample all-or-nothing gate therefore fails a competent
+            # judge at random - at 90% per-item recall, P(all 8) is only ~0.43.
+            # Give a failing draw a second sample before judging the judge; the
+            # recording is the LAST draw, so the header describes the file that
+            # survives and a judge cannot pass on a discarded attempt's text.
+            rc = 0
+            for _attempt in (1, 2):
+                call.run(ctx, j, prompt, str(out), str(fsrc), str(ftgt))
+                rc = checks.run_scores("idiom-calib", [str(out), str(fkey), str(ftgt),
+                                                       "--label", f"{fixture} {j}"])
+                if rc == 0:
+                    break
+                if _attempt == 1:
+                    print(f"idiom-calib: {fixture} {j} missed on the first sample; "
+                          f"taking a second, as the panel does for a contested verdict")
             calib_lines.append(f"{fixture}: {j} {'PASS' if rc == 0 else 'FAIL'}")
             if rc != 0:
                 failed = True

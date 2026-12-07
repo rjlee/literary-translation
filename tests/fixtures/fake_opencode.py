@@ -162,7 +162,19 @@ def main():
         # and the real audit can be served deterministically without call order.
         names = {Path(f).name for f in files}
         if "calib.md" in names:
-            text = os.environ.get("FAKE_IDIOM_CALIB") or IDIOM_CALIB_PERFECT
+            first = os.environ.get("FAKE_IDIOM_CALIB_FIRST_MISS")
+            if first:
+                # The first draw for each judge is short one fault: a stochastic
+                # judge missing once must not fail the gate, so this proves the
+                # phase takes a second sample instead of refusing outright.
+                n = _counter(os.path.join(os.environ["FAKE_IDIOM_CALIB_COUNTER"],
+                                          "counter"))
+                text = IDIOM_CALIB_PERFECT
+                if n == 1:
+                    text = "\n".join(l for l in text.splitlines()
+                                     if not l.startswith("IDIOM04|")) + "\n"
+            else:
+                text = os.environ.get("FAKE_IDIOM_CALIB") or IDIOM_CALIB_PERFECT
         elif "regression.md" in names:
             text = os.environ.get("FAKE_IDIOM_REGRESSION") or IDIOM_REGRESSION_PERFECT
         else:
