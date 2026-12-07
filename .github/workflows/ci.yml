@@ -5,10 +5,23 @@ on:
     branches: [main, master]
   pull_request:
 
+permissions:
+  contents: read
+
+# A new push supersedes an in-flight run: the suite is deterministic and the
+# matrix is six jobs, so verifying a commit that is already obsolete only
+# burns runner minutes.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
     name: ${{ matrix.os }} / Python ${{ matrix.python }}
     runs-on: ${{ matrix.os }}
+    # The suite takes ~4-6 minutes; a hung subprocess must not hold a runner
+    # for the six-hour default.
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
