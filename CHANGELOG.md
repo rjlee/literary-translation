@@ -15,9 +15,9 @@ derived from [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   failed this way on a fresh CI runner and not locally.
 
 - **Windows: artefact writes, roster stamps, approval keys, stampcheck paths,
-  and non-ASCII output.** The first CI run on `windows-latest` failed 45 tests
-  in five distinct ways, every one a real portability defect rather than test
-  noise:
+  and non-ASCII output.** The first Windows run after the sandbox fix failed 45
+  test cases in five distinct ways, every one a real portability defect rather
+  than test noise:
   - the atomic artefact write used `os.rename`, which on Windows refuses an
     existing destination (`WinError 183`), so any overwrite — a retry, a
     `health` ping, a second `digest` — failed with "could not write output
@@ -42,7 +42,7 @@ derived from [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
   Regression tests pin each call site so these cannot return silently.
 
-- **Dep stamps are keyed by file identity, not by path spelling.** The second
+- **Dep stamps are keyed by file identity, not by path spelling.** A later
   Windows CI run showed every recorded input of every verdict reported as
   `unstamped`: `tempfile.mkdtemp()` returns the 8.3 short form
   (`C:\Users\RUNNER~1\…`) while the CLI canonicalises to the long form, so a
@@ -55,9 +55,9 @@ derived from [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   LF text, but `engine_roster()` wrote the file in text mode, which on Windows
   emits CRLF, so the file's bytes could never hash to the value being compared.
   Every roster check then reported "judged under a different roster" on
-  Windows — the cause of the 28 failures in the next Windows run. A regression
-  test asserts the
-  written file's bytes hash to `roster_sha()`.
+  Windows, failing whole families of pick/rank orchestration tests on nothing
+  but that. A regression test asserts the written file's bytes hash to
+  `roster_sha()`.
 
 - **Per-candidate freshness compares canonical stamp keys.** `dep-write` stores
   canonical keys, but `cand_fresh` looked them up by the caller's raw string, so

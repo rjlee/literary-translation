@@ -16,7 +16,7 @@ same prompts, same CLI contract — now the active implementation, grown past
 that port while staying compatible with it.
 
 > **Status: 1.0.0 — the offline suite is green; no live text run has been
-> verified.** The unittest suite exercises every phase and the deterministic
+> certified.** The unittest suite exercises every phase and the deterministic
 > checks (`python3 -m unittest discover -s tests`). The tests make no network
 > calls — every engine is mocked. The pipeline is built and tested, not
 > certified against a real source text: a full run against a real source is a
