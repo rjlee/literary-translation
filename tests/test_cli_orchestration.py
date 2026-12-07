@@ -2913,7 +2913,7 @@ class TestOrchestration(unittest.TestCase):
         import subprocess as sp
         proc = sp.run(["bash", str(self.h.sandbox / "bin" / "judge-stress.sh"),
                        "mm:example/x", "mimo:example/y"],
-                      cwd=self.h.sandbox, env=env, capture_output=True, text=True, timeout=120)
+                      cwd=self.h.sandbox, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
         self.assertEqual(proc.returncode, 0, "judge-stress failed on a named roster")
         log = CALLLOG.read_text(encoding="utf-8")
         self.assertIn("example/x", log)
@@ -2968,7 +2968,7 @@ class TestOrchestration(unittest.TestCase):
         env["FAKE_WRITE"] = str(G39 / "stray39.txt")
         proc = sp.run([sys.executable, "-m", "literary_translation", "call", "fake/model", "digest",
                        str(G39 / "out.md")],
-                      cwd=G39, env=env, capture_output=True, text=True, timeout=120)
+                      cwd=G39, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
         self.assertIn("call guard: working tree changed", proc.stdout + proc.stderr)
         self.assertIn("stray39.txt", proc.stdout + proc.stderr)
         env2 = dict(self.h.base_env())
@@ -2976,7 +2976,7 @@ class TestOrchestration(unittest.TestCase):
         env2["FAKE_DELETE"] = str(G39 / "tracked.md")
         proc = sp.run([sys.executable, "-m", "literary_translation", "call", "fake/model", "digest",
                        str(G39 / "out2.md")],
-                      cwd=G39, env=env2, capture_output=True, text=True, timeout=120)
+                      cwd=G39, env=env2, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
         self.assertIn("call guard: working tree changed", proc.stdout + proc.stderr)
         self.assertIn("tracked.md", proc.stdout + proc.stderr)
 
@@ -3935,7 +3935,7 @@ class TestOrchestration(unittest.TestCase):
             "cli.main(['disp117', 'review'])\n", encoding="utf-8")
         proc = subprocess.run(
             [sys.executable, str(driver)], cwd=self.sandbox,
-            env=self.h.base_env({}), capture_output=True, text=True, timeout=120)
+            env=self.h.base_env({}), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
         self.assertNotEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertIn("non-integer exit code", proc.stderr)
 

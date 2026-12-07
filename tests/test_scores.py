@@ -537,7 +537,7 @@ class TestMutants(unittest.TestCase):
 # ---------- subprocess: calib + pick ----------
 
 def run_scores(*args):
-    return subprocess.run([sys.executable, str(SCORES), *args], capture_output=True, text=True)
+    return subprocess.run([sys.executable, str(SCORES), *args], capture_output=True, text=True, encoding="utf-8", errors="replace")
 
 
 class TestNumberSentencesSubprocess(unittest.TestCase):
@@ -3296,7 +3296,7 @@ class TestCalibOmittedMutant(unittest.TestCase):
                       "M1|polarity inverted|expects: Q01\n"
                       "M2|omitted: a licensed change, not planted|\n")
         r = subprocess.run([sys.executable, str(SCORES), "calib", q, cal, key],
-                           capture_output=True, text=True)
+                           capture_output=True, text=True, encoding="utf-8", errors="replace")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("CALIB PASS", r.stdout)
         self.assertNotIn("<-- MISSED", r.stdout)

@@ -137,7 +137,7 @@ class Harness:
         proc = subprocess.run(
             [sys.executable, "-m", "literary_translation", *args],
             cwd=self.sandbox, env=self.base_env(env),
-            capture_output=True, text=True, timeout=timeout,
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout,
         )
         return SimpleNamespace(
             rc=proc.returncode, out=proc.stdout, err=proc.stderr,
@@ -152,7 +152,7 @@ class Harness:
         proc = subprocess.run(
             [sys.executable, "-m", "literary_translation", *args],
             cwd=cwd, env=self.base_env(env),
-            capture_output=True, text=True, timeout=timeout,
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout,
         )
         return SimpleNamespace(
             rc=proc.returncode, out=proc.stdout, err=proc.stderr,
@@ -163,7 +163,7 @@ class Harness:
         proc = subprocess.run(
             [sys.executable, str(self.sandbox / "bin" / "scores.py"), *argv],
             cwd=self.sandbox, env=self.base_env(env),
-            capture_output=True, text=True, timeout=60,
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60,
         )
         return SimpleNamespace(
             rc=proc.returncode, out=proc.stdout, err=proc.stderr,

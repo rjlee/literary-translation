@@ -47,6 +47,13 @@ def display_path(path: str, t: Path) -> str:
 
 
 def main(argv):
+    # Paths and notes can be non-ASCII; emit UTF-8 so a cp1252 console does
+    # not turn a report into a UnicodeEncodeError.
+    for _stream in (sys.stdout, sys.stderr):
+        try:
+            _stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError):
+            pass
     t = Path(argv[1] if len(argv) > 1 else ".").resolve()
     deps = t / ".deps"
     if not deps.is_dir():

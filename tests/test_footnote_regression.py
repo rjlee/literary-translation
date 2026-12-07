@@ -138,7 +138,7 @@ class TestFootnoteRegression(unittest.TestCase):
             out = Path(d) / "candidates.md"
             crit.write_text("\n".join(rows) + "\n", encoding="utf-8")
             r = subprocess.run([sys.executable, str(scores.__file__), "idiom-candidates",
-                                str(crit), str(out)], capture_output=True, text=True)
+                                str(crit), str(out)], capture_output=True, text=True, encoding="utf-8", errors="replace")
             self.assertEqual(r.returncode, 0, r.stderr)
             body = out.read_text(encoding="utf-8")
             self.assertEqual(body.count("IDIOM"), 4, body)

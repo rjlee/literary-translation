@@ -5631,6 +5631,15 @@ def cmd_dep_check(argv):
 
 
 def main():
+    # Match cli.py: a Windows console defaults to a legacy codepage, and this
+    # script prints source/target text. Emit UTF-8 on both streams so readers
+    # (the CLI's own subprocess calls, the tests) can decode one encoding
+    # everywhere. errors="replace" keeps a hostile stream from crashing a check.
+    for _stream in (sys.stdout, sys.stderr):
+        try:
+            _stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError):
+            pass
     if len(sys.argv) < 2:
         sys.exit(__doc__)
     sub, argv = sys.argv[1], sys.argv[2:]

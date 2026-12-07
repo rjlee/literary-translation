@@ -35,7 +35,10 @@ derived from [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   - the CLI, the git snapshot reader, and the engine's stderr were decoded
     with the locale codepage, so a French guillemet or an IPA glyph raised
     `UnicodeEncodeError`/`UnicodeDecodeError` mid-run on a cp1252 console;
-    standard streams are UTF-8 with `errors="replace"`.
+    standard streams are UTF-8 with `errors="replace"`, and `scores.py` and
+    `stampcheck.py` do the same so a subprocess reader decodes one encoding
+    everywhere. The test harnesses now decode subprocess output as UTF-8
+    instead of the locale codepage, matching the writers.
 
   Regression tests pin each call site so these cannot return silently.
 

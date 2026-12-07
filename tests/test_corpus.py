@@ -21,7 +21,7 @@ INV = os.path.join(REPO, "tests", "fixtures", "invented-inventions")
 
 def run_scores(*args):
     return subprocess.run([sys.executable, str(SCORES), *map(str, args)],
-                          capture_output=True, text=True)
+                          capture_output=True, text=True, encoding="utf-8", errors="replace")
 
 
 class TestCorpusArtefacts(unittest.TestCase):

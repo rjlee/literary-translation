@@ -87,7 +87,7 @@ class TestJudgeCoreContract(unittest.TestCase):
 def merge_subprocess(core, sugg, out):
     import subprocess
     return subprocess.run([sys.executable, str(scores_path()), "merge", core, sugg, out],
-                          capture_output=True, text=True)
+                          capture_output=True, text=True, encoding="utf-8", errors="replace")
 
 
 def scores_path():

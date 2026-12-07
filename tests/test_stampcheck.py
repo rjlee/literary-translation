@@ -14,7 +14,7 @@ STAMPCHECK = REPO / "bin" / "stampcheck.py"
 def run_check(t):
     return subprocess.run(
         [sys.executable, str(STAMPCHECK), str(t)],
-        capture_output=True, text=True)
+        capture_output=True, text=True, encoding="utf-8", errors="replace")
 
 
 class TestStampcheck(unittest.TestCase):

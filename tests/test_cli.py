@@ -15,7 +15,7 @@ REPO = Path(__file__).resolve().parent.parent
 def run_cli(*args):
     return subprocess.run(
         [sys.executable, "-m", "literary_translation", *args],
-        capture_output=True, text=True, cwd=str(REPO), timeout=60,
+        capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=str(REPO), timeout=60,
     )
 
 
@@ -96,7 +96,7 @@ class TestBrokenRosterStillPrintsUsage(unittest.TestCase):
         env.update(broken_env)
         return subprocess.run(
             [sys.executable, "-m", "literary_translation", *args],
-            capture_output=True, text=True, cwd=str(REPO), timeout=60, env=env)
+            capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=str(REPO), timeout=60, env=env)
 
     def test_help_prints_usage_and_exits_zero_with_broken_roster(self):
         proc = self._run("--help", broken_env={"PRODUCERS": "bogus-entry"})
