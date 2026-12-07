@@ -740,7 +740,7 @@ class TestRefusalOverride(unittest.TestCase):
 
     def test_passive_wh_decline_of_an_unstated_detail_stays_same(self):
         # The same Q15 shape in the passive voice ("whom/what ... is not
-        # stated"), which is how the one-shot candidate phrased it.
+        # stated"), which is the phrasing the override used to reject.
         self.seed("h",
                   "Q1: He looked - whom/what he was ordered to look at is not "
                   "stated\n",

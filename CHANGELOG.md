@@ -220,7 +220,7 @@ derived from [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **A wh-scoped fact-QA aside is not a refusal**: `refusal_overrides` treated
   any "does not say ..." in a candidate answer as a denial of the source's
   fact, even when the source answer leaves the same detail unstated. One
-  fact-QA item on the one-shot run had both comparison passes say `SAME`, yet
+  fact-QA item had both comparison passes say `SAME`, yet
   the override turned the candidate's "the text does not say whom he was
   ordered to look at; he looked" and "whom/what he was ordered to look at is
   not stated" into a miss against the source's "ordered to look - he looked".
