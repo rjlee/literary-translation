@@ -463,10 +463,6 @@ class TestRenderPhaseRows(unittest.TestCase):
         self.assertEqual(n, 1, f"expected exactly one invent row, got {n}")
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TestApprovalKeysAreSeparatorNeutral(unittest.TestCase):
     """Approval rows are keyed "05_pass2/bp-A-P.md" — always forward slashes.
 
@@ -494,3 +490,7 @@ class TestApprovalKeysAreSeparatorNeutral(unittest.TestCase):
         approvals.approve(self.ctx, "02_brief\\brief.md")
         row = (self.t / "APPROVALS.tsv").read_text(encoding="utf-8").splitlines()[0]
         self.assertEqual(row.split("\t")[0], "02_brief/brief.md")
+
+
+if __name__ == "__main__":
+    unittest.main()

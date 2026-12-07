@@ -94,3 +94,7 @@ class TestWindowsPaths(unittest.TestCase):
         import stampcheck
         self.assertEqual(stampcheck.display_path("/elsewhere/a.md", Path("/tmp/t1")),
                          "/elsewhere/a.md")
+
+
+if __name__ == "__main__":
+    unittest.main()

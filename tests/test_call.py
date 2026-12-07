@@ -231,9 +231,6 @@ class TestPerCallEnv(unittest.TestCase):
         self.assertEqual(m.call_count, 0)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class TestMalformedOutput(unittest.TestCase):
     def test_errors_with_non_dict_error_or_data_do_not_crash(self):
@@ -312,3 +309,6 @@ class TestArtefactOverwriteIsPortable(unittest.TestCase):
         src = inspect.getsource(call_mod)
         self.assertNotIn("os.rename(", src)
         self.assertIn("os.replace(", src)
+
+if __name__ == "__main__":
+    unittest.main()

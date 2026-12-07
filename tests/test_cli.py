@@ -49,6 +49,7 @@ class TestVersionAndHelp(unittest.TestCase):
         # hand-written heredoc drifted (invent listed twice, ucp/qlist merged,
         # brief/foreword missing, review/after/finalise rows merged). Every
         # registered phase must appear exactly once in the usage text.
+        sys.path.insert(0, str(REPO))
         from literary_translation.phases.manifest import PHASES
         proc = run_cli("--help")
         self.assertEqual(proc.returncode, 0, proc.stderr)
@@ -81,9 +82,6 @@ class TestArgumentErrors(unittest.TestCase):
         self.assertEqual(proc.returncode, 1)
         self.assertIn("invalid text slug", proc.stderr)
 
-
-if __name__ == "__main__":
-    unittest.main()
 
 
 class TestBrokenRosterStillPrintsUsage(unittest.TestCase):
@@ -121,3 +119,6 @@ class TestBrokenRosterStillPrintsUsage(unittest.TestCase):
         self.assertIn("Usage: literary-translation <text> <phase>", proc.stdout)
         self.assertIn("(unresolved)", proc.stdout)
         self.assertIn("role entry 'bogus-entry'", proc.stderr)
+
+if __name__ == "__main__":
+    unittest.main()

@@ -3998,10 +3998,6 @@ class TestIdiomSpike(unittest.TestCase):
         self.assertEqual(r.returncode, 2)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TestDepKeysArePathCanonicalised(unittest.TestCase):
     """A stamp must be compared by file identity, not by spelling.
 
@@ -4054,6 +4050,7 @@ class TestDepKeyAgreesAcrossModules(unittest.TestCase):
     """
 
     def test_the_two_canonicalisers_agree(self):
+        sys.path.insert(0, str(REPO))
         from literary_translation import deps
         d = tempfile.mkdtemp()
         a = tmpfile(d, "a.md", "x\n")
@@ -4062,3 +4059,7 @@ class TestDepKeyAgreesAcrossModules(unittest.TestCase):
                         os.path.join(d, "sub", "..", "a.md"),
                         os.path.join(d, ".", "a.md")):
             self.assertEqual(scores._dep_key(spelled), deps.dep_key(spelled))
+
+
+if __name__ == "__main__":
+    unittest.main()

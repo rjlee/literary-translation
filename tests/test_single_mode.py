@@ -300,9 +300,6 @@ class TestDepStampRecordsMode(unittest.TestCase):
         self.assertNotIn("single_profile=", text)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class TestSourceContracts(unittest.TestCase):
     """The single-model boundaries, asserted against the real sources."""
@@ -363,3 +360,6 @@ class TestSourceContracts(unittest.TestCase):
         self.assertIn("[SINGLE MODE] waived: FACTQA_MODEL", produce)
         helpers = self.pkg("literary_translation/helpers.py")
         self.assertIn("[SINGLE MODE] waived: FACTQA_AGREE_MODEL", helpers)
+
+if __name__ == "__main__":
+    unittest.main()

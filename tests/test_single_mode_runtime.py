@@ -233,9 +233,6 @@ class TestEnvLocalModelFile(unittest.TestCase):
             self.assertIn(key, ENV_ALLOWLIST, f"unknown key {key!r} in .env.local-model")
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 class TestRunlogModeMarker(_Fixture):
     """A single-model run leaves a durable marker in RUNLOG.tsv."""
 
@@ -414,3 +411,7 @@ class TestCandFreshRosterRequirement(unittest.TestCase):
         self._record(self.cand)
         self.assertFalse(deps_mod.cand_fresh(self.ctx, str(self.stamp),
                                              str(roster)))
+
+
+if __name__ == "__main__":
+    unittest.main()
