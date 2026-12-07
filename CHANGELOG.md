@@ -75,6 +75,13 @@ derived from [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **`SECURITY.md`**: a private-reporting path (GitHub vulnerability reporting,
+  enabled on the repository) plus an explicit scope — the interesting failures
+  are gates that pass without their evidence, and path handling that escapes
+  the run directory; translation quality and the external `opencode` CLI are
+  out of scope. The README also carries the CI badge now that the suite runs on
+  a public matrix.
+
 - **`LT_SINGLE_PROFILE=lean|full` for single-model runs**: `lean` (now the
   default under `LT_SINGLE=1`) does only the work whose absence cannot change a
   verdict. `produce` skips the reference-only `-Z` baseline, `SKIP_BASELINES=1`

@@ -1,5 +1,7 @@
 # literary-translation
 
+[![CI](https://github.com/rjlee/literary-translation/actions/workflows/ci.yml/badge.svg)](https://github.com/rjlee/literary-translation/actions/workflows/ci.yml)
+
 A literary-translation pipeline: digest → brief → glossary → draft → calibrate →
 rank → polish → publish.
 
