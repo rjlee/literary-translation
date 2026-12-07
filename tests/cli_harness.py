@@ -63,6 +63,11 @@ class Harness:
             ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
         )
         shutil.copytree(REPO / "prompts", self.sandbox / "prompts")
+        # A real clone carries the runner agents project-locally; copy them so
+        # the sandbox does not depend on a global ~/.config/opencode install
+        # (that dependency passed on a developer machine and failed on CI).
+        shutil.copytree(REPO / ".opencode", self.sandbox / ".opencode",
+                        ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
         bin_dir = self.sandbox / "bin"
         bin_dir.mkdir()
         # scores.py is a symlink in bin/ — copy the real file

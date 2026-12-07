@@ -5,6 +5,15 @@ derived from [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- **The test suite no longer depends on a global `~/.config/opencode`**: the
+  CLI harness sandbox copied `literary_translation/` and `prompts/` but not
+  `.opencode/agents/`, so `health`'s runner-agent check passed only on a
+  machine that already had the agents installed globally. It now copies the
+  project-local agents too, exactly as a clean clone ships them. The suite
+  failed this way on a fresh CI runner and not locally.
+
 ### Added
 
 - **`LT_SINGLE_PROFILE=lean|full` for single-model runs**: `lean` (now the

@@ -4353,6 +4353,9 @@ class TestRunPhase(unittest.TestCase):
         # check must fail loudly (the pipeline is not self-contained).
         home = self.h.tmp / "home-no-agents"
         (home / ".config" / "opencode").mkdir(parents=True, exist_ok=True)
+        # The sandbox mirrors a real clone, which ships .opencode/agents/.
+        # "Nowhere" means removing them from the sandbox too.
+        shutil.rmtree(self.sandbox / ".opencode" / "agents")
         r = self.h.run("health", env={"HOME": str(home)})
         self.assertNotEqual(r.rc, 0, r.text)
         self.assertIn("agent headless.md missing", r.text)
