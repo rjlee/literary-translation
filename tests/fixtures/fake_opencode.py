@@ -182,10 +182,15 @@ def main():
         # FAKE_FAULT_PATH: if an attachment path contains this substring, the candidate
         # carries a planted fault -> every QG verdict is No. Lets an end-to-end test make
         # calibration mutants fail (caught) while the real candidates stay clean.
+        # Compare on a separator-normalised form: the knob is written in one spelling
+        # by tests (POSIX-style) while real paths use the host separator.
+        def _slashed(s):
+            return s.replace("\\", "/")
+
         fault_path = os.environ.get("FAKE_FAULT_PATH")
         if fault_path:
             for f in files:
-                if fault_path in f:
+                if _slashed(fault_path) in _slashed(f):
                     # sed 's/|Yes|/|No|fault/' with command substitution: first match
                     # per line, trailing newline stripped.
                     text = "\n".join(

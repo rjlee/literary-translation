@@ -63,6 +63,12 @@ derived from [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   "missing: …-r2.md" during rank. Both sides now compare canonical keys, and a
   test pins the two canonicalisers (in `scores.py` and `deps.py`) together.
 
+- **The fake engine's planted-fault knob is separator-agnostic.** `FAKE_FAULT_PATH`
+  is a path substring, and the tests write it POSIX-style while real paths use
+  the host separator; on Windows it matched nothing, so calibration saw clean
+  mutants and `run` stopped at the canary. Both sides are normalised before the
+  comparison.
+
 ### Added
 
 - **`LT_SINGLE_PROFILE=lean|full` for single-model runs**: `lean` (now the

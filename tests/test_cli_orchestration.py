@@ -1580,10 +1580,12 @@ class TestOrchestration(unittest.TestCase):
         self.assertIn("--recheck", r.text)
         self.assertEqual(p.read_text(encoding="utf-8"), hand_edited,
                          "the -P was overwritten instead of verified in place")
-        # the stamp re-binds the EDITED -P
+        # the stamp re-binds the EDITED -P (stamp keys are canonical: see
+        # scores._dep_key, so look the path up the same way)
         stamp = json.loads((text / ".deps" / "polish.json").read_text(encoding="utf-8"))
         edited_hash = hashlib.sha256(hand_edited.encode("utf-8")).hexdigest()
-        self.assertEqual(stamp.get(str(p)), edited_hash,
+        from literary_translation import deps as translation_deps
+        self.assertEqual(stamp.get(translation_deps.dep_key(p)), edited_hash,
                          "polish stamp does not bind the edited -P")
         # the report regenerates but keeps the operator's hand-edits section
         final_report = (text / "09_final" / "polish-report.md").read_text(encoding="utf-8")
