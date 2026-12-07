@@ -220,9 +220,9 @@ IDIOM07|it was falling ropes|« il tombait des cordes »|CALQUE|word for word|re
 IDIOM08|soaked her until the bones|« trempée jusqu'aux os »|CALQUE|word for word|render the sense of being soaked through
 """
 
-REGRESSION_PERFECT = """IDIOM01|formed a continuous chain|« formaient une chaîne continue »|CALQUE|word for word|render the sense of an unbroken line
+REGRESSION_PERFECT = """IDIOM01|had the long arm|« avait le bras long »|CALQUE|word for word|render the sense of having influence
 IDIOM02|executioner of the high works|« bourreau des hautes œuvres »|CALQUE|word for word|use the ordinary term for the executioner
-IDIOM03|As prodigal as plunderers|« prodigues comme des pillards »|CALQUE|word for word|render the sense of reckless spending
+IDIOM03|falling halberds|« tombe des hallebardes »|CALQUE|word for word|render the sense of very heavy rain
 """
 
 
@@ -288,6 +288,19 @@ class TestIdiomMerge(unittest.TestCase):
         self.assertEqual(len(lines), 2)
         self.assertTrue(lines[0].startswith("IDIOM01|made a cold of duck|"))
         self.assertTrue(lines[1].startswith("IDIOM02|formed a continuous chain|"))
+
+    def test_union_dedups_by_containment(self):
+        # Two judges quoting one fault at different lengths is one finding:
+        # polish must not be asked to fix the same words twice.
+        a = tmpfile(self.d, "a.md", "IDIOM01|showed themselves indolent rather than fiery|« se montrèrent plutôt indolentes que fougueuses »|CALQUE|literal|use the plain verb\n")
+        b = tmpfile(self.d, "b.md", "IDIOM01|showed themselves indolent|« se montrèrent plutôt indolentes »|CALQUE|literal|use the plain verb\n")
+        target = tmpfile(self.d, "t.md", "They showed themselves indolent rather than fiery.\n")
+        out = os.path.join(self.d, "body.md")
+        r = run_scores("idiom-merge", target, out, a, b)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        lines = open(out, encoding="utf-8").read().splitlines()
+        self.assertEqual(len(lines), 1, lines)
+        self.assertTrue(lines[0].startswith("IDIOM01|showed themselves indolent rather than fiery|"))
 
     def test_a_hallucinated_span_rejects_the_judge(self):
         a = tmpfile(self.d, "a.md", "IDIOM01|a phrase that is not there|« rien »|CALQUE|literal|render the sense\n")

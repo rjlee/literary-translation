@@ -60,9 +60,9 @@ IDIOM07|it was falling ropes|« il tombait des cordes »|CALQUE|word for word|re
 IDIOM08|soaked her until the bones|« trempée jusqu'aux os »|CALQUE|word for word|render the sense of being soaked through
 """
 
-IDIOM_REGRESSION_PERFECT = """IDIOM01|formed a continuous chain|« formaient une chaîne continue »|CALQUE|word for word|render the sense of an unbroken line
+IDIOM_REGRESSION_PERFECT = """IDIOM01|had the long arm|« avait le bras long »|CALQUE|word for word|render the sense of having influence
 IDIOM02|executioner of the high works|« bourreau des hautes œuvres »|CALQUE|word for word|use the ordinary term for the executioner
-IDIOM03|As prodigal as plunderers|« prodigues comme des pillards »|CALQUE|word for word|render the sense of reckless spending
+IDIOM03|falling halberds|« tombe des hallebardes »|CALQUE|word for word|render the sense of very heavy rain
 """
 
 

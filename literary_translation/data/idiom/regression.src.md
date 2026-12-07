@@ -1,5 +1,5 @@
-La troupe descendit la rue en bon ordre. Les hommes formaient une chaîne continue d'un bout à l'autre.
+Le vieux pêcheur haussa les épaules. Au village, on disait qu'il avait le bras long, et personne ne lui cherchait noise.
 
 Le bourreau des hautes œuvres marchait derrière eux, silencieux.
 
-Ils étaient prodigues comme des pillards, dépensiers de tout ce qu'ils touchaient.
+Il tombe des hallebardes, dit-il. Nous rentrerons quand la pluie aura cessé.

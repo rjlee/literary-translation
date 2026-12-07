@@ -765,10 +765,12 @@ def polish_dep_paths(ctx, alias_p, candidate, src, brief, glos):
         str(ctx.root / "prompts" / "factqa-compare.md"),
         str(ctx.root / "prompts" / "backtranslate.md"),
     ]
-    # The idiom evidence is part of what polish verified. Record only what
-    # exists: a missing path hashes as null, which would make the stamp stale
-    # forever (the same rule as the optional -r2 evidence below). A run that
-    # skipped the audit is refused at publish, not by a poisoned stamp.
+    # The idiom evidence is part of what polish's verify checked, so it belongs
+    # in the stamp: an audit edited after polish changes the verdict and must
+    # stale it. Record only paths that exist, because a null entry can never be
+    # matched again (the same rule as the optional -r2 evidence below). A run
+    # that never audited is refused at publish by the gate itself, not by a
+    # poisoned stamp, so a legacy or seeded polish stays checkable.
     for p in (
         t / "07_fixes" / "idiom" / "audit.md",
         t / "07_fixes" / "idiom" / "dispositions.md",

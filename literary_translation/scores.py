@@ -3585,7 +3585,6 @@ def check_idiom_merge(target, verdict_paths):
     """
     target_text = read(target)
     rows, errs = [], []
-    seen = {}
     for path in verdict_paths:
         judge_rows, jerrs = parse_idiom_audit(path)
         errs.extend(jerrs)
@@ -3598,10 +3597,14 @@ def check_idiom_merge(target, verdict_paths):
                 errs.append(f"{os.path.basename(path)}: IDIOM{n:02d} span not found in "
                             f"the target: {span[:70]!r}")
                 continue
-            key = _idiom_norm(span)
-            if key in seen:
+            # Dedup by containment, not only by exact text: two judges commonly
+            # quote one fault at different lengths ("showed themselves indolent"
+            # inside "showed themselves indolent rather than fiery"), because
+            # each chose its own shortest span. Keeping both would ask polish to
+            # fix one fault twice and inflate the findings count. The first
+            # judge to report it wins, so roster order decides.
+            if any(_idiom_match(span, prior[0]) for prior in rows):
                 continue
-            seen[key] = True
             rows.append((span, source, verdict, reason, direction))
     return rows, errs
 
