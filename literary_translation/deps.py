@@ -124,7 +124,10 @@ def engine_roster(ctx, name=""):
     f = t / ".deps" / (f"engines-{name}.txt" if name else "engines.txt")
     content = roster_file_content(ctx, name)
     f.parent.mkdir(parents=True, exist_ok=True)
-    with open(f, "w", encoding="utf-8") as out:
+    # newline="": text mode would translate "\n" to "\r\n" on Windows, so the
+    # file's hash would never equal roster_sha()'s (which hashes the LF text)
+    # and every roster check would report "judged under a different roster".
+    with open(f, "w", encoding="utf-8", newline="") as out:
         out.write(content)
     return str(f)
 

@@ -358,3 +358,23 @@ class TestWindowsSeparators(unittest.TestCase):
     def test_a_plain_input_path_is_not_a_roster_key(self):
         self.assertIsNone(deps_mod._roster_name_from_key(
             "C:\\run\\texts\\t1\\06_qa\\questions-quality.md"))
+
+
+class TestRosterFileHashInvariant(unittest.TestCase):
+    """The roster file's bytes must hash to roster_sha().
+
+    roster_sha() hashes LF text; engine_roster() writes the file. In text mode
+    Windows translates LF to CRLF, so the on-disk hash never equalled
+    roster_sha() and every stamp reported "judged under a different roster" —
+    which is what kept the Windows orchestration tests red. This asserts the
+    invariant directly, so it also holds on a future platform.
+    """
+
+    def test_written_roster_hashes_as_the_live_roster(self):
+        root = Path(tempfile.mkdtemp())
+        r = _resolve(_local_model_env(single_mode=True))
+        ctx, t = _make_ctx(root, "roster-hash", r)
+        path = deps_mod.engine_roster(ctx, "polish")
+        on_disk = hashlib.sha256(Path(path).read_bytes()).hexdigest()
+        self.assertEqual(on_disk, deps_mod.roster_sha(ctx, "polish"))
+        self.assertNotIn(b"\r\n", Path(path).read_bytes())

@@ -48,6 +48,13 @@ derived from [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `..`, `.` and symlinked spellings compare equal. The CLI test harness
   resolves its sandbox root for the same reason.
 
+- **The roster stamp file is written with `newline=""`.** `roster_sha()` hashes
+  LF text, but `engine_roster()` wrote the file in text mode, which on Windows
+  emits CRLF, so the file's bytes could never hash to the value being compared.
+  Every roster check then reported "judged under a different roster" on
+  Windows — the cause of the last 28 CI failures. A regression test asserts the
+  written file's bytes hash to `roster_sha()`.
+
 ### Added
 
 - **`LT_SINGLE_PROFILE=lean|full` for single-model runs**: `lean` (now the
