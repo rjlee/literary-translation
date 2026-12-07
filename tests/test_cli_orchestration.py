@@ -1583,7 +1583,7 @@ class TestOrchestration(unittest.TestCase):
         # the stamp re-binds the EDITED -P (stamp keys are canonical: see
         # scores._dep_key, so look the path up the same way)
         stamp = json.loads((text / ".deps" / "polish.json").read_text(encoding="utf-8"))
-        edited_hash = hashlib.sha256(hand_edited.encode("utf-8")).hexdigest()
+        edited_hash = hashlib.sha256(p.read_bytes()).hexdigest()
         from literary_translation import deps as translation_deps
         self.assertEqual(stamp.get(translation_deps.dep_key(p)), edited_hash,
                          "polish stamp does not bind the edited -P")
