@@ -12,6 +12,7 @@ Exit:  0 every recorded input still hashes the same, 1 any changed or missing.
 """
 import hashlib
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -27,10 +28,19 @@ def display_path(path: str, t: Path) -> str:
 
     A stamp may have been written on another OS (a run dir can be moved), and
     Windows records backslashes. Normalise both sides before comparing, so the
-    report never prints an absolute temp path.
+    report never prints an absolute temp path. Both sides are also resolved:
+    ``mkdtemp`` hands back the 8.3 short form on Windows while the recorded
+    path may use the long form, and the two spellings differ byte-for-byte.
     """
-    p_norm = str(path).replace("\\", "/")
-    t_norm = str(t).replace("\\", "/").rstrip("/") + "/"
+    def norm(s):
+        p = str(s).replace("\\", "/")
+        try:
+            p = os.path.realpath(p).replace(os.sep, "/")
+        except OSError:
+            pass
+        return p
+
+    p_norm, t_norm = norm(path), norm(t).rstrip("/") + "/"
     if p_norm.startswith(t_norm):
         return p_norm[len(t_norm):]
     return str(path)

@@ -4042,3 +4042,23 @@ class TestDepKeysArePathCanonicalised(unittest.TestCase):
         r = run_scores("dep-check", self.stamp, self.a, b, "--exact")
         self.assertEqual(r.returncode, 1)
         self.assertIn("unstamped", r.stdout)
+
+
+class TestDepKeyAgreesAcrossModules(unittest.TestCase):
+    """scores.py and deps.py each canonicalise stamp keys.
+
+    scores.py is standalone (it is copied into bin/ and run as a script), so it
+    cannot import the package; the mirror is therefore unavoidable. This pins
+    the two implementations to the same answer, so a future edit to one cannot
+    silently desynchronise stamp writing from stamp checking.
+    """
+
+    def test_the_two_canonicalisers_agree(self):
+        from literary_translation import deps
+        d = tempfile.mkdtemp()
+        a = tmpfile(d, "a.md", "x\n")
+        os.makedirs(os.path.join(d, "sub"))
+        for spelled in (a,
+                        os.path.join(d, "sub", "..", "a.md"),
+                        os.path.join(d, ".", "a.md")):
+            self.assertEqual(scores._dep_key(spelled), deps.dep_key(spelled))

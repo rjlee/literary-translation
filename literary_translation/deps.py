@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -97,6 +98,18 @@ def roster_lines(ctx, name=""):
             # per-label line for a kept producer/judge: keep the label->model map
             filtered.append((key, value))
     return filtered
+
+
+def dep_key(path):
+    """Canonical spelling of a recorded dependency path.
+
+    Mirrors ``scores._dep_key`` (that module is standalone and script-runnable,
+    so it cannot import this one; a test pins the two in agreement). A path can
+    reach the stamp under several legal spellings — 8.3 short names on Windows,
+    ``..``, ``.``, symlinks — and a stamp written under one used to read as
+    "unstamped" under another.
+    """
+    return os.path.realpath(path).replace(os.sep, "/")
 
 
 def roster_file_content(ctx, name=""):
@@ -408,14 +421,24 @@ def cand_fresh(ctx, stamp, *paths):
         live = _sha256_file(key)
         if live != recorded:
             return False
-    # Caller-supplied paths must be recorded, with a matching hash.
+    # Caller-supplied paths must be recorded, with a matching hash. Keys are
+    # stored canonically (see scores._dep_key), so compare on the canonical form.
+    # _roster_name_from_key is also tried on the canonical spelling, since the
+    # recorded roster key went through the same normalisation.
+    by_key = {}
+    for key, recorded in data.items():
+        if not isinstance(key, str):
+            continue
+        by_key[key.replace(os.sep, "/")] = recorded
+        by_key[dep_key(key)] = recorded
     for p in paths:
         s = str(p)
-        if s not in data:
-            return False
         kn = _roster_name_from_key(s)
         if kn is not None:
             continue  # the roster entry was verified above
-        if data[s] != _sha256_file(s):
+        canonical = dep_key(s)
+        if canonical not in by_key:
+            return False
+        if by_key[canonical] != _sha256_file(s):
             return False
     return True

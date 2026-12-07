@@ -263,7 +263,7 @@ See [docs/pipeline-overview.md](docs/pipeline-overview.md#part-6--two-modes).
 ### Tests
 
 ```bash
-python3 -m unittest discover -s tests            # full suite (862 tests, fully mocked)
+python3 -m unittest discover -s tests            # full suite (863 tests, fully mocked)
 python3 -m unittest discover -s tests -p 'test_scores.py' -v
 ```
 

@@ -55,6 +55,14 @@ derived from [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   Windows — the cause of the last 28 CI failures. A regression test asserts the
   written file's bytes hash to `roster_sha()`.
 
+- **Per-candidate freshness compares canonical stamp keys.** `dep-write` stores
+  canonical keys, but `cand_fresh` looked them up by the caller's raw string, so
+  every candidate verdict record read as stale on a path whose spelling differed
+  (`..`, a symlink, a Windows 8.3 name). It deleted the verdicts and then
+  recorded paths for the files it had just removed, which is what produced
+  "missing: …-r2.md" during rank. Both sides now compare canonical keys, and a
+  test pins the two canonicalisers (in `scores.py` and `deps.py`) together.
+
 ### Added
 
 - **`LT_SINGLE_PROFILE=lean|full` for single-model runs**: `lean` (now the
