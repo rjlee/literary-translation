@@ -335,16 +335,18 @@ commit, and are reviewed like any other part of the port.
 - [docs/software-review-prompt.md](docs/software-review-prompt.md) — the review prompt to hand a
   fresh reviewer
 
-## Status & license
+## Status
 
 Only `fr` is profiled; detection recognises `fr` and `es` (Spanish refused
 honestly). The pipeline is the active implementation — the shell pipeline it
 replaced is retired and untouched.
 
 Not shipped: `MAPPING.keep-private`, `.env.local` and any live `texts/`
-artefacts. The test suite uses only invented fixtures under `tests/fixtures/`
-(original French prose, translations, annotations and a small licensed-
-invention corpus), so a public clone needs nothing but the repository.
+artefacts. The test suite runs entirely on the fixtures it ships — invented
+French prose, translations, annotations and a small licensed-invention corpus
+under `tests/fixtures/` — so a public clone needs nothing but the repository.
+One fixture is built on a public-domain 206-word Maupassant excerpt (see
+License).
 
 ## License
 
@@ -353,5 +355,4 @@ the prompts under `prompts/`, the test suite, the invented fixtures under
 `tests/fixtures/`, the documentation and the bin/ helpers — the same terms
 apply to every file. All upstream sources are used without redistribution: no
 live `texts/` artefacts are shipped, and the only bundled source is the
-public-domain 206-word Maupassant fixture (original French text, public
-domain since 1893).
+public-domain 206-word excerpt from Maupassant's *Le Papa de Simon* (1879).
