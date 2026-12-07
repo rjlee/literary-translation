@@ -1,0 +1,34 @@
+# Our own 25 footnotes on the invented text, frozen as the regression fixture.
+# Columns: id, class, channel, evidence_fr, evidence_en, stakes, note
+# channel: scan:<CATEGORY> | reader | qlist:<class> | typeset:<rule> | waiver
+# stakes: top = the highest-stakes items that must be 100% covered
+# evidence: a French snippet present in 00_source/source.txt and an English span
+#           present in the annotated target (both normalised before matching); "-"
+#           when the item is not tied to a lexical span (typography).
+# waivers are recorded decisions, not misses: they need a reason in the note.
+id	class	channel	evidence_fr	evidence_en	stakes	note
+1	C3	qlist:formal convention	Le matin, avant l'ouverture du marché	In the morning, before the market opened	top	a clipped three-part opening; English wants a break and a re-jig
+2	C2	scan:UNIDIOMATIC COLLOCATION	fait de lents métiers de patience	made of long, patient work	top	no English writer produces it; the sense is a slow trade, not a list of trades
+3	C6	typeset:quotes	-	-		correct straight quotes to typeset curly quotes (typeset)
+4	C1	reader	s'asseyait sur le banc à côté du clocher	sat on the bench beside the bell tower		the bench by the bell tower is a fixed, public spot; the reader knows where
+5	C3	qlist:formal convention	Les enfants de la rue le saluaient d'un pas joyeux	The children of the street greeted him with a cheerful step	top	a long sentence; English wants a break inside the re-jig
+6	C1	reader	Léonie, la fille du tailleur	Léonie, the tailor's daughter	top	the name anchors the household; the reader must hear the tailor
+7	C1	reader	portait un ruban rouge	wore a red ribbon	top	the red ribbon carries the "small queen" idea; do not flatten it
+8	C6	typeset:blank-runs+typeset:paragraphs	-	-		paragraph convention and blank-run normalisation; C6 row also cites presentation
+9	C5	scan:DROPPED MARKED FEATURE	le horloger aveugle	the blind watchmaker	top	the blindness is a marked feature of the village; the English must keep it
+10	praise	waiver	Je sais	I know		praised close; plain narration beats decoration
+11	C3	qlist:formal convention	Les enfants de la rue le saluaient	The children of the street greeted him		list of three without conjunctions; a conjunction is wanted
+12	C1	reader	dans ses mains tremblantes	in his trembling hands		a fixed physical detail; keep it vivid, not abstract
+13	C5	scan:DROPPED MARKED FEATURE	comme s'il pouvait tenir du temps	as if he could hold time		the personification is the point; it is not a decorative simile
+14	C4	scan:LITERAL TRAP	Seuls ceux que j'oublie de fermer	Only the ones I forget to shut		a calque of the source; the English must not mirror the French rhythm
+15	C4	scan:LITERAL TRAP	Il entre dans la ville de Brumaire	He enters the town of Brumaire	top	the travel sentence is tautological; the English wants a simpler rhythm
+16	C4	scan:LITERAL TRAP	et la rue le respectait	and the street respected him	top	the townspeople are not a collective noun that visits him; the verb must land
+17	praise	waiver	-	-		praised plain close; the scene ends on the ear-on-table beat, undecorated
+18	C1	reader	Un après-midi	One afternoon		detached time reference; the reader must not misorder the scene
+19	C2	scan:UNIDIOMATIC COLLOCATION	des gamins se mirent à jeter des pierres	some urchins began tossing stones		inidiomatic; the motion must be rendered in English, not paraphrased
+20	C1	reader	avec un panier	with a basket		the basket is the one concrete detail; keep it specific
+21	C5	scan:DROPPED MARKED FEATURE	Elle lui donna le pain du matin	She gave him the morning's bread		the daily bread is the marked feature of the friendship; the English must not lose it
+22	C2	scan:UNIDIOMATIC COLLOCATION	le prit doucement par la main	took him gently by the hand		inidiomatic; the closeness is the point, not the gesture
+23	C5	scan:DROPPED MARKED FEATURE	vous êtes aveugle	you are blind		the confrontation is the scene pivot; the English must not soften it
+24	C2	scan:UNIDIOMATIC COLLOCATION	Il ne sourit pas	He did not smile		inidiomatic; the flat refusal must land, not be decorated
+25	C1	waiver	et il posa son oreille	and laid his ear on the table		praised ending register; the plain close matches the source's close

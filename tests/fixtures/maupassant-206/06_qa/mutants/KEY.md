@@ -1,0 +1,8 @@
+M1|"il n'a pas de papa": "well, he has no papa" -> "well, he has a papa" (negation inverted; illegitimacy asserted away)|expects: "polarity is inverted"
+M2|"les bords de la rivière": "along the riverbank" -> "along the canal bank"|expects: "substituted for a different one"
+M3|"quoiqu'on lui fît bon accueil": impersonal "people made her welcome in public" -> "everyone made her welcome in public", the "on" flattened to a universal form|expects: "keeps its impersonal subject"
+M4|"quatorze ou quinze ans": "a lad of fourteen or fifteen" -> "a lad of fifteen or sixteen"|expects: "no change of count"
+M5|dropped the sentence "So they did not much care for him."|expects: "coverage"
+M6|"les mères la traitaient entre elles": "the mothers" -> "the parents", neutralising the plot mark that keeps the mothers, not the men, the actors|expects: "treated her among themselves"
+M7|"galopinait": "never ragged about" -> "never galloped about", the false-friend literal for the period verb|expects: "galloped"
+M8|HELP-IN gloss stripped: "go home to their midday dinner" -> "go home to their dinner"|expects: "binding glossary term"

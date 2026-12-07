@@ -1,0 +1,297 @@
+"""Behavioral + contract tests for phases with no coverage by other tests:
+seed, voice-diagnose, polish-calib, backtranslate, doctor, plus the
+helpers.stage_text wrapper.
+
+The behavior tests call the real phase functions in-process with bare fixture
+directories; each stops at its first guard, before any model call.
+"""
+import contextlib
+import io
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+REPO = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO))
+
+from literary_translation import context as context_mod
+from literary_translation import roster as roster_mod
+from literary_translation import phases
+from literary_translation import helpers
+
+
+def _roster():
+    env = {
+        "PRODUCERS": "example/alpha-flash",
+        "JUDGES": "example/golf-flash example/delta-flash",
+        "CRITICS": "example/charlie-flash",
+    }
+    with contextlib.redirect_stderr(io.StringIO()):
+        return roster_mod.resolve_roster(env)
+
+
+class _Tmp(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+        self.addCleanup(self._tmp.cleanup)
+        self.slug = "coverage-fixture"
+        self.t = self.root / "texts" / self.slug
+        (self.t / "00_source").mkdir(parents=True)
+        (self.t / "00_source" / "source.txt").write_text("source text\n", encoding="utf-8")
+        # Seed the fixture minimally: brief + glossary staged, not approved.
+        (self.t / "02_brief").mkdir(parents=True, exist_ok=True)
+        (self.t / "02_brief" / "brief.md").write_text("brief\n", encoding="utf-8")
+        (self.t / "03_glossary").mkdir(parents=True, exist_ok=True)
+        (self.t / "03_glossary" / "binding.md").write_text("binding\n", encoding="utf-8")
+        (self.t / "06_qa").mkdir(parents=True, exist_ok=True)
+
+    def _ctx(self):
+        return context_mod.Context(root=self.root, textslug=self.slug,
+                                   roster=_roster(), roster_pinned=None, t=self.t)
+
+    def _run(self, fn, args, stdout_ref=None):
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(io.StringIO()):
+            rc = None
+            try:
+                rc = fn(self._ctx(), args)
+            except SystemExit as e:
+                rc = e.code if isinstance(e.code, int) else (0 if e.code is None else 1)
+        if stdout_ref is not None:
+            stdout_ref.append(buf.getvalue())
+        return rc
+
+
+def _roster_with_ds_producer():
+    env = {
+        "PRODUCERS": "ds=example/alpha-flash",
+        "JUDGES": "mm=example/golf-flash glm=example/delta-flash",
+        "CRITICS": "xai=example/charlie-flash",
+    }
+    with contextlib.redirect_stderr(io.StringIO()):
+        return roster_mod.resolve_roster(env)
+
+
+class TestAutoFixGateLoudFailure(unittest.TestCase):
+    """The gate's auto fix-gate must name the failing candidate on a dying fixer
+    call instead of exiting silently (a transient model failure is the one
+    silent-death mode seen in a single pass)."""
+
+    def test_fixer_failure_is_legible_and_propagates(self):
+        import literary_translation.phases.produce as produce_mod
+        import literary_translation.call as translation_call
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            slug = "gate-loud"
+            t = root / "texts" / slug
+            for d in ("00_source", "02_brief", "03_glossary", "06_qa",
+                      "05_pass2/_jury/gate", "05_pass2/_jury/align"):
+                (t / d).mkdir(parents=True, exist_ok=True)
+            (t / "00_source" / "source.txt").write_text("Source francais.\n", encoding="utf-8")
+            (t / "02_brief" / "brief.md").write_text("# brief\n", encoding="utf-8")
+            (t / "03_glossary" / "binding.md").write_text("# binding\n", encoding="utf-8")
+            (t / "06_qa" / "questions-quality.md").write_text(
+                "Q01|QG|names kept.\nQ02|QG|numbers kept.\n", encoding="utf-8")
+            (t / "06_qa" / "terms.txt").write_text("candidate\n", encoding="utf-8")
+            (t / "05_pass2" / "ds-A.md").write_text("candidate ds A\n", encoding="utf-8")
+            gd = t / "05_pass2" / "_jury" / "gate"
+            (gd / "ds-A--mm.md").write_text("Q01|Yes|ok\nQ02|No|dropped a number\n", encoding="utf-8")
+            (gd / "ds-A--glm.md").write_text("Q01|Yes|ok\nQ02|No|dropped a number\n", encoding="utf-8")
+
+            ctx = context_mod.Context(root=root, textslug=slug,
+                                      roster=_roster_with_ds_producer(),
+                                      roster_pinned=None, t=t)
+
+            def _boom(*a, **k):
+                raise SystemExit(7)
+
+            def _noop(*a, **k):
+                return 0
+
+            with mock.patch.object(helpers, "gate_judge_one", _noop), \
+                 mock.patch.object(translation_call, "run", _boom):
+                out_buf = io.StringIO()
+                err_buf = io.StringIO()
+                with contextlib.redirect_stdout(out_buf), contextlib.redirect_stderr(err_buf):
+                    with self.assertRaises(SystemExit) as cm:
+                        produce_mod.gate(ctx, ["1"])
+                self.assertEqual(cm.exception.code, 7,
+                                 "the fixer call's exit code must propagate")
+            self.assertIn("auto fix-gate: fixer call for ds-A failed (exit 7)",
+                          err_buf.getvalue())
+            self.assertIn("ds-A-F not staged", err_buf.getvalue())
+
+
+class TestSeedBehavior(_Tmp):
+    def test_refuses_without_alias(self):
+        self.assertEqual(self._run(phases.authoring_extra.seed, []), 1)
+
+    def test_refuses_missing_candidate(self):
+        self.assertEqual(self._run(phases.authoring_extra.seed, ["ds-A"]), 1)
+
+    def test_refuses_missing_polished_text(self):
+        (self.t / "05_pass2").mkdir(parents=True, exist_ok=True)
+        (self.t / "05_pass2" / "ds-A.md").write_text("candidate\n", encoding="utf-8")
+        self.assertEqual(self._run(phases.authoring_extra.seed, ["ds-A"]), 1)
+
+    def test_refuses_when_polished_differs_from_candidate(self):
+        fm = self.t / "05_pass2"
+        fm.mkdir(parents=True, exist_ok=True)
+        (fm / "ds-A.md").write_text("candidate\n", encoding="utf-8")
+        (fm / "ds-A-P.md").write_text("changed\n", encoding="utf-8")
+        self.assertEqual(self._run(phases.authoring_extra.seed, ["ds-A"]), 1)
+
+
+class TestVoiceDiagnoseBehavior(_Tmp):
+    def test_refuses_without_alias(self):
+        self.assertEqual(self._run(phases.authoring.voice_diagnose, []), 1)
+
+    def test_refuses_missing_card(self):
+        self.assertEqual(self._run(phases.authoring.voice_diagnose, ["ds-A"]), 1)
+
+
+class TestPolishCalibBehavior(_Tmp):
+    def test_refuses_missing_key(self):
+        mut = self.t / "06_qa" / "polish-mutants"
+        mut.mkdir(parents=True, exist_ok=True)
+        self.assertEqual(self._run(phases.produce.polish_calib, []), 1)
+
+    def test_refuses_missing_base(self):
+        mut = self.t / "06_qa" / "polish-mutants"
+        mut.mkdir(parents=True, exist_ok=True)
+        (mut / "KEY.md").write_text("KEY\n", encoding="utf-8")
+        self.assertEqual(self._run(phases.produce.polish_calib, []), 1)
+
+
+class TestBacktranslateBehavior(_Tmp):
+    def test_refuses_without_arg(self):
+        self.assertEqual(self._run(phases.authoring.backtranslate, []), 1)
+
+    def test_refuses_missing_target_file(self):
+        # Anything not matching the pass1/candidate/draft- classes is refused.
+        self.assertEqual(self._run(phases.authoring.backtranslate, ["bogus-arg"]), 1)
+
+
+class TestStageTextMetaStrip(unittest.TestCase):
+    def test_meta_note_line_is_stripped_before_staging(self):
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as td:
+            src_file = Path(td) / "fixer-out.md"
+            src_file.write_text(
+                "Here is the full corrected translation. The only changes: the jewels passage.\n\n"
+                "The actual translation text.\n",
+                encoding="utf-8")
+            captured = {}
+
+            def fake_run_scores(sub, argv):
+                captured["path"] = argv[0]
+                captured["content"] = Path(argv[0]).read_text(encoding="utf-8")
+                return 0
+
+            with mock.patch.object(helpers.checks, "run_scores", fake_run_scores):
+                rc = helpers.stage_text(None, str(src_file), "", "dest.md")
+            self.assertEqual(rc, 0)
+            self.assertNotEqual(captured["path"], str(src_file))
+            self.assertNotIn("Here is the full corrected translation", captured["content"])
+            self.assertIn("The actual translation text.", captured["content"])
+            # stage_text cleans up the pre-stripped temp file
+            self.assertFalse(Path(captured["path"]).exists())
+
+    def test_legit_first_line_survives(self):
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as td:
+            src_file = Path(td) / "ok.md"
+            src_file.write_text("Here is the ballet.\n\nNext line.\n", encoding="utf-8")
+            captured = {}
+
+            def fake_run_scores(sub, argv):
+                captured["path"] = argv[0]
+                return 0
+
+            with mock.patch.object(helpers.checks, "run_scores", fake_run_scores):
+                rc = helpers.stage_text(None, str(src_file), "", "dest.md")
+            self.assertEqual(rc, 0)
+            # unchanged path: no temp file was created
+            self.assertEqual(captured["path"], str(src_file))
+
+    def test_meta_strip_is_a_noop_when_file_is_missing(self):
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as td:
+            missing = Path(td) / "missing.md"
+            captured = {}
+
+            def fake_run_scores(sub, argv):
+                captured["path"] = argv[0]
+                return 0
+
+            with mock.patch.object(helpers.checks, "run_scores", fake_run_scores):
+                rc = helpers.stage_text(None, str(missing), "", "dest.md")
+            self.assertEqual(rc, 0)
+            self.assertEqual(captured["path"], str(missing))
+
+
+class TestDoctorBehavior(_Tmp):
+    def test_prints_sections_and_reports_missing_stamps(self):
+        out = []
+        self._run(phases.audit.doctor, [], out)
+        text = out[0]
+        self.assertIn("## approvals", text)
+        self.assertIn("## stamps", text)
+        self.assertIn("## evidence", text)
+        # The terms stamp has no file and no record: missing.
+        self.assertIn("06_qa/terms.txt", text)
+        self.assertIn("MISSING", text)
+
+
+class TestStageText(unittest.TestCase):
+    def test_non_strict_branch_omits_require_log(self):
+        captured = []
+
+        def fake_run_scores(sub, argv):
+            captured.append((sub, list(argv)))
+            return 0
+
+        with mock.patch.object(helpers.checks, "run_scores", fake_run_scores):
+            rc = helpers.stage_text(None, "out.md", "", "dest.md")
+        self.assertEqual(rc, 0)
+        self.assertEqual(captured, [("check-fixlog", ["out.md", "--out", "dest.md"])])
+
+    def test_strict_branch_adds_require_log(self):
+        captured = []
+
+        def fake_run_scores(sub, argv):
+            captured.append(list(argv))
+            return 0
+
+        with mock.patch.object(helpers.checks, "run_scores", fake_run_scores):
+            rc = helpers.stage_text(None, "out.md", "", "dest.md", require_log=True)
+        self.assertEqual(rc, 0)
+        self.assertEqual(captured, [["out.md", "--out", "dest.md", "--require-log"]])
+
+    def test_list_path_is_included(self):
+        captured = []
+
+        def fake_run_scores(sub, argv):
+            captured.append(list(argv))
+            return 0
+
+        with mock.patch.object(helpers.checks, "run_scores", fake_run_scores):
+            rc = helpers.stage_text(None, "out.md", "list.md", "dest.md")
+        self.assertEqual(rc, 0)
+        self.assertEqual(captured, [["out.md", "list.md", "--out", "dest.md"]])
+
+    def test_rc_is_propagated(self):
+        with mock.patch.object(helpers.checks, "run_scores", lambda sub, argv: 2):
+            rc = helpers.stage_text(None, "out.md", "", "dest.md")
+        self.assertEqual(rc, 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,13 @@
+{
+  // Project context for the literary-translation pipeline. Discovered (and
+  // merged over the global config) by the OpenCode web/desktop/TUI clients
+  // when this project is opened — the TUI, the terminal CLI and OpenCode
+  // Desktop share one background service, so a pipeline run started in any
+  // of them takes the same agents and the same skill.
+  //
+  // Nothing here grants or denies anything on its own: the runner agents
+  // (.opencode/agents/headless*.md) and the literary-translation skill
+  // (.opencode/skills/literary-translation/SKILL.md) are the content; the
+  // global config keeps the model roster and permissions.
+  "$schema": "https://opencode.ai/config.json"
+}

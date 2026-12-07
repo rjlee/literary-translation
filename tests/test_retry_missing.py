@@ -1,0 +1,176 @@
+"""Partial-retry helpers: an incomplete verdict/answer file is repaired by
+asking only for the missing IDs, not by re-buying the whole sheet."""
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+REPO = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO))
+
+from literary_translation import helpers
+
+
+def _write(path, text):
+    Path(path).write_text(text, encoding="utf-8")
+    return str(path)
+
+
+class FactqaPartialRetry(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.d = Path(self._tmp.name)
+        self.q = _write(self.d / "questions.md", "1. one\n2. two\n3. three\n")
+        self.out = self.d / "answers.md"
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def test_answer_retry_asks_only_for_missing_ids_and_splices(self):
+        calls = []
+
+        def fake_run(ctx, model, prompt, outfile, *attachments, reasoning_effort=None):
+            calls.append([Path(a).read_text(encoding="utf-8")
+                          if Path(a).is_file() else "" for a in attachments])
+            if len(calls) == 1:
+                _write(outfile, "Q1: alpha\nQ3: gamma\n")
+            else:
+                _write(outfile, "Q2: beta\n")
+
+        with mock.patch.object(helpers.call, "run", side_effect=fake_run):
+            rc = helpers.factqa_checked(mock.Mock(), "m", "factqa-answer", str(self.out),
+                                        "answer", self.q, self.q, "text")
+        self.assertEqual(rc, 0)
+        text = self.out.read_text(encoding="utf-8")
+        self.assertIn("Q1: alpha", text)
+        self.assertIn("Q2: beta", text)
+        self.assertIn("Q3: gamma", text)
+        self.assertEqual(text.count("Q"), 3, "an ID was repeated by the splice")
+        # The retry's QUESTIONS attachment must contain only the missing ID.
+        self.assertIn("2. two", calls[1][0])
+        self.assertNotIn("1. one", calls[1][0])
+        self.assertNotIn("3. three", calls[1][0])
+
+    def test_restricted_compare_filters_both_answer_sheets(self):
+        a1 = _write(self.d / "a1.md", "Q1: a\nQ2: b\nQ3: c\n")
+        a2 = _write(self.d / "a2.md", "Q1: x\nQ2: y\nQ3: z\n")
+        seen = []
+
+        def fake_run(ctx, model, prompt, outfile, *attachments, reasoning_effort=None):
+            seen.append([Path(a).read_text(encoding="utf-8") for a in attachments])
+            _write(outfile, "Q2|DIFF|A: b / B: y\n")
+
+        with mock.patch.object(helpers.call, "run", side_effect=fake_run):
+            rc = helpers.factqa_checked(mock.Mock(), "m", "factqa-compare",
+                                        str(self.out), "compare", self.q,
+                                        a1, a2, ids=[2])
+        self.assertEqual(rc, 0)
+        self.assertEqual(self.out.read_text(encoding="utf-8"), "Q2|DIFF|A: b / B: y\n")
+        # Attachments are ANSWERS-A and ANSWERS-B; both must be filtered to the
+        # requested ID or the comparator sees every question in A again.
+        self.assertIn("Q2: b", seen[0][0])
+        self.assertNotIn("Q1: a", seen[0][0])
+        self.assertIn("Q2: y", seen[0][1])
+        self.assertNotIn("Q1: x", seen[0][1])
+
+    def test_failed_first_call_retries_the_whole_sheet(self):
+        # A transient failure leaves nothing usable behind; the retry must
+        # rebuild the sheet rather than splice into a missing file.
+        calls = []
+
+        def fake_run(ctx, model, prompt, outfile, *attachments, reasoning_effort=None):
+            calls.append(outfile)
+            if len(calls) == 1:
+                _write(outfile, "Q1: alpha\n")
+                raise SystemExit(1)
+            _write(outfile, "Q1: alpha\nQ2: beta\nQ3: gamma\n")
+
+        with mock.patch.object(helpers.call, "run", side_effect=fake_run):
+            rc = helpers.factqa_checked(mock.Mock(), "m", "factqa-answer", str(self.out),
+                                        "answer", self.q, self.q, "text")
+        self.assertEqual(rc, 0)
+        self.assertEqual(self.out.read_text(encoding="utf-8"),
+                         "Q1: alpha\nQ2: beta\nQ3: gamma\n")
+
+    def test_repeated_record_triggers_a_full_reask(self):
+        # Repeats cannot be repaired by splicing (the retry only supplies missing
+        # IDs); the file is rebuilt and validated again.
+        calls = []
+
+        def fake_run(ctx, model, prompt, outfile, *attachments, reasoning_effort=None):
+            calls.append(1)
+            if len(calls) == 1:
+                _write(outfile, "Q1: alpha\nQ1: alpha again\n")
+            else:
+                _write(outfile, "Q1: alpha\nQ2: beta\nQ3: gamma\n")
+
+        with mock.patch.object(helpers.call, "run", side_effect=fake_run):
+            rc = helpers.factqa_checked(mock.Mock(), "m", "factqa-answer", str(self.out),
+                                        "answer", self.q, self.q, "text")
+        self.assertEqual(rc, 0)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(self.out.read_text(encoding="utf-8").count("Q1"), 1)
+
+
+class JudgePartialRetry(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.d = Path(self._tmp.name)
+        self.q = _write(self.d / "q.md", "Q01|QG|a\nQ02|QG|b\n")
+        self.src = _write(self.d / "src.txt", "Source.\n")
+        self.cand = _write(self.d / "cand.md", "Candidate.\n")
+        self.brief = _write(self.d / "brief.md", "# brief\n")
+        self.glos = _write(self.d / "glos.md", "# glossary\n")
+        self.out = self.d / "verdict.md"
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def test_verdict_retry_targets_only_the_missing_question(self):
+        calls = []
+
+        def fake_call(ctx, judge, prompt, outfile, *attachments, reasoning_effort=None):
+            calls.append(attachments)
+            if len(calls) == 1:
+                _write(outfile, "Q01|Yes|ok\n")
+            else:
+                # The retry's questions attachment must carry only Q02.
+                qtext = Path(attachments[2]).read_text(encoding="utf-8")
+                self.assertIn("Q02|QG|b", qtext)
+                self.assertNotIn("Q01|QG|a", qtext)
+                _write(outfile, "Q02|Yes|ok\n")
+            return 0
+
+        with mock.patch.object(helpers, "judge_call", side_effect=fake_call):
+            helpers.judge_verdict(mock.Mock(), "mm", "judge-fidelity", str(self.out),
+                                  helpers.RX_FID, 2, self.src, self.cand, self.q,
+                                  self.brief, self.glos,
+                                  verdict_ids=f"qg:{self.q}")
+        text = self.out.read_text(encoding="utf-8")
+        self.assertIn("Q01|Yes|ok", text)
+        self.assertIn("Q02|Yes|ok", text)
+        self.assertEqual(len(calls), 2)
+
+
+class SubsetCache(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.d = Path(self._tmp.name)
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def test_exact_subset_matches_only_the_requested_ids(self):
+        f = _write(self.d / "a.ans2.md", "Q2: b\nQ4: d\n")
+        self.assertTrue(helpers.factqa_subset_cache_ok(f, "answer", [2, 4]))
+        self.assertFalse(helpers.factqa_subset_cache_ok(f, "answer", [2]))
+        self.assertFalse(helpers.factqa_subset_cache_ok(f, "answer", [2, 3, 4]))
+
+    def test_repeated_record_is_not_a_valid_subset(self):
+        f = _write(self.d / "a.cmp2.md", "Q2|SAME|\nQ2|DIFF|\n")
+        self.assertFalse(helpers.factqa_subset_cache_ok(f, "compare", [2]))
+
+
+if __name__ == "__main__":
+    unittest.main()

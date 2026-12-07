@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "literary-translation"
+version = "1.0.0"
+description = "Literary-translation pipeline: digest -> brief -> glossary -> draft -> calibrate -> rank -> polish -> publish"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+authors = [{ name = "Rob Lee" }]
+keywords = ["literary translation", "translation", "pipeline", "fidelity gate", "LLM"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Text Processing :: Linguistic",
+]
+
+[project.scripts]
+literary-translation = "literary_translation.cli:main"
+
+[tool.setuptools]
+packages = ["literary_translation", "literary_translation.phases"]
+
+[tool.setuptools.package-data]
+literary_translation = ["py.typed"]

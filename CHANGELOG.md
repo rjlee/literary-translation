@@ -1,0 +1,266 @@
+# Changelog
+
+All notable changes to this project are documented in this file. The format is
+derived from [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+
+## [Unreleased]
+
+### Added
+
+- **`LT_SINGLE_PROFILE=lean|full` for single-model runs**: `lean` (now the
+  default under `LT_SINGLE=1`) does only the work whose absence cannot change a
+  verdict. `produce` skips the reference-only `-Z` baseline, `SKIP_BASELINES=1`
+  applies to every phase, incomplete fact-QA/judge sheets are re-asked only for
+  their missing IDs, and the second fact-QA comparison asks only about the DIFF
+  lines. It refuses the opt-in savings that can weaken a check, with exit 2 and
+  the knob named: `LT_QA_REASONING_EFFORT` below `medium`, `MUTANTS_MAX` below 4,
+  `RANK_MAX_CALLS` below 400, and `REPAIR_CONTESTED` other than `1`. `full`
+  restores the pre-profile pipeline exactly. The profile is part of the roster
+  stamp (`single_profile=lean` under lean; full stamps stay byte-identical) and
+  of the RUNLOG row (`profile=lean`), so verdicts never cross profiles. An
+  explicit `lean` without `LT_SINGLE=1` exits 2 rather than silently doing
+  nothing. The standalone `baseline` phase still runs when explicitly asked, but
+  prints that its `-Z` is reference-only and will not be judged.
+
+- **Input/output location flags `--in` and slug-flow `--out`**: `--source
+  <file>` gains the `--in <file>` alias. `--in <dir> [<slug>] <phase>` runs a
+  phase against an existing run directory in place (the slug is taken from the
+  directory name when omitted), and `--in <dir> --out <dir2> [<slug>] <phase>`
+  seeds a fresh `<dir2>` from it and writes only there; a `<dir2>` that is
+  non-empty without pipeline state is refused rather than mixed. `--out <dir>
+  <slug> <phase>` keeps the ordinary slug flow while storing artifacts outside
+  `texts/<slug>/`. An explicit run directory prefers its own `.env` /
+  `roster.env`, then the slug's. Covered by new CLI tests (file alias, in-place
+  dir, seeding, mix refusal, slug-flow out).
+
+- **Reduced thinking budget for light-pinned calls**: a call pinned to a
+  lighter-than-high `reasoningEffort` (none/minimal/low/medium) gets a reduced
+  budget, `LT_TIMEOUT_QA` (default 300s) instead of the 900s thinking budget --
+  a light-pinned call measured ~100s on the real QA prompt (medium, direct-POST),
+  and a hung one should not burn 900s before the kill. High/xhigh/max keep the
+  wide budget.
+  The sensitivity-critical phases (calibration, alignment coverage, pairwise
+  verdicts) stay at full thinking regardless of the QA knob: they pass
+  `reasoning_effort=False` -- no overlay, no reduced budget -- so a planted
+  fault or a pick decision can never silently become a lighter-effort miss.
+  Full list of call sites: see `LT_QA_REASONING_EFFORT` below.
+
+- **`factqa-all --shared-only`**: builds only the shared fact-QA chain
+  (questions, both source-answer passes, the agreement filter and its stamps)
+  and skips the per-candidate chains. `polish --recheck` consumes the shared
+  chain plus the polished candidate's own files, so re-verifying an
+  already-picked text no longer re-derives fact-QA for the whole pool. Such a
+  run does **not** write the pool-coverage stamp (`factqa-evidence`), so it can
+  never make `pick` believe the candidate pool was checked: `pick` refuses pool
+  verdicts that carry no stamp, and an older stamp stays subject to the normal
+  staleness check.
+
+- **Phase-scoped reasoning-effort knob `LT_QA_REASONING_EFFORT`**: QA-time
+  evidence calls (fact-QA, gate/align verdicts, polish-regression judges and
+  review) are pinned to the documented reasoning effort this variable names
+  (`none|minimal|low|medium|high|xhigh|max`) when it is set, while producer/critique
+  calls keep the model's own default regardless of `LT_REASONING_OFF`. The
+  global `LT_REASONING_OFF` still applies to every call it lists. Per-call
+  overrides (`call.run(..., reasoning_effort=<level>/False)`) make the choice
+  explicit at each phase's call sites. Validated against the documented Inkling
+  2 Mini levels; an invalid value warns and is ignored.
+
+### Changed
+
+- **Baseline fact-QA/alignment is skipped under `SKIP_BASELINES`, and retries
+  ask only for what is missing**: `rank` sets `SKIP_BASELINES=1`; `gate`
+  already skipped the reference-only `-Z` baseline, and `factqa-all` and the
+  align pass now do the same — a baseline can never be selected (`pick` refuses
+  it as a leader), so its back-translation, answers, comparison and coverage
+  verdicts were evidence no decision consumed. `pick --require-factqa` exempts
+  baseline aliases instead of exiting 5 on their absent comparison. An
+  incomplete fact-QA answer/comparison or judge verdict no longer re-buys the
+  whole sheet: the retry is asked only for the IDs `check-ids` reports missing
+  and the records are spliced in (repeats/extras still trigger a full re-ask, and
+  a timeout still returns immediately). The second fact-QA comparison pass now
+  asks only about the questions the first pass marked DIFF — the miss set is
+  `d1 & d2` with `d2 ⊆ d1` — and `scores.factqa_miss` accepts that partial file
+  only when it covers exactly the DIFF set (a truncated or hand-shrunk `cmp2`
+  still refuses); `polish`'s regression recheck follows the same rule.
+
+- **Reasoning effort is pinned inline, at the model level, with documented
+  levels, only when a call explicitly pins one**: the reasoning overlay is no
+  longer a static file (`bin/opencode-reasoning.json` and `bin/opencode-local.json`
+  are removed), and it is built per call so it always names the model being
+  called. Two things this fixes on its own: provider-level settings are ignored
+  (the global config sets effort at the model level and model-level settings
+  win), and a generic/static overlay can silently no-op on a model it does not
+  list (exactly what the pre-fix overlay did, leaving local models on full
+  thinking). The Inkling 2 Mini spec (`reasoning_effort` mapped into the prompt
+  as a numeric system message) is the authority for the level choice.
+
+  **Measured, and reverted**: the generic `local/` convention originally ran an
+  inline medium-effort overlay (0.7) with a reduced 300s QA budget. Through
+  opencode on this engine (2026-12-07) this is unreliable: the agent system
+  prompt inflates generation past the provider's 40,960-output cap and the call
+  dies at the reduced budget (the one-shot plumbing run's canary gate failed on
+  exactly this), while the direct-POST ~23k-token advantage of medium over
+  high/default does not survive the wrapper. Local models now keep full
+  thinking — the proven path — and `LT_QA_REASONING_EFFORT` is an explicit
+  experiment with a reduced budget, not a default. The unforced default stays
+  "minimal" for the shipped gateway roster (glm-5.3-flash, qwen3.8-flash,
+  grok-4.7) — the gateway panel has no medium measurement; flipping the shipped
+  default would be an assumption, not a measurement. For the QA prompt shape,
+  direct-POST measured: none ~475 tok / ~5s (false SAME), minimal ~2.8k tok /
+  ~19s, low ~4.4k tok / ~29s, medium ~14.2k tok / ~93s, high ~17.0k tok / ~101s
+  — and minimal/low drop a real translation drift catch (a stone-colour drift
+  in the one-shot run) while medium preserves the approved verdicts; both
+  numbers and the opencode-era result are recorded here so the margin for
+  error is visible.
+
+- **Harness-first framing**: the primary way to use the pipeline is now via the
+  harness (OpenCode Desktop / TUI) — the `literary-translation` skill is the
+  operating contract the agent loads, and the README is restructured
+  harness-first with the CLI path afterwards. The `.opencode/skills/literary-translation/
+  SKILL.md` skill is rewritten as that contract: the agent's role and hard
+  no-rules, the default phase order, the approval discipline, when to use `run`
+  (only when asked) and the safety rules — every safety rule and file-format
+  table from before kept.
+- **Renamed `mt` → `call` (breaking)**: the model-call wrapper is now
+  `literary_translation/call.py` (`call.run`) and the CLI subcommand is
+  `literary-translation call <model> <prompt> <out>` — the former `mt`
+  subcommand is gone with no alias kept. `bin/judge-stress.sh`'s command
+  knob and temp-dir prefix follow the same rename (`CALL`, `CALL_STRESS_OUT`,
+  `call-role-shift.XXXXXX`).
+
+- **Renamed the `MT_*` env knobs to `LT_*` (breaking)**: every knob is now
+  `LT_TIMEOUT`, `LT_TIMEOUT_DEFAULT`, `LT_TIMEOUT_PING`, `LT_TIMEOUT_SLOW`,
+  `LT_TIMEOUT_QWEN`, `LT_TIMEOUT_FREE`, `LT_TIMEOUT_THINKING`,
+  `LT_TIMEOUT_JUDGE`, `LT_TIMEOUT_JUDGE_HEAVY`, `LT_TIMEOUT_JUDGE_HEAVY_S`,
+  `LT_TIMEOUT_JUDGE_THINKING`, `LT_REASONING_OFF`, `LT_AGENT`, `LT_ENV`,
+  `LT_LOCAL_MODE` (later renamed to `LT_SINGLE`, see below), and `LT_OPENCODE_CMD`. No alias is kept — the old knob
+  names no longer resolve. The `LT_REASONING_OFF_DEFAULT` constant and the
+  internal `mt_*` parameter names (`lt_env`, `lt_agent`, `lt_reasoning_off`,
+  `lt_timeout`) follow the same rename.
+
+- **Renamed `LT_LOCAL_MODE` → `LT_SINGLE` (breaking)**: the knob names a
+  single model, not a local one — `LT_SINGLE=1` opts into the one-voice
+  waiver (`single_mode` on the roster, the `single_mode=1` RUNLOG/dep-stamp
+  mark, the `[SINGLE MODE - LT_SINGLE=1 ...]` banner), and the test files
+  are renamed `test_single_mode.py` / `test_single_mode_runtime.py`. No alias
+  is kept. `.env.local-model` now describes the single-model scenario it
+  covers (one voice for every role); the scenario is local-model-shaped in
+  this example but the knob itself is local-free — any one model works.
+
+### Fixed
+
+- **A wh-scoped fact-QA aside is not a refusal**: `refusal_overrides` treated
+  any "does not say ..." in a candidate answer as a denial of the source's
+  fact, even when the source answer leaves the same detail unstated. One
+  fact-QA item on the one-shot run had both comparison passes say `SAME`, yet
+  the override turned the candidate's "the text does not say whom he was
+  ordered to look at; he looked" and "whom/what he was ordered to look at is
+  not stated" into a miss against the source's "ordered to look - he looked".
+  The override now exempts
+  only an open-question decline (active "does not say whom/what/where ..." or
+  passive "whom/what ... is not stated") whose answer still carries every
+  content word of the source answer; a definite-NP refusal ("the location is
+  not stated") or a that-clause denial ("does not state that he looked") still
+  overrides a `SAME` verdict.
+
+### Added
+
+- **`opencode-go` is the default gateway scenario**: the reference roster in
+  `.env.opencode-go` is now the shipped default — the code defaults in
+  `roster.py` (producers/judges/critics/utility) and `LT_REASONING_OFF_DEFAULT`
+  use the same opencode-go panel, and the shipped inline reasoning overlays
+  follow it. The shadow was argon (an
+  unavailable id on both tiers) and is now `opencode-go/minimax-m3`. The
+  pay-as-you-go `.env.opencode` scenario is removed; it was never part of the
+  shipped scenario.
+- **`.env.commandcode` is back, refreshed**: the funded-gateway scenario ships
+  again — one producer (deepseek), three judges (glm, qwen, grok — argon is
+  unavailable on either tier), the grok critic, and minimax as the independent
+  shadow and fact-QA. `LT_REASONING_OFF_DEFAULT` covers the commandcode ids
+  again; the unreferenced `bin/opencode-glm.json` is removed.
+- **`local/*` is the local-model convention**: the single-voice scenario is now
+  driven by any `local/*` model id. The call wrapper's local detection is the
+  `local/` prefix, and `.env.llama-cpp` is renamed `.env.local-model`. Public
+  docs, the health/audit prefix checks and the test suite follow the same
+  convention. Local models keep full thinking — a medium pin was tried and
+  measured flaky on this engine (see the reasoning-effort amendment below).
+- **Test fixture ids are provider-neutral**: the harness bindings and every
+  hand-seeded fixture id are generic (`example/alpha-flash`, `example/delta-flash`,
+  `example/golf-flash`, …) instead of ids tied to a specific gateway; the
+  scenario files meant for real runs keep the shipped gateway's ids.
+
+- **Windows support (pipeline + tests)**: the model-call wrapper no longer
+  shells out to `timeout` or `jq` — the budget is enforced in-process
+  (SIGTERM, then a 15s grace, then SIGKILL — the same contract `timeout -k 15`
+  applied, exit 124 on expiry) and event parsing is in-process, so the
+  pipeline runs on Windows. `diff -u` (polish report) is replaced by
+  stdlib `difflib`; the publish gate's `/dev/null` terms fallback becomes a
+  real temp empty file; `stage_meta`'s `/tmp/opencode` hardcode now uses the
+  system temp dir; the test harness's bash fakes are replaced by the
+  cross-platform `tests/fixtures/fake_opencode.py` (launched through the
+  `LT_OPENCODE_CMD` env knob — no PATH shims); the health/check pre-flight
+  drops the unused `jq`/`timeout` tools; the suite's bash/symlink tests skip
+  themselves on Windows; CI gains a `windows-latest` job.
+- **OpenCode Desktop / TUI support**: the pipeline is an ordinary OpenCode
+  project — the runner agents ship project-locally (`.opencode/agents/`),
+  the pipeline skill moved from the repo root to the auto-discovered
+  `.opencode/skills/literary-translation/SKILL.md`, and a minimal
+  `.opencode/opencode.json(c)` marks the project. Opening this folder in
+  OpenCode Desktop (or the TUI) discovers the same context the headless CLI
+  uses; the health/check agent-presence checks accept the project-local
+  copies. The global `~/.config/opencode/agent/` install is still read.
+- **`run` phase**: one command that walks the pipeline end-to-end — prep →
+  sweep → canary → produce → gate/mutate → rank → critique → polish, then
+  (with `--publish`) shadow → publish. Human sign-offs are auto-approved
+  through the real content-addressed approval machinery (`APPROVALS.tsv`,
+  note `auto (e2e)`, lapse-on-edit), while every deterministic gate —
+  contradiction checks, calibration, gate/pick, critique, polish and
+  publish's own gates — still runs; any failure stops the run with the exact
+  command that unblocks it. `--publish` (off by default) opts into publish;
+  `--no-canary` skips the sharpness test; `--winner <alias>` asserts the winner when the decision sheet ESCALATES
+  (honoured only for gate-PASS candidates, and refused when the sheet's
+  AUTO-SELECT names a different candidate). `09_final/tokens-allow.txt` and shadow dispositions
+  are never auto-approved — their presence stops the run with the approval
+  commands.
+- **`--source <path>` / `--out <dir>`**: run straight from a text file — the
+  run directory is derived as `texts/<stem>/` (the file copied to
+  `00_source/source.txt`, original untouched), or `--out <dir>` for a
+  non-default location. The derived slug is printed in the `input:` line;
+  the run refuses a directory that already carries pipeline state (including a
+  populated `00_source/`); `health` refuses `--source` (repo-global).
+- Original, invented test fixtures under `tests/fixtures/` (an original French
+  source, its annotated and clean translations, 25 annotated footnotes, a
+  self-consistent licensed-invention corpus) so the suite runs green on a clean
+  clone with no live `texts/` tree.
+- CI workflow (`.github/workflows/ci.yml`): the mocked offline suite on Python
+  3.11 / 3.12 / 3.13.
+- This changelog.
+
+### Changed
+
+- 15 new tests for the `run` phase and the `--source`/`--out` input flags
+  (happy path through polish, `--publish`, stop-on-failure, auto-approval
+  lapse-on-edit, winner-hint validation — conflict with AUTO-SELECT,
+  ESCALATE, non-gate-PASS, sheet parsing, collision refusal, unknown-phase
+  and populated-`00_source` refusals, health refusal, missing-file refusal).
+- Renamed the package, the console script and the documentation from
+  `translation` to `literary-translation` (package `literary_translation`).
+- The test suite now runs against the invented fixtures; no live text artefacts
+  are tracked or required.
+- Internal references scrubbed: no private text slugs or personal names remain
+  in the public tree. The docs deliberately keep their measured-cost tables and
+  run-history narrative (dates and the runs they describe).
+
+### Removed
+
+- Tracked live text slices (`texts/...`) and the two annotation-style regression
+  fixture sets that embedded them; the suite is fully fixture-driven.
+
+## [1.0.0] - 2026-12-06
+
+First public-release candidate.
+
+- Suite: 773 offline tests green (no network, no real engines, no tokens).
+- Not verified against a live source text: a real end-to-end run is a manual
+  step, not a CI gate. Treat 1.0.0 as "built and tested, not certified".
+- Licence: MIT (whole repository).

@@ -1,0 +1,16 @@
+# Private artefacts: never committed, never credentials in a repo file.
+MAPPING.keep-private
+.env.local
+**/.env.local
+# Real texts and their outputs (private per-text artefacts). Tests use the
+# invented fixtures under tests/fixtures/ instead; never commit this directory.
+texts/
+# Runtime log of model calls (written at the repo root by every phase).
+/RUNLOG.tsv
+# Runtime health-check artefacts.
+00_health/
+# Python build artefacts.
+__pycache__/
+*.pyc
+*.egg-info/
+.venv/

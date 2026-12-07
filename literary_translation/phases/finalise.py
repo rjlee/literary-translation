@@ -1,0 +1,815 @@
+"""critique / polish / publish — winner finalisation (ported from bin/translation).
+
+Byte-for-byte ports of the three phases in the shell pipeline:
+  - critique: independent critic runs merged into an approved polish list
+  - polish:   re-translate the approved list passages, regress, auto-repair once
+  - publish:  regression + three gates (protected tokens, reader probe, shadow
+              consensus) and the audit.md finale
+
+Everything is faithful to the shell pipeline: scores.py is this repository's
+own deterministic check suite, so every subcommand the shell uses is available
+(drop-critique, check-foreword, gate-status, ...).
+"""
+from __future__ import annotations
+
+import contextlib
+import difflib
+import io
+import os
+import re
+import shutil
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+from .. import approvals, checks, deps, helpers, call
+from ._registry import register
+
+RX_P_ENTRY = r"^P[0-9]+\|"
+
+
+def _stderr(msg):
+    print(msg, file=sys.stderr)
+
+
+# --------------------------------------------------------------------------
+# critique <alias> [--no-carry]
+# --------------------------------------------------------------------------
+
+@register("critique")
+def critique(ctx, args):
+    t = ctx.t
+    alias = args[0] if args else ""
+    if not alias:
+        print(f"critique needs the winner alias: literary-translation {ctx.textslug} critique <alias> [--no-carry]")
+        raise SystemExit(1)
+    carry = ""
+    if not (len(args) >= 2 and args[1] == "--no-carry"):
+        carry = "1"
+    src = ctx.src_file()
+    if not src:
+        print(f"no source in {t}/00_source/")
+        raise SystemExit(1)
+    approvals.require_approved(ctx, "02_brief/brief.md", "03_glossary/binding.md")
+    brief = t / "02_brief" / "brief.md"
+    glos = t / "03_glossary" / "binding.md"
+    cand = t / "05_pass2" / f"{alias}.md"
+    if not cand.is_file():
+        print(f"missing {cand}")
+        raise SystemExit(1)
+    qfile = t / "06_qa" / "questions-quality.md"
+    critique_dir = t / "07_fixes" / "_critique"
+    critique_dir.mkdir(parents=True, exist_ok=True)
+    critique_md = t / "07_fixes" / "critique.md"
+    critique_sha = t / "07_fixes" / "critique.sha"
+    # Monotonic union: carry the previously approved list forward when it was
+    # drafted against THIS candidate (sha match) and is still the approved artefact.
+    carry_args = []
+    if carry and critique_md.is_file() and critique_sha.is_file() \
+       and critique_sha.read_text(encoding="utf-8").strip() == approvals.sha256_of(cand) \
+       and approvals.is_approved(ctx, "07_fixes/critique.md"):
+        carry_args = ["--carry", str(critique_md)]
+        print("critique: carrying the previously approved list forward")
+    elif carry and critique_md.is_file():
+        print(f"critique: note - not carrying the previous list (unapproved or drafted against a different {alias})")
+    car_args = [str(src), str(cand), str(brief), str(glos)]
+    ucp = t / "02_brief" / "ucp-list.md"
+    if ucp.is_file():
+        car_args.append(str(ucp))
+    # The approved question set is binding: a QG question may pin an English
+    # rendering, and a critique that rewrites it turns a passing question contested.
+    if qfile.is_file():
+        car_args.append(str(qfile))
+    # An external reader's report (annotated-target style) is a first-class critic
+    # input: the report's items are evidence to place in the scans.
+    rr = t / "07_fixes" / "reader-report.md"
+    if rr.is_file():
+        car_args.append(str(rr))
+        print(f"critique: reader's report attached ({rr})")
+    runs = []
+    for i in range(1, ctx.roster.critique_runs + 1):
+        out = critique_dir / f"run-{i}.md"
+        rc = helpers.model_call(ctx, ctx.roster.critic, "critique", str(out), *car_args)
+        if rc != 0:
+            # The primary critic is unguarded in the shell (set -e kills the run
+            # with the model_call rc, so a timeout keeps its own code).
+            raise SystemExit(rc)
+        runs.append(str(out))
+    if ctx.roster.critic2:
+        out = critique_dir / "run-extra.md"
+        if helpers.model_call(ctx, ctx.roster.critic2, "critique", str(out), *car_args) != 0:
+            _stderr(f"critique: WARNING - secondary critic {ctx.roster.critic2} failed; union continues without it")
+            try:
+                out.unlink()
+            except Exception:
+                pass
+        if out.is_file():
+            runs.append(str(out))
+    if len(runs) < 1:
+        _stderr("critique: every critic run failed (provider/content filter?)")
+        raise SystemExit(1)
+    # Shape check per run (quote must exist in the candidate, French cited, P1..Pn).
+    for r in runs:
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            rc = checks.run_scores("check-critique", [r, str(cand)])
+        if rc != 0:
+            _stderr(f"critique: WARNING - {Path(r).name} failed format checks")
+    if len(runs) > 1 or carry_args:
+        # Merge into a temp file and move the result over critique.md. The
+        # merge must not carry itself as an input, so the output is a distinct
+        # path; the prior approved list is the --carry seed.
+        merged = critique_dir / "merged.tmp.md"
+        checks.run_scores_or_exit("merge-critique", [*carry_args, str(merged)] + runs)
+        merged.replace(critique_md)
+    else:
+        lines = []
+        for line in Path(runs[0]).read_text(encoding="utf-8").splitlines():
+            if not line.startswith("RR<<"):
+                lines.append(line)
+        critique_md.write_text("\n".join(lines) + ("\n" if lines else ""), encoding="utf-8")
+    # Reader-report dispositions: every report item must be accounted for.
+    if rr.is_file():
+        disp = t / "07_fixes" / "report-dispositions.md"
+        if disp.is_file():
+            rc = checks.run_scores("report-dispositions", ["--carry", str(disp), str(rr), str(disp)] + runs)
+        else:
+            rc = checks.run_scores("report-dispositions", [str(rr), str(disp)] + runs)
+        if rc != 0:
+            _stderr("critique: report items without a disposition - re-run critique for fresh samples, or add the missing RR<<n>> lines to 07_fixes/report-dispositions.md and re-run")
+            raise SystemExit(1)
+        print(f"report dispositions in {disp}")
+    # Shape check on the merged list (warns only). A QG pin outranks an editorial
+    # entry, so drop conflicts first (recording each drop) instead of presenting a
+    # list that polish cannot apply without breaking an approved question.
+    qg_args = []
+    if qfile.is_file():
+        checks.run_scores("drop-critique", [str(critique_md), "--questions", str(qfile), "--candidate", str(cand)])
+        qg_args = ["--questions", str(qfile)]
+    rc = checks.run_scores("check-critique", [str(critique_md), str(cand), "--max", "12"] + qg_args)
+    if rc != 0:
+        _stderr("critique: WARNING - the merged polish list failed format checks; fix or regenerate before approving")
+    sha = approvals.sha256_of(cand)
+    critique_sha.write_text(sha + "\n", encoding="utf-8")
+    print(f"polish list in {critique_md} (union of {len(runs)} run(s); bound to {cand} @ {sha[:12]})")
+    print(f"review it, then: literary-translation {ctx.textslug} approve 07_fixes/critique.md")
+    return 0
+
+
+# --------------------------------------------------------------------------
+# polish <alias> [--reuse|--recheck]
+# --------------------------------------------------------------------------
+
+def _count_p_entries(path):
+    try:
+        return sum(1 for line in Path(path).read_text(encoding="utf-8").splitlines()
+                   if re.match(RX_P_ENTRY, line))
+    except Exception:
+        return 0
+
+
+def _carried_sections(old_text):
+    """Extract operator-written report sections (hand-edits, final verification)
+    from a previous report. Regeneration (e.g. by --recheck) must never silently
+    drop an operator's provenance notes."""
+    if not old_text:
+        return ""
+    try:
+        parts = re.split(r"\n(?=## )", old_text)
+    except Exception:
+        return ""
+    carried = []
+    for part in parts:
+        first = part.strip().splitlines()[0] if part.strip() else ""
+        if first.startswith("## hand-edits") or first.startswith("## final verification"):
+            carried.append(part.strip())
+    return "\n\n".join(carried)
+
+
+def _carried_sections_of(path):
+    """Same as _carried_sections, with the read guarded: an unreadable (or
+    unreadable-in-this-run) previous report must not crash the re-verification."""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except Exception:
+        return ""
+    return _carried_sections(text)
+
+
+def _polish_report_text(ctx, alias, p, vout, repaired, advisory_ran, rc_adv, advisory, report_path):
+    """Build the polish-report text. ``report_path`` carries the previous report:
+    any operator-written sections (hand-edits / final verification) are carried
+    forward verbatim."""
+    t = ctx.t
+    cand = t / "05_pass2" / f"{alias}.md"
+    p_file = t / "05_pass2" / f"{p}.md"
+    diff_text = _diff_text(cand, p_file)
+    hunks = sum(1 for line in diff_text.splitlines() if line.startswith("@@"))
+    buf = io.StringIO()
+
+    def echo_out(line=""):
+        buf.write(line + "\n")
+
+    echo_out(f"# Polish report: {alias}")
+    echo_out()
+    echo_out("## regression")
+    buf.write(vout)
+    buf.write("\n")
+    echo_out("## change-review flags")
+    review_flags = t / "07_fixes" / "_hot" / f"{p}.review-flags.md"
+    if review_flags.is_file() and review_flags.stat().st_size > 0:
+        buf.write(review_flags.read_text(encoding="utf-8"))
+    else:
+        echo_out("(no change-review flags recorded)")
+    echo_out()
+    echo_out("## FIXLOG")
+    fixlog = t / "07_fixes" / f"{alias}.fixlog.md"
+    if fixlog.is_file():
+        buf.write(fixlog.read_text(encoding="utf-8"))
+    repair_file = t / "07_fixes" / f"{p}.repair.md"
+    if repair_file.is_file():
+        echo_out()
+        echo_out("## auto-repair FIXLOG (one pass after a failed regression)")
+        rx_fix = re.compile(r"^[#>*_ ]*FIXLOG")
+        started = False
+        for line in repair_file.read_text(encoding="utf-8").splitlines():
+            if not started and rx_fix.search(line):
+                started = True
+            if started:
+                buf.write(line + "\n")
+    echo_out()
+    echo_out("## cycles")
+    echo_out("cycles: 1 (single-cycle cap; -P is never auto-reworked a second time)")
+    new_file = t / "07_fixes" / f"{p}.recrit-new.md"
+    if not advisory_ran:
+        echo_out("advisory re-critique: skipped (regression unclean, --reuse, POLISH_ADVISORY=0, or --recheck)")
+    elif rc_adv == 0 and new_file.is_file() and any(re.match(RX_P_ENTRY, line) for line in new_file.read_text(encoding="utf-8").splitlines()):
+        echo_out(f"advisory re-critique: {_count_p_entries(new_file)} new, unsatisfied finding(s), NOT applied:")
+        buf.write(new_file.read_text(encoding="utf-8"))
+    elif rc_adv == 1:
+        echo_out("advisory re-critique: none (clean)")
+    else:
+        echo_out("advisory re-critique: incomplete (see stderr above) - not applied")
+    echo_out()
+    echo_out("## diff (unpolished -> polished)")
+    buf.write(diff_text)
+    echo_out()
+    n_ent = _count_p_entries(t / "07_fixes" / "critique.md")
+    extra = ""
+    if repaired == 1:
+        extra = " (one auto-repair pass ran)"
+    if advisory > 0:
+        extra = f"{extra} ({advisory} advisory finding(s), not applied)"
+    echo_out(f"changed hunks: {hunks}; polish-list entries: {n_ent}; cycles: 1 (single-cap){extra}")
+    if report_path.is_file():
+        carried = _carried_sections_of(report_path)
+        if carried:
+            buf.write("\n" + carried + "\n")
+    return buf.getvalue()
+
+
+def _diff_text(cand, p_file):
+    """Unified diff of the candidate against the polished version.
+
+    difflib, not the `diff` binary — the polish report is a portable artefact
+    (no external tool is required to produce it).
+    """
+    try:
+        old = Path(cand).read_text(encoding="utf-8", errors="replace").splitlines(keepends=True)
+        new = Path(p_file).read_text(encoding="utf-8", errors="replace").splitlines(keepends=True)
+    except OSError:
+        return ""
+    return "".join(difflib.unified_diff(old, new, fromfile=str(cand), tofile=str(p_file), lineterm="\n"))
+
+
+def _polish_recheck(ctx, alias, p, src, qfile, brief, glos):
+    """Verify an already-staged -P as it exists on disk.
+
+    No fixer call, no re-staging, no auto-repair: the operator's hand-edits are
+    exactly what the re-run is for. Mirrors the stamp/report/exit semantics of
+    the normal polish flow, so the resulting artefact and refusal reasons are
+    identical either way.
+    """
+    t = ctx.t
+    report_path = t / "09_final" / "polish-report.md"
+    cand = t / "05_pass2" / f"{alias}.md"
+    p_file = t / "05_pass2" / f"{p}.md"
+    helpers.clear_polished_verdicts(ctx, p)
+    for d in ["05_pass2/_jury/gate", "05_pass2/_jury/align", "06_qa/factqa", "09_final"]:
+        (t / d).mkdir(parents=True, exist_ok=True)
+    print("polish --recheck: verifying the existing -P (no fixer call, no re-staging)")
+    rc = 0
+    buf = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(buf):
+            rc = helpers.polish_regression(ctx, p, str(cand), str(src), str(qfile), str(brief), str(glos))
+    except SystemExit as e:
+        rc = e.code if isinstance(e.code, int) else 1
+    vout = buf.getvalue().rstrip("\n")
+    # Bind the regression to this exact -P (same rule as the normal flow).
+    if rc == 0 or rc == 3:
+        pdst = helpers.polish_dep_paths(ctx, p, str(cand), str(src), str(brief), str(glos))
+        try:
+            pd = deps.dep_paths(ctx, "polish", *pdst)
+        except OSError as e:
+            _stderr(f"polish: cannot record the polish stamp (roster file unwritable: {e}); publish will refuse")
+            raise SystemExit(1)
+        if checks.run_scores("dep-write", [str(t / ".deps" / "polish.json")] + pd) != 0:
+            _stderr("polish: could not record the polish stamp; publish will refuse")
+            raise SystemExit(1)
+    else:
+        try:
+            (t / ".deps" / "polish.json").unlink()
+        except Exception:
+            pass
+    report_text = _polish_report_text(ctx, alias, p, vout, 0, False, 0, 0, report_path)
+    report_path.parent.mkdir(parents=True, exist_ok=True)
+    report_path.write_text(report_text, encoding="utf-8")
+    print(vout)
+    print(f"polish report: {report_path}")
+    if rc == 0:
+        print(f"review the diff; to adopt: approve 05_pass2/{p}.md  then  publish {alias}")
+    elif rc == 3:
+        print("CONTESTED: a lone dissent or split fact-QA remains (see the report).")
+        print(f"the operator decides at approval: approve 05_pass2/{p}.md  then  publish {alias}")
+    else:
+        _stderr("polish: regression FAILED - publish will refuse. Fix the flagged "
+                "passages, then re-run 'polish --recheck' (it verifies the -P as-is).")
+    return rc
+
+
+@register("polish")
+def polish(ctx, args):
+    t = ctx.t
+    if ctx.roster.single_mode:
+        print("[SINGLE MODE] polish regression is single-voice - not a certification")
+    alias = args[0] if args else ""
+    if not alias:
+        print(f"polish needs the winner alias: literary-translation {ctx.textslug} polish <alias> [--reuse|--recheck]")
+        raise SystemExit(1)
+    reuse = ""
+    recheck = False
+    if len(args) >= 2 and args[1] == "--reuse":
+        reuse = "1"
+    elif len(args) >= 2 and args[1] == "--recheck":
+        recheck = True
+    if reuse and "--recheck" in args[2:]:
+        print("polish: --reuse and --recheck are mutually exclusive")
+        raise SystemExit(1)
+    if recheck and "--reuse" in args[2:]:
+        print("polish: --reuse and --recheck are mutually exclusive")
+        raise SystemExit(1)
+    src = ctx.src_file()
+    if not src:
+        print(f"no source in {t}/00_source/")
+        raise SystemExit(1)
+    approvals.require_approved(ctx, "02_brief/brief.md", "03_glossary/binding.md",
+                               "06_qa/terms.txt", "07_fixes/critique.md")
+    qfile = t / "06_qa" / "questions-quality.md"
+    if not qfile.is_file():
+        print(f"missing {qfile} - run qlist")
+        raise SystemExit(1)
+    brief = t / "02_brief" / "brief.md"
+    glos = t / "03_glossary" / "binding.md"
+    if helpers.factqa_guard(ctx, str(src), str(brief)) != 0:
+        raise SystemExit(1)
+    cand = t / "05_pass2" / f"{alias}.md"
+    if not cand.is_file():
+        print(f"missing {cand}")
+        raise SystemExit(1)
+    # The approved list must belong to THIS candidate.
+    sha_file = t / "07_fixes" / "critique.sha"
+    if sha_file.is_file():
+        if sha_file.read_text(encoding="utf-8").strip() != approvals.sha256_of(cand):
+            _stderr(f"polish: the approved critique was drafted against a different {alias} (sha mismatch); re-run critique")
+            raise SystemExit(1)
+    else:
+        _stderr("polish: note - no candidate binding for the critique (older list); proceeding")
+    # --recheck: verify the -P exactly as it exists on disk. No fixer call and
+    # no re-staging — hand-edits are exactly what the operator wants to keep.
+    if recheck:
+        p = f"{alias}-P"
+        p_file = t / "05_pass2" / f"{p}.md"
+        if not p_file.is_file():
+            _stderr(f"polish --recheck: no {p_file} to re-verify")
+            raise SystemExit(1)
+        return _polish_recheck(ctx, alias, p, src, qfile, brief, glos)
+    # A seeded candidate has no engine prefix: fall back to the first producer.
+    eng = alias.split("-", 1)[0]
+    model = ctx.roster.model_by_name.get(eng, "")
+    if not model:
+        eng = ctx.roster.producers[0]
+        model = ctx.roster.model_by_name.get(eng, "")
+        if not model:
+            _stderr(f"fix-gate: no engine slot for {alias} and no producer configured")
+            raise SystemExit(1)
+        _stderr(f"fix-gate: {alias} has no engine slot; repairing with producer {eng}")
+    p = f"{alias}-P"
+    out = t / "07_fixes" / f"{alias}.polished.md"
+    if reuse:
+        if not out.is_file():
+            _stderr(f"polish --reuse: no {out} to reuse")
+            raise SystemExit(1)
+        print(f"polish: reusing {out} (no fix-polish call)")
+    else:
+        rr = t / "07_fixes" / "reader-report.md"
+        call.run(ctx, model, "fix-polish", str(out), str(src), str(cand),
+              str(t / "07_fixes" / "critique.md"), str(brief), str(glos), str(qfile),
+              *([str(rr)] if rr.is_file() else []))
+    # Strict split: one FIXLOG entry per listed P-number, no FIXLOG/P-line leak.
+    # Staged through helpers.stage_text so the meta-note pre-strip applies here
+    # too — the raw fixer output is otherwise handed to the check-fixlog splitter
+    # as-is, and a "Here is the full corrected translation..." opener lands in
+    # the -P.
+    p_file = t / "05_pass2" / f"{p}.md"
+    old_p = p_file.read_text(encoding="utf-8") if p_file.is_file() else None
+    rc = helpers.stage_text(ctx, str(out), str(t / "07_fixes" / "critique.md"), str(p_file),
+                           require_log=True,
+                           fixlog_out=str(t / "07_fixes" / f"{alias}.fixlog.md"))
+    if rc != 0:
+        _stderr("polish: fixer output malformed - nothing staged (fix the model output or re-run polish)")
+        raise SystemExit(1)
+    if reuse and old_p is not None:
+        new_p = p_file.read_text(encoding="utf-8") if p_file.is_file() else None
+        if new_p != old_p:
+            _stderr(f"polish --reuse: re-staged {p_file} from the cached fixer output - "
+                    "any hand-edits in the previous -P were overwritten. "
+                    "Use 'polish --recheck' to verify the -P as it exists on disk.")
+    print(f"polished text staged: {p_file}")
+    helpers.clear_polished_verdicts(ctx, p)
+    for d in ["05_pass2/_jury/gate", "05_pass2/_jury/align", "06_qa/factqa", "09_final"]:
+        (t / d).mkdir(parents=True, exist_ok=True)
+    repaired = 0
+    rc = 0
+    vout = ""
+    for _attempt in (1, 2):
+        buf = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(buf):
+                rc = helpers.polish_regression(ctx, p, str(cand), str(src), str(qfile), str(brief), str(glos))
+        except SystemExit as e:
+            rc = e.code if isinstance(e.code, int) else 1
+        vout = buf.getvalue().rstrip("\n")
+        if rc == 0 or rc == 3:
+            break
+        if repaired == 0:
+            print("polish: regression FAIL - one auto-repair pass")
+            try:
+                rc_rep = helpers.repair_polished(ctx, p, str(src), str(qfile), str(brief), str(glos))
+                if rc_rep == 0:
+                    repaired = 1
+                    continue
+            except SystemExit:
+                pass
+            _stderr("polish: auto-repair did not apply (nothing flagged, or malformed fixer output)")
+        break
+    # Bind the regression to this exact -P. A missing stamp makes publish refuse,
+    # so this is not optional — refuse loudly rather than report a clean -P.
+    if rc == 0 or rc == 3:
+        pdst = helpers.polish_dep_paths(ctx, p, str(cand), str(src), str(brief), str(glos))
+        try:
+            pd = deps.dep_paths(ctx, "polish", *pdst)
+        except OSError as e:
+            _stderr(f"polish: cannot record the polish stamp (roster file unwritable: {e}); publish will refuse")
+            raise SystemExit(1)
+        if checks.run_scores("dep-write", [str(t / ".deps" / "polish.json")] + pd) != 0:
+            _stderr("polish: could not record the polish stamp; publish will refuse")
+            raise SystemExit(1)
+    else:
+        try:
+            (t / ".deps" / "polish.json").unlink()
+        except Exception:
+            pass
+    # Advisory re-critique (single-cycle cap).
+    advisory = 0
+    advisory_ran = False
+    rc_adv = 0
+    if not reuse and (rc == 0 or rc == 3) and os.environ.get("POLISH_ADVISORY", "0") == "1":
+        advisory_ran = True
+        rc_adv = helpers.polish_readvise(ctx, alias, p, str(src), str(qfile), str(brief), str(glos))
+        if rc_adv == 0:
+            advisory = _count_p_entries(t / "07_fixes" / f"{p}.recrit-new.md")
+    # Report (verify output + FIXLOG + repair + diff); -P is excluded from pick globs
+    report_path = t / "09_final" / "polish-report.md"
+    report_text = _polish_report_text(ctx, alias, p, vout, repaired, advisory_ran,
+                                     rc_adv, advisory, report_path)
+    report_path.parent.mkdir(parents=True, exist_ok=True)
+    report_path.write_text(report_text, encoding="utf-8")
+    print(vout)
+    print(f"polish report: {report_path}")
+    if rc == 0:
+        print(f"review the diff; to adopt: approve 05_pass2/{p}.md  then  publish {alias}")
+    elif rc == 3:
+        print("CONTESTED: a lone dissent or split fact-QA remains (see the report).")
+        print(f"the operator decides at approval: approve 05_pass2/{p}.md  then  publish {alias}")
+    else:
+        _stderr("polish: regression FAILED - publish will refuse. Fix the flagged passages and re-run polish.")
+    return rc
+
+
+# --------------------------------------------------------------------------
+# publish <alias>
+# --------------------------------------------------------------------------
+
+@register("publish")
+def publish(ctx, args):
+    t = ctx.t
+    if ctx.roster.single_mode:
+        _stderr("publish refused: LT_SINGLE=1 - a one-voice panel cannot certify a translation")
+        _stderr("  the polished text stays unpublished; re-run with a real panel to publish")
+        raise SystemExit(2)
+    alias = args[0] if args else ""
+    if not alias:
+        print(f"publish needs the winner alias: literary-translation {ctx.textslug} publish <alias>")
+        raise SystemExit(1)
+    src = ctx.src_file()
+    if not src:
+        print(f"no source in {t}/00_source/")
+        raise SystemExit(1)
+    rel = f"05_pass2/{alias}-P.md"
+    approvals.require_approved(ctx, rel)
+    brief = t / "02_brief" / "brief.md"
+    glos = t / "03_glossary" / "binding.md"
+    cand = t / "05_pass2" / f"{alias}.md"
+    p = f"{alias}-P"
+    stamp = t / ".deps" / "polish.json"
+    # The regression verdicts belong to the text polish judged.
+    if not stamp.is_file():
+        _stderr(f"publish refused: {rel} has no polish stamp; re-run polish (or polish --reuse) so its regression is bound to this text")
+        raise SystemExit(2)
+    pdst = helpers.polish_dep_paths(ctx, p, str(cand), str(src), str(brief), str(glos))
+    pd = deps.dep_check_paths(ctx, "polish", *pdst)
+    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+        rc = checks.run_scores("dep-check", [str(stamp)] + pd + ["--exact"])
+    roster_ok = deps._roster_ok(stamp, ctx, "polish")
+    if rc != 0 or not roster_ok:
+        _stderr("publish refused: the polish stamp is stale (the -P text, candidate, critique, inputs, verdicts or roster changed); re-run polish")
+        if rc != 0:
+            out = checks.run_scores_quiet("dep-check", [str(stamp)] + pd + ["--exact"])
+            for line in out.splitlines():
+                _stderr(f"  {line}")
+        if not roster_ok:
+            _stderr("  roster does not match the live roster")
+        raise SystemExit(2)
+    # The brief's §10 context note requires the foreword to be published too.
+    # The approval binds the draft, not the text it quotes: re-check against the
+    # text being published, so a foreword approved before a late -P edit cannot
+    # send the reader after a phrase that is no longer there.
+    if brief.is_file() and re.search("context note", brief.read_text(encoding="utf-8", errors="replace"), re.I):
+        approvals.require_approved(ctx, "09_final/foreword.md")
+        rc = checks.run_scores("check-foreword", [str(t / "09_final" / "foreword.md"), str(t / rel)])
+        if rc != 0:
+            _stderr(f"publish refused: the foreword quotes a phrase that is not in {rel}")
+            raise SystemExit(2)
+    qfile = t / "06_qa" / "questions-quality.md"
+    if not qfile.is_file():
+        _stderr("publish refused: missing 06_qa/questions-quality.md; run qlist and approve it (the regression needs the question set)")
+        raise SystemExit(2)
+    if not any(re.match(r"^Q[0-9]+\|QG\|", line)
+               for line in qfile.read_text(encoding="utf-8").splitlines()):
+        _stderr("publish refused: 06_qa/questions-quality.md has no QG question; the regression would pass vacuously")
+        raise SystemExit(2)
+    approvals.require_approved(ctx, "06_qa/questions-quality.md")
+    if helpers.factqa_guard(ctx, str(src), str(brief)) != 0:
+        raise SystemExit(2)
+    # The regression is only a check if its inputs exist.
+    for f in [t / "06_qa" / "terms.txt", t / "06_qa" / "factqa" / f"{p}.cmp.md"]:
+        if not f.is_file():
+            _stderr(f"publish refused: missing {f.relative_to(t)} (the regression would skip that check); re-run polish or restore it")
+            raise SystemExit(2)
+    buf = io.StringIO()
+    vrc = 0
+    try:
+        with contextlib.redirect_stdout(buf):
+            vrc = helpers.verify_polished(ctx, p, str(qfile))
+    except SystemExit as e:
+        vrc = e.code if isinstance(e.code, int) else 1
+    vout = buf.getvalue().rstrip("\n")
+    print(vout)
+    if vrc == 2:
+        _stderr("publish refused: the polished text fails the regression (VERIFY FAIL)")
+        raise SystemExit(2)
+    if vrc == 3:
+        print("publish: note - regression CONTESTED; adopting on the recorded human approval")
+    # verify_polished can write <P>.adj.md; re-check after verification.
+    pdst = helpers.polish_dep_paths(ctx, p, str(cand), str(src), str(brief), str(glos))
+    pd = deps.dep_check_paths(ctx, "polish", *pdst)
+    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+        rc = checks.run_scores("dep-check", [str(stamp)] + pd + ["--exact"])
+    roster_ok = deps._roster_ok(stamp, ctx, "polish")
+    if rc != 0 or not roster_ok:
+        _stderr("publish refused: the polish stamp changed during verification (a new fact-QA adjudication question or verdict); re-run polish")
+        if rc != 0:
+            out = checks.run_scores_quiet("dep-check", [str(stamp)] + pd + ["--exact"])
+            for line in out.splitlines():
+                _stderr(f"  {line}")
+        if not roster_ok:
+            _stderr("  roster does not match the live roster")
+        raise SystemExit(2)
+    final_dir = t / "09_final"
+    final_dir.mkdir(parents=True, exist_ok=True)
+    tgt = final_dir / "target.md"
+    next_file = final_dir / "target.next.md"
+    shutil.copy(t / rel, next_file)  # cp $T/$REL $NEXT
+    # Deterministic presentation pass (no model, idempotent).
+    checks.run_scores("typeset", [str(next_file)])
+
+    # GATE 1 - protected tokens.
+    tokens_note = ""
+    if tgt.is_file():
+        shutil.copy(tgt, final_dir / "target-prev.md")
+        terms = t / "06_qa" / "terms.txt"
+        allow = final_dir / "tokens-allow.txt"
+        targets = []
+        if allow.is_file():
+            if not approvals.is_approved(ctx, "09_final/tokens-allow.txt"):
+                next_file.unlink(missing_ok=True)
+                _stderr(f"publish refused: 09_final/tokens-allow.txt needs approval - review it, then run: literary-translation {ctx.textslug} approve 09_final/tokens-allow.txt")
+                raise SystemExit(2)
+            targets = ["--allow", str(allow)]
+        # tokens-diff requires a terms file to exist; an absent one means
+        # "no terms" — an empty temp file, never a platform path.
+        terms_tmp = None
+        if terms.is_file():
+            terms_arg = str(terms)
+        else:
+            import tempfile
+            fd, terms_tmp = tempfile.mkstemp(prefix=".terms-empty.", suffix=".txt")
+            os.close(fd)
+            terms_arg = terms_tmp
+        try:
+            trc = checks.run_scores("tokens-diff", [str(tgt), str(next_file), str(terms_arg), str(final_dir / "tokens-diff.md")] + targets)
+        finally:
+            if terms_tmp is not None:
+                try:
+                    os.unlink(terms_tmp)
+                except Exception:
+                    pass
+        if trc == 3:
+            next_file.unlink(missing_ok=True)
+            _stderr("publish refused: the new target loses protected terms, italics or numbers (see 09_final/tokens-diff.md)")
+            _stderr("  if a loss is deliberate, list the lost item in 09_final/tokens-allow.txt and re-run")
+            raise SystemExit(2)
+        elif trc != 0:
+            next_file.unlink(missing_ok=True)
+            _stderr(f"publish refused: could not run the protected-token diff (exit {trc})")
+            raise SystemExit(2)
+        tokens_note = "protected-token diff vs previous target: clean"
+
+    # GATE 2 - the monolingual reader probe.
+    from . import run_nested
+    rrc = run_nested(ctx, "read", [str(next_file), "--gate"])
+    if rrc == 3:
+        next_file.unlink(missing_ok=True)
+        _stderr("publish refused: the reader probe did not find every source fact in the new target")
+        raise SystemExit(3)
+    elif rrc != 0:
+        next_file.unlink(missing_ok=True)
+        _stderr(f"publish refused: the reader probe could not run (exit {rrc})")
+        raise SystemExit(2)
+
+    # GATE 3 - cross-model shadow consensus.
+    sh = t / "08_shadow" / "independent.md"
+    qsrc = t / "06_qa" / "questions-source.md"
+    if not qsrc.is_file():
+        qsrc = t / "06_qa" / "factqa" / "questions.md"
+    if not (sh.is_file() and sh.stat().st_size > 0) or not qsrc.is_file():
+        next_file.unlink(missing_ok=True)
+        _stderr("publish refused: no cross-model shadow consensus check (need 08_shadow/independent.md and a source question set)")
+        _stderr(f"  run: literary-translation {ctx.textslug} shadow   (rank's factqa-all writes the questions)")
+        raise SystemExit(2)
+    sm_file = t / "08_shadow" / "model.txt"
+    dep_args = [str(src), str(brief)]
+    if (t / "03_glossary" / "binding.md").is_file():
+        dep_args.append(str(t / "03_glossary" / "binding.md"))
+    dep_args.append(str(ctx.root / "prompts" / "shadow.md"))
+    dep_args.append(str(sm_file))
+    dep_args.append(str(sh))
+    if not (t / "08_shadow" / "dep.json").is_file():
+        next_file.unlink(missing_ok=True)
+        _stderr("publish refused: the shadow has no dependency stamp, so it cannot be shown current; re-run it")
+        _stderr(f"  run: SHADOW_REGEN=1 literary-translation {ctx.textslug} shadow")
+        raise SystemExit(2)
+    if not sm_file.is_file():
+        next_file.unlink(missing_ok=True)
+        _stderr("publish refused: the shadow has no recorded model, so its independence cannot be shown; re-run it")
+        raise SystemExit(2)
+    sm = sm_file.read_text(encoding="utf-8").strip()
+    if sm != ctx.roster.shadow_model:
+        next_file.unlink(missing_ok=True)
+        _stderr(f"publish refused: the shadow was drafted by '{sm}', not the current SHADOW_MODEL '{ctx.roster.shadow_model}'; re-run it")
+        raise SystemExit(2)
+    c = ctx.roster.family_conflicts(sm)
+    if c:
+        next_file.unlink(missing_ok=True)
+        _stderr(f"publish refused: the shadow model '{sm}' shares a producer's family ({c}); re-run with an independent SHADOW_MODEL")
+        raise SystemExit(2)
+    rc = checks.run_scores("dep-check", [str(t / "08_shadow" / "dep.json")] + dep_args + ["--exact"])
+    if rc != 0:
+        next_file.unlink(missing_ok=True)
+        _stderr("publish refused: the shadow translation predates the current brief, glossary, prompt, model or text; re-run shadow")
+        raise SystemExit(2)
+    alt_model = ctx.roster.alt_model
+    c = ctx.roster.family_conflicts(alt_model)
+    if c:
+        next_file.unlink(missing_ok=True)
+        _stderr(f"publish refused: ALT_MODEL '{alt_model}' shares a producer's family ({c}); the shadow answers need an independent reader")
+        raise SystemExit(2)
+    # The target answers and the consensus diff are model output; reuse them when unchanged.
+    sd_stamp = t / ".deps" / "shadowdiff.json"
+    answers_target = t / "08_shadow" / "answers-target.md"
+    answers_shadow = t / "08_shadow" / "answers-shadow.md"
+    shadow_diff = t / "08_shadow" / "shadow-diff.md"
+    reuse_diff = False
+    if sd_stamp.is_file():
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            rc = checks.run_scores("dep-check", [str(sd_stamp), str(t / "05_pass2" / f"{p}.md"), str(sh), str(qsrc), str(answers_target), str(answers_shadow), str(shadow_diff), "--exact"])
+        if rc == 0:
+            reuse_diff = True
+    if not reuse_diff:
+        try:
+            sd_stamp.unlink()
+        except Exception:
+            pass
+        if helpers.factqa_checked(ctx, alt_model, "factqa-answer", str(answers_target), "answer",
+                                   str(qsrc), str(qsrc), str(next_file)) != 0:
+            next_file.unlink(missing_ok=True)
+            _stderr("publish refused: target fact answers incomplete; shadow consensus cannot be scored")
+            raise SystemExit(2)
+        if helpers.factqa_checked(ctx, alt_model, "factqa-answer", str(answers_shadow), "answer",
+                                   str(qsrc), str(qsrc), str(sh)) != 0:
+            next_file.unlink(missing_ok=True)
+            _stderr("publish refused: shadow fact answers incomplete; consensus cannot be scored")
+            raise SystemExit(2)
+        sdc = checks.run_scores("shadow-diff", [str(answers_target), str(answers_shadow), str(shadow_diff), "--questions", str(qsrc)])
+        if sdc != 0:
+            next_file.unlink(missing_ok=True)
+            _stderr(f"publish refused: could not run the shadow consensus check (exit {sdc})")
+            raise SystemExit(2)
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            checks.run_scores("dep-write", [str(sd_stamp), str(t / "05_pass2" / f"{p}.md"), str(sh), str(qsrc), str(answers_target), str(answers_shadow), str(shadow_diff)])
+    disp = t / "08_shadow" / "dispositions.md"
+    has_diff = shadow_diff.is_file() and any("| DIFF |" in line
+                                             for line in shadow_diff.read_text(encoding="utf-8").splitlines())
+    if has_diff and not disp.is_file():
+        next_file.unlink(missing_ok=True)
+        _stderr("publish refused: disposition every shadow disagreement in 08_shadow/dispositions.md:")
+        _stderr("  Q<n>|KEEP TARGET|<reason>   Q<n>|KEEP SHADOW|<reason>   Q<n>|BOTH WRONG|<reason>")
+        raise SystemExit(3)
+    if has_diff and disp.is_file():
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            dchk = checks.run_scores("shadow-diff", [str(answers_target), str(answers_shadow), str(shadow_diff), "--questions", str(qsrc), "--check", str(disp)])
+        if dchk == 3:
+            next_file.unlink(missing_ok=True)
+            _stderr("publish refused: a shadow DIFF has no disposition, or one is KEEP SHADOW / BOTH WRONG")
+            _stderr("  fix 08_shadow/dispositions.md (one Q<n>|KEEP TARGET|<reason> per DIFF), approve it, then publish")
+            raise SystemExit(3)
+        elif dchk != 0:
+            next_file.unlink(missing_ok=True)
+            _stderr(f"publish refused: dispositions could not be checked (exit {dchk})")
+            raise SystemExit(2)
+        if not approvals.is_approved(ctx, "08_shadow/dispositions.md"):
+            next_file.unlink(missing_ok=True)
+            _stderr(f"publish refused: 08_shadow/dispositions.md needs approval - review it, then run: literary-translation {ctx.textslug} approve 08_shadow/dispositions.md")
+            raise SystemExit(2)
+        disp_stamp = t / ".deps" / "dispositions.json"
+        if not disp_stamp.is_file():
+            next_file.unlink(missing_ok=True)
+            _stderr("publish refused: the dispositions are not bound to this shadow diff; re-approve 08_shadow/dispositions.md after reviewing the current diff")
+            raise SystemExit(2)
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            rc = checks.run_scores("dep-check", [str(disp_stamp), str(shadow_diff), str(disp), "--exact"])
+        if rc != 0:
+            next_file.unlink(missing_ok=True)
+            _stderr("publish refused: the dispositions are not bound to this shadow diff; re-approve 08_shadow/dispositions.md after reviewing the current diff")
+            raise SystemExit(2)
+    if has_diff and disp.is_file() and any(
+            re.match(r"^Q[0-9]+\s*\|\s*(KEEP SHADOW|BOTH WRONG)\s*\|", line, re.I)
+            for line in disp.read_text(encoding="utf-8").splitlines()):
+        next_file.unlink(missing_ok=True)
+        _stderr("publish refused: a shadow disagreement is dispositioned against the target;")
+        _stderr("  fix the target (or the disposition) and run polish/publish again")
+        raise SystemExit(2)
+
+    # All gates passed: adopt the staged text and keep the predecessor for audit.
+    # Refresh the backup on every publish: keeping only the first copy would make
+    # the audit line claim a stale predecessor is kept.
+    if tgt.is_file():
+        shutil.copy(tgt, final_dir / "target-unpolished.md")
+    shutil.move(str(next_file), str(tgt))
+    audit_lines = []
+    audit_lines.append("")
+    now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    audit_lines.append(f"## published {now}")
+    audit_lines.append(f"- final target replaced by the approved polish of {alias} ({rel})")
+    audit_lines.append("- presentation normalised (typeset: curly quotes, paragraph convention)")
+    audit_lines.append("- unpolished winner kept as 09_final/target-unpolished.md")
+    if tokens_note:
+        audit_lines.append(f"- {tokens_note} (09_final/tokens-diff.md)")
+    audit_lines.append("- reader probe GATE passed (06_qa/reader-gaps.md)")
+    audit_lines.append("- shadow consensus GATE passed (08_shadow/shadow-diff.md)")
+    if (final_dir / "foreword.md").is_file():
+        audit_lines.append("- translator's foreword published with the target (09_final/foreword.md)")
+    with open(final_dir / "audit.md", "a", encoding="utf-8") as fh:
+        fh.write("\n".join(audit_lines) + "\n")
+    print(f"published polished {alias} -> {tgt}")
+    return 0

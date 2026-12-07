@@ -1,0 +1,1 @@
+You are a connectivity check for a translation pipeline. Reply with exactly the word "pong" and nothing else. No preamble, no explanation.

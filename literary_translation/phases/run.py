@@ -1,0 +1,272 @@
+"""The end-to-end `run` phase: drive the pipeline with the human sign-offs waived.
+
+A dedicated phase rather than an --auto flag on `prep`, because the choreography
+runs well past the authoring half. Human sign-offs are recorded by the real
+approval machinery — the same content-addressed rows in APPROVALS.tsv, the same
+lapse-on-edit semantics — with the note "auto (e2e)" so an operator can tell
+machine-recorded sign-offs from human ones. Deterministic gates are never
+waived: contradiction checks, calibration, gate/pick, critique, polish and
+publish's own gates all run, and any failure stops the run with the exact
+command that unblocks the pipeline.
+"""
+from __future__ import annotations
+
+import re
+import sys
+from pathlib import Path
+
+from .. import approvals
+from ._registry import register
+
+
+def _parse_args(args):
+    publish = False
+    no_canary = False
+    winner_hint = None
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a == "--publish":
+            publish = True
+            i += 1
+        elif a == "--no-canary":
+            no_canary = True
+            i += 1
+        elif a == "--winner":
+            if i + 1 >= len(args):
+                print("run: --winner needs an alias (e.g. --winner bp-A)", file=sys.stderr)
+                raise SystemExit(1)
+            winner_hint = args[i + 1]
+            i += 2
+        elif a.startswith("--winner="):
+            winner_hint = a.split("=", 1)[1]
+            i += 1
+        else:
+            print(f"run: unknown argument '{a}' (usage: literary-translation <slug> run [--publish] [--no-canary] [--winner <alias>])",
+                  file=sys.stderr)
+            raise SystemExit(1)
+    if winner_hint is not None and not re.fullmatch(r"[A-Za-z0-9_.-]+", winner_hint):
+        print(f"run: --winner: invalid alias '{winner_hint}' (expected a candidate alias like bp-A)", file=sys.stderr)
+        raise SystemExit(1)
+    return publish, no_canary, winner_hint
+
+
+def _has_section(path):
+    """A line starting "## " — the same rule the gate's flag list uses."""
+    try:
+        for line in Path(path).read_text(encoding="utf-8", errors="replace").splitlines():
+            if line.startswith("## "):
+                return True
+    except Exception:
+        return False
+    return False
+
+
+def _gate_pass_aliases(text):
+    """The gate-PASS aliases from a decision sheet's fidelity table."""
+    out = []
+    for line in text.splitlines():
+        m = re.match(r"^\|\s*([A-Za-z0-9_.-]+)\s*\|\s*PASS\s*\|", line)
+        if m:
+            out.append(m.group(1))
+    return out
+
+
+def _winner_from_sheet(t):
+    """(winner|None, reason, gate_pass_aliases) for the decision sheet.
+
+    A gate-PASS alias list is needed to validate a --winner hint when the
+    sheet ESCALATES."""
+    sheet = t / "05_pass2" / "decision-sheet.md"
+    try:
+        text = sheet.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None, "the decision sheet is missing (05_pass2/decision-sheet.md)", []
+    m = re.search(r"\*\*AUTO-SELECT(?: \(fallback\))?: (\S+)\*\*", text)
+    if m:
+        return m.group(1), None, _gate_pass_aliases(text)
+    if re.search(r"\*\*ESCALATE\*\*", text):
+        return None, ("the decision sheet says ESCALATE - the operator decides "
+                      "(review 05_pass2/decision-sheet.md, then run the publish command)"), \
+            _gate_pass_aliases(text)
+    return None, "the decision sheet carries no verdict (see 05_pass2/decision-sheet.md)", \
+        _gate_pass_aliases(text)
+
+
+def _resolve_winner(sheet_winner, winner_hint, gate_pass, why):
+    """(effective_winner, note, stop_msg, stop_rc) for the decision sheet.
+
+    winner is honoured only for gate-PASS candidates; a hint that conflicts with the
+    sheet's own AUTO-SELECT is a refusal, not a silent override. note is printed
+    when a hint was honoured; stop_msg/stop_rc carry the reason the run stops.
+    """
+    if sheet_winner is not None and winner_hint is not None and winner_hint != sheet_winner:
+        # The hint is the operator's assertion of the winner; letting it silently
+        # override the gates' own verdict would hide a decision made by the pipeline.
+        return None, None, (f"--winner {winner_hint} conflicts with the decision sheet's AUTO-SELECT "
+                           f"({sheet_winner}) - review 05_pass2/decision-sheet.md and drop the hint, or "
+                           f"re-run rank"), 3
+    if sheet_winner is not None:
+        return sheet_winner, None, None, 0
+    if winner_hint is not None:
+        # The one human decision an end-to-end run cannot make: the operator
+        # asserts the winner. The hint is only honoured when the candidate is a
+        # gate-PASS row in the sheet; anything else stops the run.
+        if winner_hint in gate_pass:
+            return winner_hint, (f"the decision sheet ESCALATES; using the hinted winner {winner_hint} "
+                                 f"(the sheet's gate table confirms it is a gate-PASS candidate)"), None, 0
+        return None, None, (f"--winner {winner_hint} is not a gate-PASS candidate in "
+                           f"05_pass2/decision-sheet.md (gate-PASS: {', '.join(gate_pass) or 'none'})"), 3
+    return None, None, why, 3
+
+
+def _auto_approve(ctx, rel, note="auto (e2e)"):
+    p = ctx.t / rel
+    if p.is_file() and not approvals.is_approved(ctx, rel):
+        print(f"run: auto-approving {rel}")
+        approvals.approve(ctx, rel, note=note)
+
+
+@register("run")
+def run(ctx, args):
+    # Imported here, not at module level: phases/__init__.py defines run_nested
+    # after the submodules are imported, so a top-level import would be circular.
+    from . import run_nested
+
+    publish, no_canary, winner_hint = _parse_args(args)
+    t = ctx.t
+    src = ctx.src_file()
+    if src is None:
+        print(f"no source in {t}/00_source/", file=sys.stderr)
+        raise SystemExit(1)
+
+    print("[AUTO RUN] human sign-offs waived; deterministic gates still run")
+    print(f"run: {ctx.textslug}")
+
+    def stop(msg, rc=1):
+        print(f"run: STOPPED - {msg}", file=sys.stderr)
+        raise SystemExit(rc)
+
+    # -- authoring half: prep, auto-approving each checkpoint as it lands -----
+    for _ in range(50):
+        rc = run_nested(ctx, "prep")
+        if rc == 0:
+            break
+        if rc != 3:
+            stop(f"prep failed (rc={rc})", rc)
+        pend = approvals.pending_reviews(ctx)
+        if not pend:
+            stop("prep raised the approval gate with nothing pending (unexpected state)", 3)
+        for rel in pend:
+            _auto_approve(ctx, rel)
+    else:
+        stop("prep kept requesting approval after auto-approval (unexpected state)", 3)
+
+    # -- contradiction checks (deterministic) ---------------------------------
+    rc = run_nested(ctx, "sweep")
+    if rc != 0:
+        stop("sweep failed (contradiction checks on the approved artefacts)", rc)
+
+    # -- sharpness test --------------------------------------------------------
+    if not no_canary:
+        rc = run_nested(ctx, "canary")
+        if rc != 0:
+            stop("canary failed - either the gate could not judge the first draft, or the "
+                 "question set missed planted faults (see the canary output above)", rc)
+
+    # -- candidates ------------------------------------------------------------
+    rc = run_nested(ctx, "produce")
+    if rc != 0:
+        stop("produce failed (see the producer output above)", rc)
+
+    # -- mutants: the one step with a human choice — a candidate to plant faults
+    # around. The first producer's -A is re-gated (the gate's own auto-fix stages
+    # a -F repair for a flagged candidate). The parent is the repaired -F when the
+    # gate staged one; otherwise the -A itself, and never a candidate the gate
+    # flags that the fixer did not repair.
+    producers = ctx.roster.producers
+    if not producers:
+        stop("the roster has no producers", 1)
+    first = producers[0]
+    parent = t / "05_pass2" / f"{first}-A.md"
+    if not parent.is_file():
+        stop(f"no {first}-A.md candidate - produce did not leave one for the first producer", 1)
+    rc = run_nested(ctx, "gate", ["1", f"{first}-A"])
+    if rc != 0:
+        stop(f"the gate could not judge {first}-A (rc={rc}) - re-run gate, fix the candidate with fix-gate, then re-run mutate", rc)
+    flags = t / "07_fixes" / "_hot" / f"{first}-A.flags.md"
+    if flags.is_file() and _has_section(flags):
+        repaired = t / "05_pass2" / f"{first}-A-F.md"
+        if repaired.is_file():
+            parent = repaired
+            print(f"run: {first}-A was flagged by the gate; using the gate's repaired {first}-A-F as the mutate parent")
+        else:
+            stop(f"the gate flags {first}-A and the fixer did not stage a {first}-A-F - "
+                 f"re-run fix-gate (or gate), then re-run mutate", 2)
+    rc = run_nested(ctx, "mutate", [str(parent)])
+    if rc != 0:
+        stop("mutate failed (calibration did not pass - tune the questions/binding, then re-run mutate)", rc)
+
+    # -- pick -------------------------------------------------------------------
+    rc = run_nested(ctx, "rank")
+    if rc != 0:
+        stop("rank failed (see the rank output above and 05_pass2/decision-sheet.md)", rc)
+    sheet_winner, why, gate_pass = _winner_from_sheet(t)
+    winner, note, stop_msg, stop_rc = _resolve_winner(sheet_winner, winner_hint, gate_pass, why)
+    if winner is None:
+        stop(stop_msg, stop_rc)
+    if note:
+        print(f"run: {note}")
+
+    # -- critique --------------------------------------------------------------
+    rc = run_nested(ctx, "critique", [winner])
+    if rc != 0:
+        stop(f"critique failed for {winner}", rc)
+    _auto_approve(ctx, "07_fixes/critique.md")
+
+    # -- polish -----------------------------------------------------------------
+    rc = run_nested(ctx, "polish", [winner])
+    if rc != 0:
+        if rc == 3:
+            stop(f"polish is contested for {winner} - review 05_pass2/{winner}-P.md and approve it, or run fix-gate; then publish", 3)
+        stop(f"polish failed for {winner} (rc={rc})", rc)
+    rel = f"05_pass2/{winner}-P.md"
+    _auto_approve(ctx, rel)
+
+    # -- foreword (only a brief with a context note requires it) -----------------
+    brief = t / "02_brief" / "brief.md"
+    foreword_needed = brief.is_file() and re.search("context note", brief.read_text(encoding="utf-8", errors="replace"), re.I)
+    if foreword_needed:
+        # The foreword is written for the polished winner, so the -P is the
+        # reference text the phase quotes - passed explicitly so the phase does
+        # not have to discover it from the pool (and refuses on ambiguity).
+        rc = run_nested(ctx, "foreword", [str(t / "05_pass2" / f"{winner}-P.md")])
+        if rc != 0:
+            stop("foreword failed (see the foreword output above)", rc)
+        _auto_approve(ctx, "09_final/foreword.md")
+
+    # -- publish, or hand the command to the operator --------------------------
+    publish_cmd = f"literary-translation {ctx.textslug} publish {winner}"
+    if not publish:
+        print()
+        print(f"next: {publish_cmd}   (review the polished text first)")
+        return 0
+
+    tokens_rel = "09_final/tokens-allow.txt"
+    tokens = t / tokens_rel
+    if tokens.is_file() and not approvals.is_approved(ctx, tokens_rel):
+        print(f"run: 09_final/tokens-allow.txt needs approval - review it, then run:", file=sys.stderr)
+        print(f"  literary-translation {ctx.textslug} approve {tokens_rel}", file=sys.stderr)
+        print(f"  then: {publish_cmd}", file=sys.stderr)
+        raise SystemExit(2)
+
+    # The cross-model shadow consensus check runs at publish; the shadow must be
+    # drafted and stamped first (publish refuses an unstamped shadow).
+    rc = run_nested(ctx, "shadow")
+    if rc != 0:
+        stop("shadow failed (see the shadow output above)", rc)
+
+    rc = run_nested(ctx, "publish", [winner])
+    if rc != 0:
+        stop(f"publish refused the run (see the output above) - fix the refusal, then run: {publish_cmd}", rc)
+    return 0

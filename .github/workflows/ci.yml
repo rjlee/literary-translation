@@ -1,0 +1,33 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+jobs:
+  test:
+    name: ${{ matrix.os }} / Python ${{ matrix.python }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python: ["3.11", "3.12", "3.13"]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+
+      - name: Run the offline suite
+        # Fully mocked: zero network, zero tokens, zero real engines. Every
+        # model call is served by the cross-platform fake
+        # (tests/fixtures/fake_opencode.py, launched through LT_OPENCODE_CMD);
+        # the suite never touches opencode, the network, or a real roster.
+        # POSIX-only tests (symlink-escape, the live bash stress tool) skip
+        # themselves on Windows.
+        run: python -m unittest discover -s tests -v

@@ -1,0 +1,297 @@
+"""Behavioral tests for literary_translation/call.py — the per-call environment, the
+failure paths and the atomic write (review, High findings 1-2)."""
+import json
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+REPO = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO))
+
+import literary_translation.call as call
+
+
+def _write_prompt(tmp):
+    (tmp / "prompts").mkdir(parents=True, exist_ok=True)
+    (tmp / "prompts" / "brief.md").write_text("Write the brief.\n", encoding="utf-8")
+
+
+def _events():
+    return [
+        {"type": "text", "part": {"text": "hello world"}},
+        {"type": "step_finish", "part": {"tokens": {"total": 10}, "cost": 0.001}},
+    ]
+
+
+class TestPerCallEnv(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="call-test."))
+        _write_prompt(self.tmp)
+        self.ctx = SimpleNamespace(root=self.tmp)
+        self._saved_config = os.environ.get("OPENCODE_CONFIG")
+        self._saved_config_content = os.environ.get("OPENCODE_CONFIG_CONTENT")
+
+    def tearDown(self):
+        os.environ.pop("OPENCODE_CONFIG", None)
+        os.environ.pop("OPENCODE_CONFIG_CONTENT", None)
+        if self._saved_config is not None:
+            os.environ["OPENCODE_CONFIG"] = self._saved_config
+        elif self._saved_config_content is not None:
+            os.environ["OPENCODE_CONFIG_CONTENT"] = self._saved_config_content
+        import shutil
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _spy(self, captured, proc_rc=0, raise_exc=None, events=None):
+        """Spy the engine launch. Replaces _run_engine (the subprocess seam):
+        captures (argv, env), writes the events to the stdout file and returns
+        the process exit code — the same contract the real _run_engine has."""
+        def fake_launch(argv, out_fh, call_env, timeout):
+            if raise_exc is not None:
+                raise raise_exc
+            captured.append((argv, call_env))
+            for ev in (events if events is not None else _events()):
+                out_fh.write(json.dumps(ev) + "\n")
+            return proc_rc, ""
+        return fake_launch
+
+    def test_local_call_gets_no_overlay_and_env_does_not_leak(self):
+        # A local/ model keeps full thinking: the medium pin was measured flaky
+        # through opencode (generation past the 40,960 output cap at the 300s
+        # reduced budget on the gate shape), so nothing is pinned for local/.
+        captured = []
+        with mock.patch.object(call, "_run_engine",
+                               side_effect=self._spy(captured)):
+            call.run(self.ctx, "local/example-model", "brief", "out/pick.md")
+        self.assertEqual(len(captured), 1)
+        argv, env = captured[0]
+        self.assertNotIn("OPENCODE_CONFIG_CONTENT", env)
+        # the overlay must not persist after the call (the review's High 1)
+        self.assertNotIn("OPENCODE_CONFIG_CONTENT", os.environ)
+
+    def test_reasoning_default_model_gets_overlay_without_leak(self):
+        captured = []
+        # a reasoning-off model that is NOT local
+        with mock.patch.dict(os.environ, {"LT_REASONING_OFF": "example/delta-flash"}):
+            with mock.patch.object(call, "_run_engine",
+                                   side_effect=self._spy(captured)):
+                call.run(self.ctx, "example/delta-flash", "brief", "out/judge.md")
+        _, env = captured[0]
+        content = json.loads(env.get("OPENCODE_CONFIG_CONTENT", "{}"))
+        self.assertEqual(content["providers"]["example"]["models"]["delta-flash"]["settings"]["reasoningEffort"],
+                         "minimal")
+        # the overlay must not persist after the call (the review's High 1)
+        self.assertNotIn("OPENCODE_CONFIG_CONTENT", os.environ)
+
+    def test_gateway_model_after_reasoning_default_call_gets_no_overlay(self):
+        """The exact regression: a gateway model invoked after a judge must not
+        inherit the reasoning overlay via a sticky env var."""
+        captured = []
+        with mock.patch.dict(os.environ, {"LT_REASONING_OFF": "example/delta-flash"}):
+            with mock.patch.object(call, "_run_engine",
+                                   side_effect=self._spy(captured)):
+                call.run(self.ctx, "example/delta-flash", "brief", "out/judge.md")
+                call.run(self.ctx, "example/alpha-flash", "brief", "out/producer.md")
+        self.assertEqual(len(captured), 2)
+        env_gateway = captured[1][1]
+        self.assertNotIn("OPENCODE_CONFIG_CONTENT", env_gateway,
+                         "gateway model inherited the reasoning overlay")
+        self.assertNotIn("alpha-flash", env_gateway.get("OPENCODE_CONFIG_CONTENT", ""))
+
+    def test_reasoning_override_forces_overlay_for_unlisted_model(self):
+        """An explicit level overrides the env-list policy: even a model nobody
+        listed gets the reasoning overlay on a QA evidence call."""
+        captured = []
+        with mock.patch.dict(os.environ, {}, clear=False):
+            with mock.patch.object(call, "_run_engine",
+                                   side_effect=self._spy(captured)):
+                call.run(self.ctx, "example/alpha-flash", "brief", "out/x.md", reasoning_effort="medium")
+        _, env = captured[0]
+        content = json.loads(env.get("OPENCODE_CONFIG_CONTENT", "{}"))
+        self.assertEqual(content["providers"]["example"]["models"]["alpha-flash"]["settings"]["reasoningEffort"],
+                         "medium")
+
+    def test_reasoning_override_false_keeps_full_thinking(self):
+        """False bypasses BOTH the local and the reasoning overlays, so a
+        producer call keeps full thinking even for a model the env lists
+        or that is local/*."""
+        captured = []
+        with mock.patch.dict(os.environ, {"LT_REASONING_OFF": "local/example-model example/delta-flash"}):
+            with mock.patch.object(call, "_run_engine",
+                                   side_effect=self._spy(captured)):
+                call.run(self.ctx, "local/example-model", "brief", "out/x.md", reasoning_effort=False)
+                call.run(self.ctx, "example/delta-flash", "brief", "out/y.md", reasoning_effort=False)
+        for _, env in captured:
+            self.assertNotIn("OPENCODE_CONFIG_CONTENT", env)
+
+    def test_reasoning_override_forces_thinking_budget_and_overlay(self):
+        # _timeout_for documents the per-call override directly.
+        # Lighter levels get the reduced QA budget (default 300s).
+        self.assertEqual(call._timeout_for("example/alpha-flash", reasoning_effort="medium"), 300)
+        self.assertEqual(call._timeout_for("example/alpha-flash", reasoning_effort="minimal"), 300)
+        # High-class levels keep the wide thinking budget.
+        self.assertEqual(call._timeout_for("example/alpha-flash", reasoning_effort="high"), 900)
+        self.assertEqual(call._timeout_for("example/alpha-flash", reasoning_effort="xhigh"), 900)
+        # False: explicit full thinking keeps the plain budget...
+        self.assertEqual(call._timeout_for("example/alpha-flash", reasoning_effort=False), 600)
+        # ...and the wide local budget for a local model.
+        self.assertEqual(call._timeout_for("local/example-model", reasoning_effort=False), 900)
+
+    def test_reasoning_qa_budget_env_override_and_invalid(self):
+        # LT_TIMEOUT_QA overrides the reduced budget; garbage falls back.
+        with mock.patch.dict(os.environ, {"LT_TIMEOUT_QA": "123"}):
+            self.assertEqual(call._timeout_for("example/alpha-flash", reasoning_effort="medium"), 123)
+        with mock.patch.dict(os.environ, {"LT_TIMEOUT_QA": "garbage"}):
+            self.assertEqual(call._timeout_for("example/alpha-flash", reasoning_effort="medium"), 300)
+        # A pinned-light local model also gets the reduced budget.
+        self.assertEqual(call._timeout_for("local/example-model", reasoning_effort="medium"), 300)
+
+    def test_reasoning_false_keeps_wide_budget_for_env_list_model(self):
+        # A sensitivity-critical phase (False) on a thinking-capable model
+        # keeps the wide thinking budget, like an unforced call.
+        self.assertEqual(call._timeout_for("commandcode/z-ai/glm-5.3-flash", reasoning_effort=False), 900)
+        self.assertEqual(call._timeout_for("commandcode/z-ai/glm-5.3-flash"), 900)
+
+    def test_qa_reasoning_effort_knob_parses_levels(self):
+        import literary_translation.helpers as helpers
+        for v, expected in [("medium", "medium"), ("none", "none"), ("low", "low"),
+                           ("HIGH", "high"), ("", None), ("  ", None), ("0", None),
+                           ("not-a-level", None)]:
+            with mock.patch.dict(os.environ, {"LT_QA_REASONING_EFFORT": v}):
+                self.assertEqual(helpers.qa_reasoning_effort(), expected, v)
+
+    def test_inline_overlay_always_names_the_model(self):
+        """The overlay is built per call, so no static file can silently no-op
+        on a model it does not list."""
+        captured = []
+        with mock.patch.object(call, "_run_engine", side_effect=self._spy(captured)):
+            call.run(self.ctx, "example/alpha-flash", "brief", "out/x.md", reasoning_effort="low")
+            call.run(self.ctx, "another/model", "brief", "out/y.md", reasoning_effort="medium")
+        for (argv, env), (provider, name) in zip(captured, [("example", "alpha-flash"), ("another", "model")]):
+            content = json.loads(env["OPENCODE_CONFIG_CONTENT"])
+            self.assertIn(name, content["providers"][provider]["models"])
+
+    def test_reasoning_effort_content_rejects_unknown_levels(self):
+        self.assertIsNone(call._reasoning_effort_content("example/alpha-flash", "banana"))
+        self.assertIsNone(call._reasoning_effort_content("no-provider-here", "medium"))
+
+    def test_out_resolves_against_root_not_cwd(self):
+        captured = []
+        with mock.patch.object(call, "_run_engine",
+                               side_effect=self._spy(captured)):
+            call.run(self.ctx, "local/example-model", "brief", "01_digest/foo.md")
+        self.assertTrue((self.tmp / "01_digest" / "foo.md").is_file())
+        self.assertEqual((self.tmp / "01_digest" / "foo.md").read_text(), "hello world\n")
+
+    def test_launch_failure_reports_cause_and_exits_127(self):
+        with mock.patch.object(call, "_run_engine",
+                               side_effect=self._spy([], raise_exc=FileNotFoundError("no opencode"))):
+            with self.assertRaises(SystemExit) as ctx:
+                call.run(self.ctx, "local/example-model", "brief", "out/x.md")
+        self.assertEqual(ctx.exception.code, 127)
+
+    def test_empty_output_raises_and_writes_nothing(self):
+        # no text events: provider returns error events or nothing
+        captured = []
+        with mock.patch.object(call, "_run_engine",
+                               side_effect=self._spy(captured, events=[
+                                   {"type": "step_finish", "part": {"tokens": {"total": 0}, "cost": 0}},
+                               ])):
+            with self.assertRaises(SystemExit) as ctx:
+                call.run(self.ctx, "local/example-model", "brief", "out/empty.md")
+        self.assertEqual(ctx.exception.code, 1)
+        self.assertFalse((self.tmp / "out" / "empty.md").exists())
+
+    def test_real_budget_expiry_kills_and_exits_124(self):
+        """An engine that outlives its budget must be killed and reported as 124.
+
+        Uses a real subprocess (the hermetic ctx's opencode knob is pointed at
+        a bare Python sleep) so the TERM -> grace -> KILL path is exercised
+        end to end. Not a mocked-bind test: the point is the real kill.
+        """
+        import shlex
+        ctx = SimpleNamespace(root=self.tmp)
+        with mock.patch.dict(os.environ, {
+            "LT_OPENCODE_CMD": f"{shlex.quote(sys.executable)} -c 'import time; time.sleep(30)'",
+            "LT_TIMEOUT": "2",
+        }):
+            with mock.patch.object(call, "KILL_GRACE_S", 1):
+                with self.assertRaises(SystemExit) as ctx_err:
+                    call.run(ctx, "local/example-model", "brief", "out/slow.md")
+        self.assertEqual(ctx_err.exception.code, 124)
+
+    def test_missing_prompt_fails_before_the_call(self):
+        with mock.patch.object(call, "_run_engine", side_effect=self._spy([])) as m:
+            with self.assertRaises(SystemExit) as ctx:
+                call.run(self.ctx, "local/example-model", "does-not-exist", "out/x.md")
+        self.assertEqual(ctx.exception.code, 1)
+        self.assertEqual(m.call_count, 0)
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+class TestMalformedOutput(unittest.TestCase):
+    def test_errors_with_non_dict_error_or_data_do_not_crash(self):
+        events = [
+            {"type": "error", "error": "boom"},
+            {"type": "error", "error": {"name": "n", "data": "not-a-dict"}},
+            {"type": "error", "error": {"name": "ok", "data": {"message": "real"}}},
+        ]
+        msgs = call._jq_errors(events)
+        self.assertEqual(len(msgs), 3)
+        self.assertIn("ok: real", msgs)
+
+    def test_totals_with_malformed_tokens_do_not_crash(self):
+        events = [
+            {"type": "step_finish", "part": {"tokens": "bad", "cost": "bad"}},
+            {"type": "step_finish", "part": {"tokens": {"total": "oops"}, "cost": None}},
+        ]
+        tokens, cost = call._jq_totals(events)
+        # both step_finish events carry no usable total/cost: zero is the
+        # faithful jq equivalent of `// 0 | add`
+        self.assertEqual(tokens, "0")
+        self.assertEqual(cost, "0")
+
+    def test_fmt_num_handles_nan_and_inf(self):
+        self.assertEqual(call._fmt_num(float("nan")), "")
+        self.assertEqual(call._fmt_num(float("inf")), "")
+        self.assertEqual(call._fmt_num(10.0), "10")
+
+    def test_text_parts_coerce_non_string_parts_without_crashing(self):
+        events = [
+            {"type": "text", "part": {"text": 42}},
+            {"type": "text", "part": {"text": ["x", "y"]}},
+            {"type": "text", "part": {"text": None}},
+            {"type": "text", "part": "not-a-dict"},
+        ]
+        parts = call._jq_text_parts(events)
+        self.assertEqual(parts, ["42", '["x", "y"]', "null", "null"])
+
+    def test_timeout_budget_follows_the_model_policy(self):
+        # The budget follows the model (ported from the orchestration suite's
+        # timeout-log assertion, now that the budget is an in-process subprocess
+        # timeout instead of argv to a `timeout` binary).
+        env = {"LT_TIMEOUT": "", "LT_TIMEOUT_JUDGE": "900",
+               "LT_TIMEOUT_JUDGE_HEAVY": "example/charlie-flash",
+               "LT_TIMEOUT_JUDGE_HEAVY_S": "1500"}
+        with mock.patch.dict(os.environ, env):
+            # heavy model -> 1500
+            self.assertEqual(call._timeout_for("example/charlie-flash"), 1500)
+            # normal model -> judge budget 900
+            self.assertEqual(call._timeout_for("opencode/big-pickle"), 900)
+        with mock.patch.dict(os.environ, {**env, "LT_TIMEOUT": "42"}):
+            # explicit LT_TIMEOUT wins
+            self.assertEqual(call._timeout_for("example/charlie-flash"), 42)
+
+    def test_timeout_garbage_values_fall_back_instead_of_crashing(self):
+        with mock.patch.dict(os.environ, {"LT_TIMEOUT": "abc"}):
+            self.assertEqual(call._timeout_for("local/example-model"), 900)
+        with mock.patch.dict(os.environ, {"LT_TIMEOUT_DEFAULT": "garbage",
+                                          "LT_TIMEOUT_JUDGE": "bad"}):
+            # neither valid: default wins
+            self.assertEqual(call._timeout_for("example/delta-flash"), 600)

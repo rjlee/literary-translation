@@ -1,0 +1,545 @@
+"""The model-call wrapper — the original shell pipeline's generic runner (mt.sh), ported.
+
+Kept byte-for-byte where observable:
+  * agent selection (hybrid): the Zen free tier rejects tool-restricted agents,
+    so big-pickle and every `opencode/*-free` model run under the tool-enabled
+    `headless`; every other engine runs under the tool-denied `headless-strict`.
+    LT_AGENT overrides.
+  * reasoning effort: thinking-capable models are run with a per-call
+    inline OpenCode config pinning the documented ``reasoning_effort`` (Inkling
+    2 Mini: none=0.0, minimal=0.1, low=0.2, medium=0.7, high=0.9 default) at the
+    model level — only when a call explicitly pins a level. The overlay is
+    built per call so it always names the model — a static overlay can silently
+    no-op on a model it does not list. An explicit OPENCODE_CONFIG or
+    OPENCODE_CONFIG_CONTENT already in the environment wins (the caller's
+    environment is upstream of the wrapper). With no knob and no per-call
+    decision: local/ models keep full thinking (the measured local behavior is
+    unreliable at medium — see call.py's branch note — so nothing is pinned),
+    and the unforced default (the shipped gateway roster) keeps the minimal
+    overlay unchanged — medium is unmeasured for the gateway panel, so flipping
+    the default would be an assumption, not a measurement. The pipeline never
+    claims a speedup that does not exist — thinking is only clamped to a
+    documented level, never disabled.
+  * timeout: LT_TIMEOUT (default 600), enforced in-process (TERM, then a 15s
+    grace, then KILL) — the same budget policy the shell's `timeout -k 15`
+    applied. No external `timeout` binary is needed, so the call runs on
+    Windows too.
+  * prompt: a template name under prompts/, or a real path. A missing template
+    fails before spending a call.
+  * atomic write: output goes to a temp file beside the destination, then
+    renamed; a killed process cannot leave a partial file.
+  * best-effort tree guard: warn if the working tree changed beyond the expected
+    output file during the call.
+  * RUNLOG row appended per call.
+"""
+from __future__ import annotations
+
+import json
+import math
+import os
+import shlex
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+from datetime import datetime, timezone
+from pathlib import Path
+
+def render_prompt(text, profile):
+    """Render a prompt template for the resolved source-language profile.
+
+    The templates carry the source-language tokens: {{SOURCE_LANG}} (the
+    display name, e.g. "French"), {{PRONOUN_PAIR}} and {{PRONOUN_PAIR_CAP}}
+    (e.g. "tu/vous" / "Tu/vous"), {{IMPERSONAL_MARKER}} (e.g. "on") and
+    {{RESTRICTION_CONSTRUCTIONS}} (e.g. the « ne…que » list). The French
+    profile renders byte-identical to the source files -- pinned by
+    tests/test_languages.py -- so every French run is unaffected.
+    """
+    if profile is None:
+        return text
+    cap = getattr(profile, "pronoun_pair_cap", "") or profile.pronoun_pair
+    return text.replace("{{SOURCE_LANG}}", profile.source_name) \
+                .replace("{{PRONOUN_PAIR}}", profile.pronoun_pair) \
+                .replace("{{PRONOUN_PAIR_CAP}}", cap) \
+                .replace("{{IMPERSONAL_MARKER}}", profile.impersonal_marker) \
+                .replace("{{RESTRICTION_CONSTRUCTIONS}}", profile.restriction_constructions)
+
+
+DEFAULT_TIMEOUT = 600
+# The 15s grace behind the shell's `timeout -k 15 <budget>`: after the budget
+# expires the engine gets SIGTERM, and is SIGKILLed if still alive 15s later.
+KILL_GRACE_S = 15
+
+
+def engine_argv_prefix():
+    """The argv prefix that launches the engine (the first command, before
+    the per-call arguments).
+
+    Defaults to the `opencode` binary on PATH. LT_OPENCODE_CMD overrides it
+    with a shell-style command string (e.g. "opencode serve", a shim, or a
+    Python interpreter running a local fake) — used by the test harness and by
+    local overrides, so the pipeline never shells out to a PATH binary it
+    did not intend.
+    """
+    raw = os.environ.get("LT_OPENCODE_CMD")
+    if raw:
+        return shlex.split(raw)
+    return ["opencode"]
+
+
+def _run_engine(argv_list, out_fh, call_env, timeout):
+    """Launch the engine and return its exit code.
+
+    Enforces the budget in-process instead of via the `timeout` binary:
+    SIGTERM at the budget, then SIGKILL KILL_GRACE_S later if the engine is
+    still alive (the same TERM-then-KILL contract `timeout -k 15` applied).
+    A budget expiry exits 124, exactly like `timeout` did — callers treat
+    124/137 as the model's own budget verdict and never retry the same budget.
+    """
+    proc = subprocess.Popen(argv_list, stdout=out_fh, stderr=subprocess.PIPE,
+                            text=True, env=call_env)
+    try:
+        _, err = proc.communicate(timeout=timeout)
+        return proc.returncode if proc.returncode is not None else 0, err or ""
+    except subprocess.TimeoutExpired:
+        try:
+            proc.send_signal(signal.SIGTERM)
+        except Exception:
+            try:
+                proc.kill()
+            except Exception:
+                pass
+        try:
+            _, err = proc.communicate(timeout=KILL_GRACE_S)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            _, err = proc.communicate()
+        return 124, err or ""
+
+
+def engine_display_name():
+    """Short name of the engine prefix (first argv element), for pre-flight checks."""
+    prefix = engine_argv_prefix()
+    return prefix[0] if prefix else "opencode"
+# The documented Inkling 2 Mini reasoning_effort levels (0.0-0.99 numeric
+# values are also accepted by the engine, but opencode only exposes the named
+# levels, so the knob validates against these).
+_REASONING_EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
+# The lighter levels: a call pinned to one of these finishes well inside a
+# modest budget, so it gets a reduced thinking budget instead of the wide one.
+_LIGHT_REASONING_EFFORTS = ("none", "minimal", "low", "medium")
+
+LT_REASONING_OFF_DEFAULT = (
+    "commandcode/z-ai/glm-5.3-flash commandcode/Qwen/Qwen3.8-Flash "
+    "commandcode/xai/grok-4.7 opencode-go/glm-5.3-flash opencode-go/grok-4.7 "
+    "opencode-go/qwen3.8-flash"
+)
+
+
+def _timeout_for(model, reasoning_effort=None):
+    """Timeout policy, ported from the shell's generic runner (one call site):
+    LT_TIMEOUT wins; otherwise LT_TIMEOUT_DEFAULT/_JUDGE (600); local models
+    get _SLOW/_QWEN (900); *-free engines get _FREE (420); reasoning-off models
+    get _JUDGE_THINKING (900); a call pinned to a lighter-than-high level
+    gets _QA (300); judge-heavy-listed models get _HEAVY_S (1500).
+
+    Deliberate divergence from the shell's generic runner: the shell's reasoning-off branch reads
+    only the explicit LT_REASONING_OFF env var (it is defaulted later in the
+    file, so a model in the *default* list keeps 600s). Here the default list is
+    honoured too — the shell's generic runner's own comment says a reasoning-burning model needs the
+    wide budget, and applying the overlay to a model it does not budget is an
+    inconsistent state. This is the one place the port deviates from the shell.
+
+    ``reasoning_effort`` is an explicit per-call decision (None = decide from
+    the model list, as before). A QA-phase call pinning a lighter level
+    (none/minimal/low/medium) gets the reduced QA budget (LT_TIMEOUT_QA,
+    default 300s) instead of the wide thinking budget -- so a hung call is
+    bounded instead of burning 900s. Pinned to high/xhigh/max it is effectively
+    full thinking and keeps the thinking budget. False (sensitivity-critical
+    phases, producer calls) keeps the model's plain budget, keeping the wide
+    thinking budget for the env-list models: they are thinking-capable and are
+    run at full thinking.
+    """
+    env = os.environ
+    if env.get("LT_TIMEOUT"):
+        try:
+            return int(env["LT_TIMEOUT"])
+        except ValueError:
+            print(f"call: invalid LT_TIMEOUT '{env['LT_TIMEOUT']}' (using default)", file=sys.stderr)
+    tmo = _int_env("LT_TIMEOUT_DEFAULT", None, _int_env("LT_TIMEOUT_JUDGE", None, DEFAULT_TIMEOUT))
+    if model.startswith("local/"):
+        tmo = _int_env("LT_TIMEOUT_SLOW", None, _int_env("LT_TIMEOUT_QWEN", None, 900))
+    elif model.endswith("-free"):
+        tmo = _int_env("LT_TIMEOUT_FREE", None, 420)
+    if reasoning_effort is None:
+        # No per-call decision: the env-list default applies.
+        if model in _reasoning_off_set():
+            tmo = _int_env("LT_TIMEOUT_JUDGE_THINKING", None, 900)
+    elif reasoning_effort is False:
+        # Explicit full thinking: keep the plain budget for a local model /
+        # free tier, and the wide thinking budget for env-list models.
+        if model in _reasoning_off_set():
+            tmo = _int_env("LT_TIMEOUT_JUDGE_THINKING", None, 900)
+    elif reasoning_effort in _LIGHT_REASONING_EFFORTS:
+        # Pinned lighter than high: the call finishes well inside a modest
+        # budget, so it gets the reduced QA budget (LT_TIMEOUT_QA, 300s) --
+        # a hung one must not burn the wide thinking budget before the kill.
+        tmo = _int_env("LT_TIMEOUT_QA", None, 300)
+    else:
+        # Pinned high/xhigh/max: effectively full thinking, wide budget.
+        tmo = _int_env("LT_TIMEOUT_JUDGE_THINKING", None, 900)
+    heavy = (env.get("LT_TIMEOUT_JUDGE_HEAVY") or "").split()
+    if model in heavy:
+        tmo = _int_env("LT_TIMEOUT_JUDGE_HEAVY_S", None, 1500)
+    return tmo
+
+
+def _int_env(name, fallback=None, default=None):
+    """int(env[name]) or fallback/default, loudly on garbage instead of crashing."""
+    raw = os.environ.get(name)
+    if not raw:
+        return fallback if fallback is not None else default
+    try:
+        return int(raw)
+    except ValueError:
+        print(f"call: invalid {name} '{raw}' (using default)", file=sys.stderr)
+        return fallback if fallback is not None else default
+
+
+def _agent_for(model):
+    lt_agent = os.environ.get("LT_AGENT")
+    if lt_agent:
+        return lt_agent
+    # case "$MODEL" in opencode/big-pickle|opencode/*-free)
+    if model == "opencode/big-pickle" or (model.startswith("opencode/") and model.endswith("-free")):
+        return "headless"
+    return "headless-strict"
+
+
+def _reasoning_off_set():
+    return set((os.environ.get("LT_REASONING_OFF") or LT_REASONING_OFF_DEFAULT).split())
+
+
+def _reasoning_effort_content(model, effort):
+    """An inline OpenCode config pinning ``model``'s documented reasoning effort.
+
+    The Inkling 2 Mini spec (reasoning_effort) is mapped into the prompt as a
+    numeric system message; the documented levels are none/minimal/low/medium/
+    high/xhigh/max. The config targets the model entry (the global config sets
+    reasoningEffort at the model level, and model-level settings win), built
+    per call so it always names the model being called.
+
+    Returns None for an unrecognised effort level — garbage must not be
+    silently applied.
+    """
+    provider, _, name = model.partition("/")
+    if not provider or not name or effort not in _REASONING_EFFORTS:
+        return None
+    return json.dumps({
+        "$schema": "https://opencode.ai/config.json",
+        "providers": {
+            provider: {
+                "models": {
+                    name: {"settings": {"reasoningEffort": effort}},
+                },
+            },
+        },
+    })
+
+
+def _line_path(line):
+    """The path(s) in a porcelain line (rename: both sides). Exact, not substring."""
+    # Porcelain: [XY]<space><path> — keep the original 3-char status prefix.
+    if len(line) < 3:
+        return []
+    path = line[3:].strip()
+    if " -> " in path:
+        return [p.strip() for p in path.split(" -> ", 1)]
+    return [path]
+
+
+def _snapshot_tree(root, out_rel):
+    """Best-effort git status, minus any line for the phase's own output file."""
+    try:
+        proc = subprocess.run(
+            ["git", "-C", str(root), "status", "--porcelain", "--untracked-files=all"],
+            capture_output=True, text=True,
+        )
+        if proc.returncode != 0:
+            return None
+        lines = [l for l in proc.stdout.splitlines()
+                 if l.strip() and out_rel not in _line_path(l)]
+        return lines
+    except Exception:
+        return None
+
+
+def _jq_text_parts(events):
+    """Extract the text parts from the event stream, in-process (no jq).
+
+    Same output shape as the shell's `jq -r 'select(.type == "text") | .part.text'`:
+    strings pass through, a null text part prints "null", numbers/booleans print
+    their string form, and anything else prints compact JSON.
+    """
+    out = []
+    for ev in events:
+        if not isinstance(ev, dict) or ev.get("type") != "text":
+            continue
+        part = ev.get("part")
+        text = part.get("text") if isinstance(part, dict) else None
+        if isinstance(text, str):
+            out.append(text)
+        elif text is None:
+            out.append("null")
+        elif isinstance(text, (int, float, bool)):
+            out.append(str(text).lower() if isinstance(text, bool) else str(text))
+        else:
+            out.append(json.dumps(text, ensure_ascii=False))
+    return out
+
+
+def _jq_errors(events):
+    msgs = []
+    for ev in events:
+        if not isinstance(ev, dict) or ev.get("type") != "error":
+            continue
+        err = ev.get("error")
+        if not isinstance(err, dict):
+            msgs.append(str(err) if err is not None else "error")
+            continue
+        name = err.get("name", "")
+        data = err.get("data")
+        msg = data.get("message", "") if isinstance(data, dict) else ""
+        msgs.append(f"{name}: {msg}")
+    return msgs
+
+
+def _jq_totals(events):
+    tokens = []
+    costs = []
+    for ev in events:
+        if not isinstance(ev, dict) or ev.get("type") != "step_finish":
+            continue
+        part = ev.get("part")
+        if not isinstance(part, dict):
+            part = {}
+        tokens_obj = part.get("tokens")
+        total = tokens_obj.get("total") if isinstance(tokens_obj, dict) else None
+        tokens.append(total if isinstance(total, (int, float)) and not isinstance(total, bool) else 0)
+        cost = part.get("cost")
+        costs.append(cost if isinstance(cost, (int, float)) and not isinstance(cost, bool) else 0)
+    if not tokens and not costs:
+        return "", ""
+    return _fmt_num(sum(tokens)) if tokens else "", _fmt_num(sum(costs)) if costs else ""
+
+
+def _fmt_num(n):
+    if isinstance(n, float) and not math.isfinite(n):
+        return ""
+    if n == int(n) and abs(n) < 1e15:
+        return str(int(n))
+    return f"{n:.10g}"
+
+
+def run(ctx, model, prompt, out, *attachments, timeout=None, reasoning_effort=None):
+    """Run one model call. Raises SystemExit(1) on failure, exactly like the shell's generic runner.
+
+    ``reasoning_effort`` is the phase-scoped knob made per-call:
+      * a documented level ("medium") — pin that reasoning effort for this call only
+      * False — the producer answer: never apply an overlay, keep full thinking
+      * None  — the env-list default: the reasoning overlay with the default
+        (minimal) level, or, for local/ models, the local level
+
+    An explicit OPENCODE_CONFIG / OPENCODE_CONFIG_CONTENT in the environment
+    wins over the overlay (the caller's environment is upstream of the wrapper).
+    """
+    root = Path(ctx.root)
+
+    out_arg = out  # the argument as given (the shell records it verbatim)
+    timeout = timeout if timeout is not None else _timeout_for(model, reasoning_effort)
+
+    agent = _agent_for(model)
+
+    # Per-call environment: the overlay is applied to THIS subprocess only. The
+    # shell exported it inside its own process for one invocation; mutating
+    # os.environ here would leak the overlay into every later call in the same
+    # process (a gateway model invoked after a default judge would inherit the
+    # reasoning overlay instead of the default config).
+    call_env = dict(os.environ)
+    overlay_content = ""
+    if reasoning_effort is False:
+        pass  # explicit per-call decision: keep this call's full thinking
+    elif reasoning_effort:
+        overlay_content = _reasoning_effort_content(model, reasoning_effort)
+        if overlay_content is None:
+            print(f"call: unknown reasoning effort '{reasoning_effort}' for {model} - keeping the default", file=sys.stderr)
+    elif model.startswith("local/"):
+        # Generic local convention: local models keep full thinking. A medium
+        # overlay was tried and measured on this engine through opencode: the
+        # agent system prompt inflates generation past the 40,960 output cap
+        # (killed at the 300s QA budget), and the direct-POST numbers for
+        # medium (~23k tokens) are no better than high/default -- so the pin
+        # was removed rather than kept as a false speed knob. A scenario that
+        # pins LT_QA_REASONING_EFFORT gets the overlay explicitly; it will
+        # need the matching budget.
+        pass
+    elif model in _reasoning_off_set():
+        # The unforced default (shipped roster): thinking-capable gateway judges
+        # run at minimal effort — unchanged behaviour. Minimal is kept as the
+        # gateway default because medium is unmeasured for the gateway panel
+        # (glm/qwen/grok): changing the shipped default would be an assumption,
+        # not a measurement. The local/ convention and any scenario that pins
+        # LT_QA_REASONING_EFFORT to medium get the measured-safe level.
+        overlay_content = _reasoning_effort_content(model, "minimal")
+    if overlay_content and not call_env.get("OPENCODE_CONFIG")             and not call_env.get("OPENCODE_CONFIG_CONTENT"):
+        call_env["OPENCODE_CONFIG_CONTENT"] = overlay_content
+
+    # Prompt resolution: a template name under prompts/, or a real path (a real
+    # path wins). Relative paths resolve against the repo root — this is what
+    # the shell's generic runner does through cwd=ROOT, made independent of the invocation cwd.
+    prompt_path = Path(prompt)
+    if not prompt_path.is_absolute():
+        prompt_path = root / prompt_path
+    if prompt_path.is_file():
+        prompt_file = prompt_path
+    else:
+        prompt_file = root / "prompts" / f"{prompt}.md"
+    if not prompt_file.is_file():
+        print(f"call: no prompt file for '{prompt}' (looked for {prompt_file})", file=sys.stderr)
+        raise SystemExit(1)
+    prompt_text = prompt_file.read_text(encoding="utf-8")
+    # A ctx that carries no profile (a duck-typed test fixture) renders as the
+    # French default -- render with an empty token set is an identity operation.
+    profile = getattr(ctx, "profile", None)
+    if profile is None:
+        from .languages import DEFAULT_PROFILE
+        profile = DEFAULT_PROFILE
+    prompt_text = render_prompt(prompt_text, profile)
+
+    # Output path: absolute as given, otherwise relative to the repo root.
+    out_path = Path(out)
+    if not out_path.is_absolute():
+        out_path = root / out_path
+    out_path = out_path.resolve()
+    try:
+        out_rel = str(out_path.relative_to(root.resolve()))
+    except Exception:
+        out_rel = str(out_path)
+
+    # best-effort tree guard (skipped outside a git repo)
+    before = _snapshot_tree(root, out_rel)
+
+    tmp_dir = Path(tempfile.mkdtemp(prefix=".call-tmp."))
+    tmp_out = tmp_dir / "out.json"
+    try:
+        argv_list = engine_argv_prefix() + [
+            "run", "--agent", agent, "-m", model,
+            "--format", "json", prompt_text]
+        for f in attachments:
+            argv_list += ["-f", f]
+        rc = 127
+        stderr_text = ""
+        try:
+            with open(tmp_out, "w", encoding="utf-8") as out_fh:
+                rc, stderr_text = _run_engine(argv_list, out_fh, call_env, timeout)
+        except Exception as e:
+            # The toolchain itself failed (missing opencode, unwritable tmp
+            # file, undecodable stderr, ...). Report the real cause, not a
+            # misleading exit-127 with no reason.
+            print(f"call: could not launch opencode ({e!r})", file=sys.stderr)
+
+        if rc != 0:
+            print(f"opencode run failed (exit {rc}) for prompt {prompt} (timeout={timeout})", file=sys.stderr)
+            if stderr_text:
+                print(stderr_text, end="", file=sys.stderr)
+            try:
+                raw = tmp_out.read_text(encoding="utf-8", errors="replace")
+                if raw:
+                    print(raw, end="", file=sys.stderr)
+            except Exception:
+                pass
+            # Propagate the timeout (124) / kill (137) exit codes exactly like the shell.
+            raise SystemExit(rc if rc > 0 else 1)
+
+        events = []
+        try:
+            with open(tmp_out, encoding="utf-8", errors="replace") as fh:
+                for line in fh:
+                    line = line.strip()
+                    if not line:
+                        continue
+                    try:
+                        ev = json.loads(line)
+                    except json.JSONDecodeError:
+                        continue
+                    events.append(ev)
+        except Exception:
+            events = []
+
+        error_msgs = _jq_errors(events)
+        if error_msgs:
+            print(f"provider/model error for prompt {prompt}:", file=sys.stderr)
+            for m in error_msgs:
+                print(m, file=sys.stderr)
+            raise SystemExit(1)
+
+        # atomic write: sibling temp file beside the destination, then rename
+        tmp_dest = None
+        try:
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            fd, tmp_name = tempfile.mkstemp(prefix=".call-out.", dir=str(out_path.parent))
+            os.close(fd)
+            tmp_dest = Path(tmp_name)
+            with open(tmp_dest, "w", encoding="utf-8") as fh:
+                for part in _jq_text_parts(events):
+                    fh.write(part + "\n")
+            if tmp_dest.stat().st_size == 0:
+                print(f"empty output for prompt {prompt} (model returned no text events)", file=sys.stderr)
+                try:
+                    print(tmp_out.read_text(encoding="utf-8", errors="replace"), end="", file=sys.stderr)
+                except Exception:
+                    pass
+                raise SystemExit(1)
+            os.rename(tmp_dest, out_path)
+            tmp_dest = None
+        except OSError as e:
+            # The model call succeeded but the artefact did not land — say so
+            # plainly instead of looking like a model failure.
+            artefact_exists = out_path.is_file()
+            print(f"call: could not write output artefact {out} ({e})", file=sys.stderr)
+            if artefact_exists:
+                print(f"call: an artefact exists at {out_path} (written by an earlier run or a race)", file=sys.stderr)
+            raise SystemExit(1)
+        finally:
+            if tmp_dest is not None:
+                try:
+                    tmp_dest.unlink()
+                except Exception:
+                    pass
+
+        # best-effort tree guard
+        after = _snapshot_tree(root, out_rel)
+        if before is not None and after is not None and before != after:
+            added = [l for l in after if l not in before]
+            removed = [l for l in before if l not in after]
+            if added or removed:
+                print(f"call guard: working tree changed during '{prompt}' (the model may have written or deleted files):", file=sys.stderr)
+                for line in added:
+                    print(f"  {line}", file=sys.stderr)
+                for line in removed:
+                    print(f"  (gone) {line}", file=sys.stderr)
+            else:
+                print(f"call guard: status changed during '{prompt}' but no path was added or removed (an outside edit or commit landed mid-call)", file=sys.stderr)
+
+        # RUNLOG row (the shell records the prompt and the out argument verbatim).
+        # Best-effort: a failed append must not turn a successful call into a
+        # failure (the artefact is already in place).
+        tokens, cost = _jq_totals(events)
+        from .runlog import append_row
+        try:
+            append_row(ctx, model, prompt, out_arg, tokens, cost)
+        except Exception as e:
+            print(f"call: RUNLOG row not appended ({e})", file=sys.stderr)
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
