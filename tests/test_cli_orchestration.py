@@ -81,15 +81,15 @@ class TestOrchestration(unittest.TestCase):
         self.assertEqual(r.rc, 0, r.text)
         digest = self.text("fixture") / "01_digest" / "digest-1.md"
         self.assertTrue(digest.is_file())
-        self.assertIn("FAKE", digest.read_text())
-        self.assertIn("source.txt", digest.read_text())
+        self.assertIn("FAKE", digest.read_text(encoding="utf-8"))
+        self.assertIn("source.txt", digest.read_text(encoding="utf-8"))
 
     def test_02_src_file_fallback(self):
         (self.text("fixture") / "00_source" / "source.txt").unlink()
         r = self.run_cli("fixture", "digest")
         self.assertEqual(r.rc, 0, r.text)
         digest = self.text("fixture") / "01_digest" / "digest-1.md"
-        self.assertIn("source.md", digest.read_text())
+        self.assertIn("source.md", digest.read_text(encoding="utf-8"))
 
     # 03-06 -- health -------------------------------------------------------
 
@@ -104,7 +104,7 @@ class TestOrchestration(unittest.TestCase):
         for e in ("bp", "ds", "fable", "mm", "mimo", "gem"):
             self.assertTrue((self.sandbox / "00_health" / f"{e}-ping.md").is_file(),
                            f"health missing {e}-ping.md")
-        self.assertIn("\tping\t", (self.sandbox / "RUNLOG.tsv").read_text())
+        self.assertIn("\tping\t", (self.sandbox / "RUNLOG.tsv").read_text(encoding="utf-8"))
         self.assertIn("[ok]  mm format", r.text)
 
     def test_04_health_format_probe_fails(self):
@@ -162,7 +162,7 @@ class TestOrchestration(unittest.TestCase):
         out = self.text("fixture") / "call-out.md"
         r = self.run_call("opencode/big-pickle", "digest", str(out), str(src))
         self.assertEqual(r.rc, 0, r.text)
-        self.assertRegex(out.read_text(), r"FAKE:opencode/big-pickle:.*source\.txt")
+        self.assertRegex(out.read_text(encoding="utf-8"), r"FAKE:opencode/big-pickle:.*source\.txt")
 
     def test_15_call_missing_prompt_template_fails_before_call(self):
         out = self.text("fixture") / "call-nop.md"
@@ -174,7 +174,7 @@ class TestOrchestration(unittest.TestCase):
         self.assertFalse(out.exists())
 
     def test_16_call_runlog_row(self):
-        log = (self.sandbox / "RUNLOG.tsv").read_text()
+        log = (self.sandbox / "RUNLOG.tsv").read_text(encoding="utf-8")
         self.assertIn("\topencode/big-pickle\tdigest\t", log)
         self.assertIn("tokens=100", log)
 
@@ -231,7 +231,7 @@ class TestOrchestration(unittest.TestCase):
         self.assertIn("02_brief/brief.md", r.text)
         self.assertRegex(r.text, r"02_brief/brief\.md\s+approved")
         (self.text("fixture") / "02_brief" / "brief.md").write_text(
-            (self.text("fixture") / "02_brief" / "brief.md").read_text() + "\n# edit\n",
+            (self.text("fixture") / "02_brief" / "brief.md").read_text(encoding="utf-8") + "\n# edit\n",
             encoding="utf-8")
         r = self.run_cli("fixture", "qlist")
         self.assertNotEqual(r.rc, 0, r.text)
@@ -250,7 +250,7 @@ class TestOrchestration(unittest.TestCase):
         sugg = self.text("fixture") / "06_qa" / "questions-suggestions.md"
         self.assertTrue(sugg.is_file() and sugg.stat().st_size > 0)
         self.assertTrue(quality.is_file() and quality.stat().st_size > 0)
-        self.assertRegex(quality.read_text(), r"^Q01\|QG\|")
+        self.assertRegex(quality.read_text(encoding="utf-8"), r"^Q01\|QG\|")
         # the self-consistency stamp: qlist's own output must not be an input
         r2 = self.h.scores("dep-check",
                            str(self.text("fixture") / ".deps" / "qlist.json"), "--self")
@@ -276,7 +276,7 @@ class TestOrchestration(unittest.TestCase):
         (text / "02_brief" / "brief.md").unlink()
         r = self.run_cli("fixture", "brief")
         self.assertEqual(r.rc, 0, r.text)
-        brief = (text / "02_brief" / "brief.md").read_text()
+        brief = (text / "02_brief" / "brief.md").read_text(encoding="utf-8")
         self.assertIn("FAKE:example/alpha-flash", brief)
         self.assertIn("source.md", brief)
         self.assertIn("digest-1.md", brief)
@@ -284,22 +284,22 @@ class TestOrchestration(unittest.TestCase):
         self.assertIn("audience.md", brief)
         self.assertIn("Audience:", brief)
         # a missing digest is refused
-        (text / "01_digest" / "digest-2.md").rename(text / "01_digest" / ".ds.bak")
+        (text / "01_digest" / "digest-2.md").replace(text / "01_digest" / ".ds.bak")
         r = self.run_cli("fixture", "brief")
         self.assertNotEqual(r.rc, 0, r.text)
         self.assertIn("run digest first", r.text)
-        (text / "01_digest" / ".ds.bak").rename(text / "01_digest" / "digest-2.md")
+        (text / "01_digest" / ".ds.bak").replace(text / "01_digest" / "digest-2.md")
 
     def test_25_brief_audience_note_refused_when_uncited(self):
         text = self.text("fixture")
         brief = text / "02_brief" / "brief.md"
         backup = text / "02_brief" / ".brief.aud"
-        backup.write_text(brief.read_text(), encoding="utf-8")
+        backup.write_text(brief.read_text(encoding="utf-8"), encoding="utf-8")
         r = self.run_cli("fixture", "brief",
                      env={"FAKE_BRIEF": "# Brief\n\n- [R1] Fixture decision (waived: mock brief; no prose is produced from it)."})
         self.assertNotEqual(r.rc, 0, r.text)
         self.assertIn("Audience", r.text)
-        brief.write_text(backup.read_text(), encoding="utf-8")
+        brief.write_text(backup.read_text(encoding="utf-8"), encoding="utf-8")
         backup.unlink()
         (text / "00_source" / "audience.md").unlink()
 
@@ -307,12 +307,12 @@ class TestOrchestration(unittest.TestCase):
         text = self.text("fixture")
         brief = text / "02_brief" / "brief.md"
         backup = text / "02_brief" / ".brief.keep"
-        backup.write_text(brief.read_text(), encoding="utf-8")
+        backup.write_text(brief.read_text(encoding="utf-8"), encoding="utf-8")
         r = self.run_cli("fixture", "brief",
                      env={"FAKE_BRIEF": "# Brief\nNo numbered decisions here."})
         self.assertNotEqual(r.rc, 0, r.text)
         self.assertIn("no numbered decisions", r.text)
-        brief.write_text(backup.read_text(), encoding="utf-8")
+        brief.write_text(backup.read_text(encoding="utf-8"), encoding="utf-8")
         backup.unlink()
 
     def test_27_baseline_wiring(self):
@@ -323,7 +323,7 @@ class TestOrchestration(unittest.TestCase):
             self.assertTrue((self.text("fixture") / "05_pass2" / f"{e}-Z.md").is_file(),
                            f"baseline missing {e}-Z.md")
         self.assertIn("FAKE:local/example-model",
-                      (self.text("fixture") / "05_pass2" / "bp-Z.md").read_text())
+                      (self.text("fixture") / "05_pass2" / "bp-Z.md").read_text(encoding="utf-8"))
 
     def test_28_gate_wiring(self):
         text = self.text("fixture")
@@ -335,11 +335,11 @@ class TestOrchestration(unittest.TestCase):
         for a in ("bp-A", "ds-A", "fable-A", "bp-Z", "ds-Z", "fable-Z"):
             for j in ("mm", "mimo", "gem"):
                 self.assertTrue((gd / f"{a}--{j}.md").is_file(), f"gate missing {a}--{j}.md")
-        self.assertIn("source.md", (gd / "bp-A--mm.md").read_text())
-        self.assertIn("golf", (gd / "bp-A--mm.md").read_text().lower())
+        self.assertIn("source.md", (gd / "bp-A--mm.md").read_text(encoding="utf-8"))
+        self.assertIn("golf", (gd / "bp-A--mm.md").read_text(encoding="utf-8").lower())
         self.assertFalse((gd / "bp-A--qwen.md").exists(), "retired qwen still judging")
-        self.assertIn("delta", (gd / "bp-A--mimo.md").read_text())
-        self.assertIn("example/echo-flash", (gd / "bp-A--gem.md").read_text())
+        self.assertIn("delta", (gd / "bp-A--mimo.md").read_text(encoding="utf-8"))
+        self.assertIn("example/echo-flash", (gd / "bp-A--gem.md").read_text(encoding="utf-8"))
         for f in gd.glob("*.md"):
             self.assertNotRegex(f.name, r"--(bp|ds|fable)\.md$",
                                "a producer acted as gate judge: " + f.name)
@@ -361,9 +361,9 @@ class TestOrchestration(unittest.TestCase):
         for j in ("mm", "mimo", "gem"):
             for f in ("bp-A__ds-A", "ds-A__bp-A"):
                 self.assertTrue((pd / f"{f}--{j}.md").is_file(), f"pairs missing {f}--{j}.md")
-        self.assertTrue((pd / "_in" / "bp-A__ds-A.md").read_text().startswith("TRANSLATION A"))
-        self.assertIn("candidate bp A", (pd / "_in" / "bp-A__ds-A.md").read_text())
-        self.assertIn("candidate ds A", (pd / "_in" / "bp-A__ds-A.md").read_text())
+        self.assertTrue((pd / "_in" / "bp-A__ds-A.md").read_text(encoding="utf-8").startswith("TRANSLATION A"))
+        self.assertIn("candidate bp A", (pd / "_in" / "bp-A__ds-A.md").read_text(encoding="utf-8"))
+        self.assertIn("candidate ds A", (pd / "_in" / "bp-A__ds-A.md").read_text(encoding="utf-8"))
 
     def pick_gate_files(self, text, aliases=("ds-A", "fable-A"), verdicts="Q01|Yes|ok\nQ02|Yes|ok\nQ03|Yes|ok\n"):
         """Hand-written gate verdicts for a pick fixture (the shell-suite pattern)."""
@@ -481,7 +481,7 @@ class TestOrchestration(unittest.TestCase):
         r = self.run_cli("fixture", "pick")
         self.assertEqual(r.rc, 3, r.text)
         self.assertIn("Pairwise judgments missing",
-                      (text / "05_pass2" / "decision-sheet.md").read_text())
+                      (text / "05_pass2" / "decision-sheet.md").read_text(encoding="utf-8"))
         self.assertTrue((text / "05_pass2" / "MAPPING.keep-private").is_file())
         # fable-A wins every judgment in both orders
         (pd / "ds-A__fable-A--mm.md").write_text("WINNER|B\nWHY|x\n", encoding="utf-8")
@@ -498,7 +498,7 @@ class TestOrchestration(unittest.TestCase):
         r = self.run_cli("fixture", "pick")
         self.assertEqual(r.rc, 0, r.text)
         self.assertIn("AUTO-SELECT: fable-A",
-                      (text / "05_pass2" / "decision-sheet.md").read_text())
+                      (text / "05_pass2" / "decision-sheet.md").read_text(encoding="utf-8"))
 
     def test_32_pick_coverage_majority_miss_fails(self):
         text = self.text("fixture")
@@ -525,7 +525,7 @@ class TestOrchestration(unittest.TestCase):
                             self.fixture_src(text), sent)
         r = self.run_cli("fixture", "pick")
         self.assertEqual(r.rc, 0, r.text)
-        sheet = (text / "05_pass2" / "decision-sheet.md").read_text()
+        sheet = (text / "05_pass2" / "decision-sheet.md").read_text(encoding="utf-8")
         self.assertIn("| fable-A | FAIL |", sheet)
         self.assertIn("S1x2", sheet)
         self.assertIn("AUTO-SELECT: ds-A", sheet)
@@ -556,8 +556,8 @@ class TestOrchestration(unittest.TestCase):
         self.assertFalse((text / "07_fixes" / "fable-A.fixed.md").exists())
         self.assertFalse((text / "05_pass2" / "fable-A-F.md").exists())
         self.assertIn("No confirmed gate votes",
-                      (text / "07_fixes" / "_hot" / "fable-A.flags.md").read_text())
-        self.assertRegex((text / "07_fixes" / "_hot" / "ds-A.flags.md").read_text(), r"(?m)^## Q02", )
+                      (text / "07_fixes" / "_hot" / "fable-A.flags.md").read_text(encoding="utf-8"))
+        self.assertRegex((text / "07_fixes" / "_hot" / "ds-A.flags.md").read_text(encoding="utf-8"), r"(?m)^## Q02", )
         for j in ("mm", "mimo", "gem"):
             self.assertTrue((gd / f"ds-A-F--{j}.md").is_file(),
                             f"auto fix-gate did not re-gate ds-A-F ({j})")
@@ -572,7 +572,7 @@ class TestOrchestration(unittest.TestCase):
                                           encoding="utf-8")
         r = self.run_cli("fixg2", "gate")
         self.assertEqual(r.rc, 0, r.text)
-        self.assertNotIn("stale repair verdict", (gd / "ds-A-F--mm.md").read_text())
+        self.assertNotIn("stale repair verdict", (gd / "ds-A-F--mm.md").read_text(encoding="utf-8"))
 
     def test_34_rebuilt_f_rejudged(self):
         text = self.text("fixg3")
@@ -603,16 +603,16 @@ class TestOrchestration(unittest.TestCase):
         (gd / "ds-A-F--gem.md").write_text("Q01|Yes|ok\nQ02|Yes|ok\n", encoding="utf-8")
         r = self.run_cli("fixg3", "fix-gate", "ds-A-F", env={"FIX_SEVERITY": "any"})
         self.assertEqual(r.rc, 0, r.text)
-        self.assertIn("ds-A-F.flags.md", (text / "05_pass2" / "ds-A-F.md").read_text())
+        self.assertIn("ds-A-F.flags.md", (text / "05_pass2" / "ds-A-F.md").read_text(encoding="utf-8"))
         self.assertFalse((gd / "ds-A-F--mm.md").exists())
         import hashlib
         text_hash = hashlib.sha256((text / "05_pass2" / "ds-A-F.md").read_bytes()).hexdigest()
-        self.assertIn(text_hash, (text / "07_fixes" / "_hot" / "ds-A.fixed-text.sha").read_text())
+        self.assertIn(text_hash, (text / "07_fixes" / "_hot" / "ds-A.fixed-text.sha").read_text(encoding="utf-8"))
         r = self.run_cli("fixg3", "gate")
         self.assertEqual(r.rc, 0, r.text)
-        self.assertIn("ds-A-F.flags.md", (text / "05_pass2" / "ds-A-F.md").read_text())
-        self.assertNotIn("lone repair dissent", (gd / "ds-A-F--mm.md").read_text())
-        self.assertIn("Q02|Yes|ok", (gd / "ds-A-F--mm.md").read_text())
+        self.assertIn("ds-A-F.flags.md", (text / "05_pass2" / "ds-A-F.md").read_text(encoding="utf-8"))
+        self.assertNotIn("lone repair dissent", (gd / "ds-A-F--mm.md").read_text(encoding="utf-8"))
+        self.assertIn("Q02|Yes|ok", (gd / "ds-A-F--mm.md").read_text(encoding="utf-8"))
 
     def test_35_gate_parse_guard(self):
         text = self.text("gpar5")
@@ -708,7 +708,7 @@ class TestOrchestration(unittest.TestCase):
         r = self.run_cli("rank3", "rank", env={"FAKE_VERDICT": "WINNER|A"})
         self.assertEqual(r.rc, 0, r.text)
         self.assertTrue((text / "05_pass2" / "decision-sheet.md").is_file())
-        self.assertRegex((text / "05_pass2" / "decision-sheet.md").read_text(),
+        self.assertRegex((text / "05_pass2" / "decision-sheet.md").read_text(encoding="utf-8"),
                          r"AUTO-SELECT|ESCALATE")
         self.assertTrue((text / "05_pass2" / "_jury" / "pairs" / "ds-A__fable-A--mm.md").is_file())
         self.assertTrue((text / "05_pass2" / "_jury" / "pairs" / "fable-A__ds-A--mm.md").is_file())
@@ -730,7 +730,7 @@ class TestOrchestration(unittest.TestCase):
         # The key is part of the stamp too.
         key = text / "06_qa" / "mutants" / "KEY.md"
         backup_key = text / "06_qa" / "mutants" / "KEY.md.bak"
-        backup_key.write_text(key.read_text(), encoding="utf-8")
+        backup_key.write_text(key.read_text(encoding="utf-8"), encoding="utf-8")
         key.write_text("M1|negation changed\nM2|lexical\nM3|voice\nM4|quantity\nM5|omission\n",
                        encoding="utf-8")
         r = self.run_cli("rank3", "rank")
@@ -742,7 +742,7 @@ class TestOrchestration(unittest.TestCase):
         sent = text / "06_qa" / "source-sentences.md"
         self.assertTrue(sent.is_file(), "rank3 did not leave a source-sentences.md to test")
         backup = text / "06_qa" / "source-sentences.md.bak"
-        backup.write_text(sent.read_text(), encoding="utf-8")
+        backup.write_text(sent.read_text(encoding="utf-8"), encoding="utf-8")
         sent.write_text("S1: a different sentence\n", encoding="utf-8")
         r = self.run_cli("rank3", "pick")
         self.assertNotEqual(r.rc, 0, r.text)
@@ -864,7 +864,7 @@ class TestOrchestration(unittest.TestCase):
         text = self.text("rank3")
         key = text / "06_qa" / "mutants" / "KEY.md"
         backup = text / "06_qa" / "mutants" / "KEY.md.keep"
-        backup.write_text(key.read_text(), encoding="utf-8")
+        backup.write_text(key.read_text(encoding="utf-8"), encoding="utf-8")
         key.unlink()
         r = self.run_cli("rank3", "rank")
         self.assertNotEqual(r.rc, 0, r.text)
@@ -993,7 +993,7 @@ class TestOrchestration(unittest.TestCase):
         self.assertIn("factqa-adjudicate 2 for ds-A", r.text)
         self.assertTrue((fj / "ds-A--mm-r2.md").is_file())
         self.assertEqual(r.rc, 0, r.text)
-        self.assertRegex((text / "05_pass2" / "decision-sheet.md").read_text(),
+        self.assertRegex((text / "05_pass2" / "decision-sheet.md").read_text(encoding="utf-8"),
                          r"AUTO-SELECT|ESCALATE")
 
     def test_46_later_round_repair_is_progress(self):
@@ -1071,7 +1071,7 @@ class TestOrchestration(unittest.TestCase):
             (al / f"fable-A--{j}.md").write_text("S1|OK|\n", encoding="utf-8")
         r = self.run_cli("term26", "fix-gate", "fable-A")
         self.assertEqual(r.rc, 0, r.text)
-        self.assertRegex((text / "07_fixes" / "_hot" / "fable-A.flags.md").read_text(), r"(?m)^## TERM: widget", )
+        self.assertRegex((text / "07_fixes" / "_hot" / "fable-A.flags.md").read_text(encoding="utf-8"), r"(?m)^## TERM: widget", )
         self.assertTrue((text / "05_pass2" / "fable-A-F.md").is_file())
 
     def test_48_digest_brief_chain(self):
@@ -1086,7 +1086,7 @@ class TestOrchestration(unittest.TestCase):
         self.assertEqual(r.rc, 0, r.text)
         self.assertTrue((text / "02_brief" / "brief.md").is_file())
         self.assertIn("FAKE:example/alpha-flash",
-                      (text / "02_brief" / "brief.md").read_text())
+                      (text / "02_brief" / "brief.md").read_text(encoding="utf-8"))
 
     def test_49_produce_requires_approvals(self):
         r = self.run_cli("prod4", "produce")
@@ -1252,8 +1252,8 @@ class TestOrchestration(unittest.TestCase):
         r = self.run_cli("fin8", "critique", "ds-A", env={
             "CRITIC_RUNS": "2", "FAKE_CRITIQUE_DIR": str(CD)})
         self.assertEqual(r.rc, 0, r.text)
-        self.assertEqual(counter.read_text(), "3", r.text)
-        critique = (text / "07_fixes" / "critique.md").read_text()
+        self.assertEqual(counter.read_text(encoding="utf-8"), "3", r.text)
+        critique = (text / "07_fixes" / "critique.md").read_text(encoding="utf-8")
         self.assertRegex(critique, r"(?m)^P1\|")
         self.assertIn("the winner", critique)
         self.assertIn("some text", critique)
@@ -1265,7 +1265,7 @@ class TestOrchestration(unittest.TestCase):
         r = self.run_cli("fin8", "critique", "ds-A", env={
             "CRITIC_RUNS": "0", "CRITIC2": "", "FAKE_CRITIQUE_DIR": str(CD)})
         self.assertEqual(r.rc, 0, r.text)
-        self.assertEqual(counter.read_text(), "1", r.text)
+        self.assertEqual(counter.read_text(encoding="utf-8"), "1", r.text)
         self.assertTrue((text / "07_fixes" / "_critique").is_dir())
         self.approve("fin8", "07_fixes/critique.md")
         # a timeout is not retried: it is the model's own budget verdict
@@ -1276,23 +1276,23 @@ class TestOrchestration(unittest.TestCase):
             "FAKE_MODE": "timeout", "FAKE_CALL_LOG": str(TC),
             "CRITIC_RUNS": "1", "CRITIC2": "", "FAKE_CRITIQUE_DIR": str(CD)})
         self.assertNotEqual(r.rc, 0, r.text)
-        self.assertEqual(len(TC.read_text().splitlines()), 1, "a timeout was retried")
+        self.assertEqual(len(TC.read_text(encoding="utf-8").splitlines()), 1, "a timeout was retried")
         self.assertIn("hit its timeout", r.text)
         # the union list has n entries; fix-polish must log one FIXLOG per P
         import re
-        critique = (text / "07_fixes" / "critique.md").read_text()
+        critique = (text / "07_fixes" / "critique.md").read_text(encoding="utf-8")
         NP = sum(1 for line in critique.splitlines() if re.match(r"^P[0-9]+\|", line))
         fixlog = "\n".join(f"P{i} - re-translated" for i in range(1, NP + 1))
         r = self.run_cli("fin8", "polish", "ds-A", env={
             "FAKE_VERDICT": f"candidate polished text\nFIXLOG\n{fixlog}"})
         self.assertEqual(r.rc, 0, r.text)
         self.assertTrue((text / "05_pass2" / "ds-A-P.md").is_file())
-        self.assertEqual((text / "05_pass2" / "ds-A-P.md").read_text().splitlines()[0],
+        self.assertEqual((text / "05_pass2" / "ds-A-P.md").read_text(encoding="utf-8").splitlines()[0],
                          "candidate polished text")
         self.assertNotIn(
-            "FIXLOG", (text / "05_pass2" / "ds-A-P.md").read_text())
+            "FIXLOG", (text / "05_pass2" / "ds-A-P.md").read_text(encoding="utf-8"))
         self.assertIn("VERIFY PASS",
-                      (text / "09_final" / "polish-report.md").read_text())
+                      (text / "09_final" / "polish-report.md").read_text(encoding="utf-8"))
         # publish refuses without -P approval
         r = self.run_cli("fin8", "publish", "ds-A")
         self.assertNotEqual(r.rc, 0, r.text)
@@ -1313,27 +1313,27 @@ class TestOrchestration(unittest.TestCase):
         # missing question set: publish must refuse rather than skip the check
         q = text / "06_qa" / "questions-quality.md"
         q_off = text / "06_qa" / "questions-quality.off"
-        q.rename(q_off)
+        q.replace(q_off)
         r = self.run_cli("fin8", "publish", "ds-A")
         self.assertEqual(r.rc, 2, r.text)
         self.assertIn("original winner",
-                      (text / "09_final" / "target.md").read_text())
-        q_off.rename(q)
+                      (text / "09_final" / "target.md").read_text(encoding="utf-8"))
+        q_off.replace(q)
         # an empty question set would make the gate pass vacuously
         q_bak = text / "06_qa" / "questions-quality.bak"
-        q.rename(q_bak)
+        q.replace(q_bak)
         q.write_text("", encoding="utf-8")
         r = self.run_cli("fin8", "publish", "ds-A")
         self.assertEqual(r.rc, 2, r.text)
-        q_bak.rename(q)
+        q_bak.replace(q)
         # an edited question set lapses its approval
         q_bak2 = text / "06_qa" / "questions-quality.bak2"
-        q.rename(q_bak2)
+        q.replace(q_bak2)
         with q.open("a", encoding="utf-8") as fh:
             fh.write("\n# edited after approval\n")
         r = self.run_cli("fin8", "publish", "ds-A")
         self.assertNotEqual(r.rc, 0, r.text)
-        q_bak2.rename(q)
+        q_bak2.replace(q)
     # 55 -- publish refusals through the shadow/reader gates + reuse ---------
 
     def test_55_publish_shadow_reader_gates(self):
@@ -1344,45 +1344,45 @@ class TestOrchestration(unittest.TestCase):
         # a missing fact-QA compare would skip the fact-QA class silently
         cmp_md = text / "06_qa" / "factqa" / "ds-A-P.cmp.md"
         cmp_off = text / "06_qa" / "factqa" / "ds-A-P.cmp.off"
-        cmp_md.rename(cmp_off)
+        cmp_md.replace(cmp_off)
         r = self.run_cli("fin8", "publish", "ds-A")
         self.assertEqual(r.rc, 2, r.text)
-        cmp_off.rename(cmp_md)
+        cmp_off.replace(cmp_md)
         # an unstamped shadow cannot be shown current: a refusal, not a pass
         sh_dep = text / "08_shadow" / "dep.json"
         sh_dep_off = text / "08_shadow" / "dep.off"
-        sh_dep.rename(sh_dep_off)
+        sh_dep.replace(sh_dep_off)
         r = self.run_cli("fin8", "publish", "ds-A", env={
             "FAKE_READER_ANSWERS": "RQ1|ANSWER: it is a thing|BASIS: candidate polished text"})
         self.assertEqual(r.rc, 2, r.text)
         self.assertIn("original winner",
-                      (text / "09_final" / "target.md").read_text())
-        sh_dep_off.rename(sh_dep)
+                      (text / "09_final" / "target.md").read_text(encoding="utf-8"))
+        sh_dep_off.replace(sh_dep)
         # a shadow recorded against a different model cannot be shown independent
         model_txt = text / "08_shadow" / "model.txt"
         model_bak = text / "08_shadow" / "model.bak"
-        model_txt.rename(model_bak)
+        model_txt.replace(model_bak)
         model_txt.write_text("example/golf-flash\n", encoding="utf-8")
         r = self.run_cli("fin8", "publish", "ds-A", env={
             "FAKE_READER_ANSWERS": "RQ1|ANSWER: it is a thing|BASIS: candidate polished text"})
         self.assertEqual(r.rc, 2, r.text)
-        model_bak.rename(model_txt)
+        model_bak.replace(model_txt)
         # (1) the shadow consensus is required
         ind = text / "08_shadow" / "independent.md"
         ind_off = text / "08_shadow" / "independent.off"
-        ind.rename(ind_off)
+        ind.replace(ind_off)
         r = self.run_cli("fin8", "publish", "ds-A", env={
             "FAKE_READER_ANSWERS": "RQ1|ANSWER: it is a thing|BASIS: candidate polished text"})
         self.assertEqual(r.rc, 2, r.text)
         self.assertIn("original winner",
-                      (text / "09_final" / "target.md").read_text())
-        ind_off.rename(ind)
+                      (text / "09_final" / "target.md").read_text(encoding="utf-8"))
+        ind_off.replace(ind)
         # (2) an unanswered reader-probe fact blocks
         r = self.run_cli("fin8", "publish", "ds-A", env={
             "FAKE_READER_ANSWERS": "RQ1|ANSWER: NOT TOLD|BASIS: none"})
         self.assertEqual(r.rc, 3, r.text)
         self.assertIn("original winner",
-                      (text / "09_final" / "target.md").read_text())
+                      (text / "09_final" / "target.md").read_text(encoding="utf-8"))
         # (3) every shadow disagreement needs a disposition
         (FD / "f-1.txt").write_text("Q1: red\n", encoding="utf-8")
         (FD / "f-2.txt").write_text("Q1: blue\n", encoding="utf-8")
@@ -1394,7 +1394,7 @@ class TestOrchestration(unittest.TestCase):
             "FAKE_FACTQA_DIR": str(FD)})
         self.assertEqual(r.rc, 3, r.text)
         self.assertIn("original winner",
-                      (text / "09_final" / "target.md").read_text())
+                      (text / "09_final" / "target.md").read_text(encoding="utf-8"))
         # a KEEP SHADOW disposition blocks adoption
         (text / "08_shadow" / "dispositions.md").write_text(
             "Q1|KEEP SHADOW|the shadow carries the fact\n", encoding="utf-8")
@@ -1422,10 +1422,10 @@ class TestOrchestration(unittest.TestCase):
             "FAKE_FACTQA_DIR": str(FD)})
         self.assertEqual(r.rc, 0, r.text)
         self.assertIn("candidate polished text",
-                      (text / "09_final" / "target.md").read_text())
+                      (text / "09_final" / "target.md").read_text(encoding="utf-8"))
         self.assertIn("original winner",
-                      (text / "09_final" / "target-unpolished.md").read_text())
-        audit = (text / "09_final" / "audit.md").read_text()
+                      (text / "09_final" / "target-unpolished.md").read_text(encoding="utf-8"))
+        audit = (text / "09_final" / "audit.md").read_text(encoding="utf-8")
         self.assertIn("translator's foreword published", audit)
         self.assertIn("reader probe GATE passed", audit)
         self.assertIn("shadow consensus GATE passed", audit)
@@ -1438,7 +1438,7 @@ class TestOrchestration(unittest.TestCase):
         # a clean polish that never re-ran a verdict must not record the
         # optional -r2 evidence as null
         import json
-        polish_stamp = json.loads((text / ".deps" / "polish.json").read_text())
+        polish_stamp = json.loads((text / ".deps" / "polish.json").read_text(encoding="utf-8"))
         missing = [k for k, v in polish_stamp.items() if v is None]
         self.assertFalse(missing, f"polish stamp records an absent optional file: {missing}")
         # editing -P and re-approving must not reuse the old verdicts
@@ -1468,8 +1468,8 @@ class TestOrchestration(unittest.TestCase):
             "FAKE_REVIEW_JUDGE": "C01|ADDED|brash"})
         self.assertEqual(r.rc, 0, r.text)
         self.assertIn("CHANGE-REVIEW FAIL",
-                      (text / "09_final" / "polish-report.md").read_text())
-        self.assertEqual((text / "05_pass2" / "ds-A-P.md").read_text().splitlines()[0],
+                      (text / "09_final" / "polish-report.md").read_text(encoding="utf-8"))
+        self.assertEqual((text / "05_pass2" / "ds-A-P.md").read_text(encoding="utf-8").splitlines()[0],
                          "candidate polished text")
         # a fixer that prefixes a meta-header must have it stripped at staging
         text2 = text
@@ -1477,8 +1477,8 @@ class TestOrchestration(unittest.TestCase):
         r = self.run_cli("fin8", "polish", "ds-A", "--reuse", env={
             "FAKE_VERDICT": f"**Full corrected translation**\n\ncandidate polished text\nFIXLOG\n{fixlog}"})
         self.assertNotIn("Full corrected translation",
-                         (text2 / "05_pass2" / "ds-A-P.md").read_text())
-        self.assertEqual((text2 / "05_pass2" / "ds-A-P.md").read_text().splitlines()[0],
+                         (text2 / "05_pass2" / "ds-A-P.md").read_text(encoding="utf-8"))
+        self.assertEqual((text2 / "05_pass2" / "ds-A-P.md").read_text(encoding="utf-8").splitlines()[0],
                          "candidate polished text")
         # protected-token gate: a republish that loses a number is refused
         pol = text / "07_fixes" / "ds-A.polished.md"
@@ -1491,7 +1491,7 @@ class TestOrchestration(unittest.TestCase):
             "FAKE_READER_ANSWERS": "RQ1|ANSWER: it is a thing|BASIS: candidate polished text 2"})
         self.assertEqual(r.rc, 0, r.text)
         self.assertIn("candidate polished text 2",
-                      (text / "09_final" / "target.md").read_text())
+                      (text / "09_final" / "target.md").read_text(encoding="utf-8"))
         pol.write_text(f"candidate polished text\nFIXLOG\n{fixlog}\n", encoding="utf-8")
         r = self.run_cli("fin8", "polish", "ds-A", "--reuse")
         self.assertEqual(r.rc, 0, r.text)
@@ -1500,8 +1500,8 @@ class TestOrchestration(unittest.TestCase):
             "FAKE_READER_ANSWERS": "RQ1|ANSWER: it is a thing|BASIS: candidate polished text"})
         self.assertEqual(r.rc, 2, r.text)
         self.assertIn("candidate polished text 2",
-                      (text / "09_final" / "target.md").read_text())
-        self.assertIn("LOST", (text / "09_final" / "tokens-diff.md").read_text())
+                      (text / "09_final" / "target.md").read_text(encoding="utf-8"))
+        self.assertIn("LOST", (text / "09_final" / "tokens-diff.md").read_text(encoding="utf-8"))
         # an approved token allow-list lets the loss through
         allow = text / "09_final" / "tokens-allow.txt"
         allow.write_text("2\n", encoding="utf-8")
@@ -1512,10 +1512,10 @@ class TestOrchestration(unittest.TestCase):
         r = self.run_cli("fin8", "publish", "ds-A", env={
             "FAKE_READER_ANSWERS": "RQ1|ANSWER: it is a thing|BASIS: candidate polished text"})
         self.assertEqual(r.rc, 0, r.text)
-        self.assertEqual((text / "09_final" / "target.md").read_text().splitlines()[0],
+        self.assertEqual((text / "09_final" / "target.md").read_text(encoding="utf-8").splitlines()[0],
                          "candidate polished text")
         self.assertIn("protected-token diff vs previous target: clean",
-                      (text / "09_final" / "audit.md").read_text())
+                      (text / "09_final" / "audit.md").read_text(encoding="utf-8"))
 
     def _recheck_seed(self, slug):
         """A self-contained winner-finalisation fixture for --recheck."""
@@ -1571,7 +1571,7 @@ class TestOrchestration(unittest.TestCase):
         p.write_text(hand_edited, encoding="utf-8")
         # carry a hand-written operator section in the report
         report = text / "09_final" / "polish-report.md"
-        report.write_text(report.read_text() + "\n## hand-edits\n- one-word fix applied by hand\n",
+        report.write_text(report.read_text(encoding="utf-8") + "\n## hand-edits\n- one-word fix applied by hand\n",
                           encoding="utf-8")
         # a re-run with a DIFFERENT fixer output must not touch the -P
         r = self.run_cli(slug, "polish", "ds-A", "--recheck", env={
@@ -1627,7 +1627,7 @@ class TestOrchestration(unittest.TestCase):
 
     def _fin8_fixlog(self, text):
         import re
-        critique = (text / "07_fixes" / "critique.md").read_text()
+        critique = (text / "07_fixes" / "critique.md").read_text(encoding="utf-8")
         NP = sum(1 for line in critique.splitlines() if re.match(r"^P[0-9]+\|", line))
         return "\n".join(f"P{i} - re-translated" for i in range(1, NP + 1))
     # 56 -- reader-report dispositions: every item must be accounted for ----
@@ -1660,7 +1660,7 @@ class TestOrchestration(unittest.TestCase):
             "CRITIC_RUNS": "1", "CRITIC2": "", "FAKE_CRITIQUE_DIR": str(RD)})
         self.assertNotEqual(r.rc, 0, "critique must fail when a report item has no disposition")
         self.assertFalse((text / "07_fixes" / "report-dispositions.md").exists()
-                         and "RR<<2>>" in (text / "07_fixes" / "report-dispositions.md").read_text(),
+                         and "RR<<2>>" in (text / "07_fixes" / "report-dispositions.md").read_text(encoding="utf-8"),
                          "the dispositions table fabricated a missing item")
         (RD / "run-1.txt").write_text(
             'P1|TOO LITERAL|"candidate text" vs « le texte » - flat; direction: re-solve\n'
@@ -1671,8 +1671,8 @@ class TestOrchestration(unittest.TestCase):
             "CRITIC_RUNS": "1", "CRITIC2": "", "FAKE_CRITIQUE_DIR": str(RD)})
         self.assertEqual(r.rc, 0, r.text)
         self.assertIn("RR<<2>>|HANDLED|the English carries it",
-                      (text / "07_fixes" / "report-dispositions.md").read_text())
-        critique = (text / "07_fixes" / "critique.md").read_text()
+                      (text / "07_fixes" / "report-dispositions.md").read_text(encoding="utf-8"))
+        critique = (text / "07_fixes" / "critique.md").read_text(encoding="utf-8")
         self.assertRegex(critique, r"(?m)^P1\|")
         self.assertNotIn("RR<<", critique)
 
@@ -1727,11 +1727,11 @@ class TestOrchestration(unittest.TestCase):
         }
         r = self.run_cli("finA", "polish", "ds-A", env=env)
         self.assertEqual(r.rc, 2, r.text)
-        report = (text / "09_final" / "polish-report.md").read_text()
+        report = (text / "09_final" / "polish-report.md").read_text(encoding="utf-8")
         self.assertIn("VERIFY FAIL", report)
         self.assertIn("one auto-repair pass", report)
         self.assertIn("auto-repair FIXLOG", report)
-        p_text = (text / "05_pass2" / "ds-A-P.md").read_text()
+        p_text = (text / "05_pass2" / "ds-A-P.md").read_text(encoding="utf-8")
         self.assertIn("repaired polished text", p_text.splitlines())
         self.assertNotIn("candidate polished text", p_text.splitlines())
         self.approve("finA", "05_pass2/ds-A-P.md")
@@ -1768,7 +1768,7 @@ class TestOrchestration(unittest.TestCase):
             self.assertTrue((text / "05_pass2" / "_jury" / "gate" / f"ds-A-P--{j}-r2.md").is_file(),
                             f"polish did not rerun the contested gate for {j}")
         self.assertIn("VERIFY CONTESTED",
-                      (text / "09_final" / "polish-report.md").read_text())
+                      (text / "09_final" / "polish-report.md").read_text(encoding="utf-8"))
         self.approve("finD", "05_pass2/ds-A-P.md")
         r = self.run_cli("finD", "publish", "ds-A", env={
             "FAKE_READER_ANSWERS": "RQ1|ANSWER: it is a thing|BASIS: candidate polished text"})
@@ -1823,10 +1823,10 @@ class TestOrchestration(unittest.TestCase):
         r = self.run_cli("finE", "polish", "ds-A", env={
             "POLISH_ADVISORY": "1", "FAKE_CRITIQUE_DIR": str(CD), "FAKE_POLISH_DIR": str(PDE)})
         self.assertEqual(r.rc, 0, r.text)
-        report = (text / "09_final" / "polish-report.md").read_text()
+        report = (text / "09_final" / "polish-report.md").read_text(encoding="utf-8")
         self.assertRegex(report, r"(?m)^cycles: 1 \(single-cycle cap")
         self.assertIn("advisory re-critique: none (clean)", report)
-        self.assertEqual((PDE / "counter").read_text(), "1", r.text)
+        self.assertEqual((PDE / "counter").read_text(encoding="utf-8"), "1", r.text)
         # (F) advisory re-critique finds a NEW, still-present entry -> surfaced,
         #     NOT applied
         text = self._seed_polish_cycle("finF")
@@ -1845,12 +1845,12 @@ class TestOrchestration(unittest.TestCase):
         r = self.run_cli("finF", "polish", "ds-A", env={
             "POLISH_ADVISORY": "1", "FAKE_CRITIQUE_DIR": str(CD), "FAKE_POLISH_DIR": str(PDF)})
         self.assertEqual(r.rc, 0, r.text)
-        report = (text / "09_final" / "polish-report.md").read_text()
+        report = (text / "09_final" / "polish-report.md").read_text(encoding="utf-8")
         self.assertIn("advisory re-critique:", report)
         self.assertIn("NOT applied", report)
         self.assertIn('P1|RHYTHM|"rewritten here"', report)
-        self.assertEqual((PDF / "counter").read_text(), "1", r.text)
-        p_text = (text / "05_pass2" / "ds-A-P.md").read_text()
+        self.assertEqual((PDF / "counter").read_text(encoding="utf-8"), "1", r.text)
+        p_text = (text / "05_pass2" / "ds-A-P.md").read_text(encoding="utf-8")
         self.assertIn("the winner text was rewritten here", p_text)
         self.assertNotIn("stands fully reworked", p_text)
         # (G) POLISH_ADVISORY=0: no re-critique calls at all
@@ -1865,9 +1865,9 @@ class TestOrchestration(unittest.TestCase):
             "POLISH_ADVISORY": "0", "FAKE_CRITIQUE_DIR": str(CD), "FAKE_POLISH_DIR": str(PDG)})
         self.assertEqual(r.rc, 0, r.text)
         self.assertFalse((CD / "counter").exists(), "POLISH_ADVISORY=0 must skip re-critique calls")
-        report = (text / "09_final" / "polish-report.md").read_text()
+        report = (text / "09_final" / "polish-report.md").read_text(encoding="utf-8")
         self.assertIn("advisory re-critique: skipped", report)
-        self.assertEqual((PDG / "counter").read_text(), "1", r.text)
+        self.assertEqual((PDG / "counter").read_text(encoding="utf-8"), "1", r.text)
 
     def test_58b_seed_replaces_report_and_copies_evidence(self):
         text = self.text("seed1")
@@ -1906,14 +1906,14 @@ class TestOrchestration(unittest.TestCase):
                         "seed did not copy the candidate's fact-QA evidence to the -P")
         self.assertTrue((text / ".deps" / "polish.json").is_file(),
                         "seed did not record the polish stamp")
-        report = (text / "09_final" / "polish-report.md").read_text()
+        report = (text / "09_final" / "polish-report.md").read_text(encoding="utf-8")
         self.assertNotIn("STALE REPORT", report)
         self.assertIn("# seeded", report)
         self.assertEqual(report.count("# seeded"), 1)
         # a second seed also replaces (never appends a second block)
         r = self.run_cli("seed1", "seed", "ds-A")
         self.assertEqual(r.rc, 0, r.text)
-        report = (text / "09_final" / "polish-report.md").read_text()
+        report = (text / "09_final" / "polish-report.md").read_text(encoding="utf-8")
         self.assertEqual(report.count("# seeded"), 1)
         self.assertNotIn("STALE REPORT", report)
 
@@ -1996,14 +1996,14 @@ class TestOrchestration(unittest.TestCase):
             "FAKE_READER_QUESTIONS": RQQ, "FAKE_READER_ANSWERS": RAA})
         self.assertEqual(r.rc, 0, r.text)
         self.assertIn("predate the current source/brief", r.text)
-        gaps = (text / "06_qa" / "reader-gaps.md").read_text()
+        gaps = (text / "06_qa" / "reader-gaps.md").read_text(encoding="utf-8")
         self.assertIn("0 unanswered; 1 possible misread", gaps)
         self.assertIn("| 2 | possible misread |", gaps)
         # --gate: an answered probe passes and the report says GATE
         r = self.run_cli("finH", "read", "--gate", env={
             "FAKE_READER_ANSWERS": RAA})
         self.assertEqual(r.rc, 0, r.text)
-        self.assertIn("(GATE)", (text / "06_qa" / "reader-gaps.md").read_text())
+        self.assertIn("(GATE)", (text / "06_qa" / "reader-gaps.md").read_text(encoding="utf-8"))
         # --gate: an unanswered probe exits 3
         r = self.run_cli("finH", "read", "--gate", env={
             "FAKE_READER_ANSWERS": "RQ1|ANSWER: NOT TOLD|BASIS: none\nRQ2|ANSWER: NOT TOLD|BASIS: none"})
@@ -2037,22 +2037,22 @@ class TestOrchestration(unittest.TestCase):
         r = self.run_cli("shadow30", "shadow", env={"SHADOW_MODEL": INDEP})
         self.assertEqual(r.rc, 0, r.text)
         self.assertTrue((text / "08_shadow" / "independent.md").is_file())
-        self.assertIn(f"FAKE:{INDEP}", (text / "08_shadow" / "independent.md").read_text())
+        self.assertIn(f"FAKE:{INDEP}", (text / "08_shadow" / "independent.md").read_text(encoding="utf-8"))
         self.assertTrue((text / "08_shadow" / "answers-shadow.md").is_file())
         self.assertTrue((text / "08_shadow" / "answers-target.md").is_file())
         self.assertTrue((text / "08_shadow" / "shadow-diff.md").is_file())
-        self.assertIn("AGREE", (text / "08_shadow" / "shadow-diff.md").read_text())
+        self.assertIn("AGREE", (text / "08_shadow" / "shadow-diff.md").read_text(encoding="utf-8"))
         # an existing translation is reused unless SHADOW_REGEN=1
         import glob
         runlog = self.h.sandbox / "RUNLOG.tsv"
-        n0 = sum(1 for line in runlog.read_text().splitlines() if "\tshadow\t" in line) if runlog.is_file() else 0
+        n0 = sum(1 for line in runlog.read_text(encoding="utf-8").splitlines() if "\tshadow\t" in line) if runlog.is_file() else 0
         r = self.run_cli("shadow30", "shadow", env={"SHADOW_MODEL": INDEP})
         self.assertEqual(r.rc, 0, r.text)
-        n1 = sum(1 for line in runlog.read_text().splitlines() if "\tshadow\t" in line)
+        n1 = sum(1 for line in runlog.read_text(encoding="utf-8").splitlines() if "\tshadow\t" in line)
         self.assertEqual(n0, n1, "shadow redrafted without SHADOW_REGEN=1")
         r = self.run_cli("shadow30", "shadow", env={"SHADOW_MODEL": INDEP, "SHADOW_REGEN": "1"})
         self.assertEqual(r.rc, 0, r.text)
-        n2 = sum(1 for line in runlog.read_text().splitlines() if "\tshadow\t" in line)
+        n2 = sum(1 for line in runlog.read_text(encoding="utf-8").splitlines() if "\tshadow\t" in line)
         self.assertGreater(n2, n1, "SHADOW_REGEN=1 did not redraft the shadow")
         # a reused shadow cannot silently change model
         r = self.run_cli("shadow30", "shadow", env={
@@ -2061,7 +2061,7 @@ class TestOrchestration(unittest.TestCase):
         # rank's factqa-all writes 06_qa/factqa/questions.md; read the fallback
         fq = text / "06_qa" / "factqa"
         fq.mkdir(parents=True, exist_ok=True)
-        (text / "06_qa" / "questions-source.md").rename(fq / "questions.md")
+        (text / "06_qa" / "questions-source.md").replace(fq / "questions.md")
         r = self.run_cli("shadow30", "shadow", env={
             "SHADOW_MODEL": INDEP, "SHADOW_REGEN": "1"})
         self.assertEqual(r.rc, 0, r.text)
@@ -2083,7 +2083,7 @@ class TestOrchestration(unittest.TestCase):
         r = self.run_cli("finI", "idiom-check", "ds-A", env={
             "FAKE_VERDICT": "IDIOM01|CALQUE|no writer would"})
         self.assertEqual(r.rc, 0, r.text)
-        report = (text / "07_fixes" / "idiom-check.md").read_text()
+        report = (text / "07_fixes" / "idiom-check.md").read_text(encoding="utf-8")
         self.assertIn("| 01 | more than one blast of heat | CALQUE |", report)
 
     # 62 -- gate: a repeated verdict is re-asked once ---------------------------
@@ -2107,10 +2107,10 @@ class TestOrchestration(unittest.TestCase):
         (JD / "counter").unlink(missing_ok=True)
         r = self.run_cli("gate11", "gate", env={"FAKE_JUDGE_DIR": str(JD)})
         self.assertEqual(r.rc, 0, r.text)
-        self.assertEqual((JD / "counter").read_text(), "4", r.text)
+        self.assertEqual((JD / "counter").read_text(encoding="utf-8"), "4", r.text)
         self.assertIn("re-asking once", r.text)
         self.assertIn("Q01|Yes|ok",
-                      (text / "05_pass2" / "_jury" / "gate" / "ds-A--mm.md").read_text())
+                      (text / "05_pass2" / "_jury" / "gate" / "ds-A--mm.md").read_text(encoding="utf-8"))
 
     # 63 -- staleness guards: stale terms + stale gate verdicts ----------------
 
@@ -2149,7 +2149,7 @@ class TestOrchestration(unittest.TestCase):
                                                              encoding="utf-8")
         r = self.run_cli("guard12", "gate")
         self.assertNotIn("stale verdict line",
-                         (text / "05_pass2" / "_jury" / "gate" / "ds-A--mm.md").read_text())
+                         (text / "05_pass2" / "_jury" / "gate" / "ds-A--mm.md").read_text(encoding="utf-8"))
 
     # 64 -- calib records its dependency stamp even when it FAILS ---------------
 
@@ -2199,7 +2199,7 @@ class TestOrchestration(unittest.TestCase):
                                                        encoding="utf-8")
         r = self.run_cli("align14", "gate")
         self.assertNotIn("OLD-STALE",
-                         (text / "05_pass2" / "_jury" / "align" / "ds-A--mm.md").read_text(),
+                         (text / "05_pass2" / "_jury" / "align" / "ds-A--mm.md").read_text(encoding="utf-8"),
                          "align reused a stale verdict after the source changed")
 
     # 66 -- mutate refuses without the approved question list ------------------
@@ -2257,7 +2257,7 @@ class TestOrchestration(unittest.TestCase):
         self.assertNotIn("calibration FAILED", r.text, "e2e: calibration failed")
         sheet = text / "05_pass2" / "decision-sheet.md"
         self.assertTrue(sheet.is_file(), "e2e: rank wrote no decision sheet")
-        self.assertRegex(sheet.read_text(), r"AUTO-SELECT|ESCALATE")
+        self.assertRegex(sheet.read_text(encoding="utf-8"), r"AUTO-SELECT|ESCALATE")
         # critique -> approve -> polish -> approve -P -> publish
         WIN = "ds-A"
         CD = text / "crit"
@@ -2277,7 +2277,7 @@ class TestOrchestration(unittest.TestCase):
         self.assertEqual(r.rc, 0, r.text)
         self.approve("e2e16", "07_fixes/critique.md")
         import re
-        critique = (text / "07_fixes" / "critique.md").read_text()
+        critique = (text / "07_fixes" / "critique.md").read_text(encoding="utf-8")
         NP = len(re.findall(r"^P[0-9]+\|", critique, flags=re.M))
         fixlog = "\n".join(f"P{i} - re-translated" for i in range(1, NP + 1))
         PD = text / "polish"
@@ -2308,10 +2308,10 @@ class TestOrchestration(unittest.TestCase):
         self.assertEqual(r.rc, 0, r.text)
         self.assertTrue((text / "05_pass2" / f"{WIN}-P.md").is_file())
         self.assertIn("variant polished text",
-                      (text / "09_final" / "target.md").read_text())
+                      (text / "09_final" / "target.md").read_text(encoding="utf-8"))
         for f in ("06_qa/reader-gaps.md", "08_shadow/shadow-diff.md", "09_final/tokens-diff.md"):
             self.assertTrue((text / f).is_file(), f"e2e: publish gate artefact missing: {f}")
-        audit = (text / "09_final" / "audit.md").read_text()
+        audit = (text / "09_final" / "audit.md").read_text(encoding="utf-8")
         self.assertIn("reader probe GATE passed", audit)
         self.assertIn("shadow consensus GATE passed", audit)
         self.assertIn("tokens-diff", audit)
@@ -2368,17 +2368,17 @@ class TestOrchestration(unittest.TestCase):
         (text / "03_glossary" / "binding.md").write_text("glossary v2 changed\n", encoding="utf-8")
         r = self.run_cli("cache18", "calib")
         self.assertIn("clearing", r.text)
-        self.assertNotIn("OLD-ALIGN", (cal_align / "m1--mm.md").read_text(),
+        self.assertNotIn("OLD-ALIGN", (cal_align / "m1--mm.md").read_text(encoding="utf-8"),
                          "calib-align reused a stale verdict")
         (cal_align / "m1--mm.md").write_text("S1|OK|\n# KEEP-ME\n", encoding="utf-8")
         record_align()
         r = self.run_cli("cache18", "calib")
-        self.assertIn("KEEP-ME", (cal_align / "m1--mm.md").read_text())
+        self.assertIn("KEEP-ME", (cal_align / "m1--mm.md").read_text(encoding="utf-8"))
         (cal_align / "m1--mm.md").write_text("S1|BOGUS|\n", encoding="utf-8")
         record_align()
         r = self.run_cli("cache18", "calib")
         self.assertIn("cached verdict", r.text)
-        self.assertNotIn("BOGUS", (cal_align / "m1--mm.md").read_text())
+        self.assertNotIn("BOGUS", (cal_align / "m1--mm.md").read_text(encoding="utf-8"))
 
     # 70 -- an unstamped verdict dir is reused (deliberate fail-open) ─────────
 
@@ -2396,7 +2396,7 @@ class TestOrchestration(unittest.TestCase):
             "Q01|Yes|ok\n# UNTRACKED\n", encoding="utf-8")
         r = self.run_cli("nostamp19", "gate")
         self.assertIn("UNTRACKED",
-                      (text / "05_pass2" / "_jury" / "gate" / "ds-A--mm.md").read_text())
+                      (text / "05_pass2" / "_jury" / "gate" / "ds-A--mm.md").read_text(encoding="utf-8"))
 
     # 71 -- PRODUCERS_OVERRIDE runs only the named producers -------------------
 
@@ -2441,10 +2441,10 @@ class TestOrchestration(unittest.TestCase):
         r = self.run_cli("factqa21", "factqa-all")
         self.assertIn("clearing", r.text, r.text)
         self.assertFalse((text / "06_qa" / "factqa" / "questions.md").is_file()
-                         and "stale question" in (text / "06_qa" / "factqa" / "questions.md").read_text(),
+                         and "stale question" in (text / "06_qa" / "factqa" / "questions.md").read_text(encoding="utf-8"),
                          "factqa-all reused a stale question set")
         self.assertFalse((text / "06_qa" / "factqa" / "answers-source.md").is_file()
-                         and "stale answer" in (text / "06_qa" / "factqa" / "answers-source.md").read_text(),
+                         and "stale answer" in (text / "06_qa" / "factqa" / "answers-source.md").read_text(encoding="utf-8"),
                          "factqa-all reused a stale source-answer set")
         self.assertFalse((text / "05_pass2" / "_jury" / "factqa" / "ds-A--mm.md").exists(),
                          "factqa-all did not clear the adjudication verdicts")
@@ -2542,7 +2542,7 @@ class TestOrchestration(unittest.TestCase):
         r = self.run_cli("retrypartial73b", "factqa-all", env={"FAKE_FACTQA_DIR": str(FQ)})
         self.assertEqual(r.rc, 0, r.text)
         self.assertIn("incomplete", r.text)
-        ans = (text / "06_qa" / "factqa" / "answers-source.md").read_text()
+        ans = (text / "06_qa" / "factqa" / "answers-source.md").read_text(encoding="utf-8")
         self.assertIn("Q1: only one", ans)
         self.assertIn("Q2: two", ans)
 
@@ -2577,7 +2577,7 @@ class TestOrchestration(unittest.TestCase):
         runlog = self.h.sandbox / "RUNLOG.tsv"
         if runlog.is_file():
             self.assertIn("example/echo-flash\tfactqa-source-agree\t",
-                          runlog.read_text())
+                          runlog.read_text(encoding="utf-8"))
         # questions and answers are separate caches: deleting answers regenerates
         ans = text / "06_qa" / "factqa" / "answers-source.md"
         ans.unlink()
@@ -2668,7 +2668,7 @@ class TestOrchestration(unittest.TestCase):
         (pd26 / "ds-A__ds-B--mm.md").write_text("WINNER|A\nWINNER|B\n", encoding="utf-8")
         r = self.run_cli("pairs26", "pairs", "ds-A", "ds-B")
         self.assertIn("cached verdict", r.text)
-        self.assertEqual((pd26 / "ds-A__ds-B--mm.md").read_text().count("WINNER"), 1)
+        self.assertEqual((pd26 / "ds-A__ds-B--mm.md").read_text(encoding="utf-8").count("WINNER"), 1)
         # a stale cached verdict is dropped with the candidate
         (pd26 / "stale__pair--mm.md").write_text("WINNER|A\nWHY|stale\n", encoding="utf-8")
         (text / "05_pass2" / "ds-A.md").write_text("changed candidate A\n", encoding="utf-8")
@@ -2729,7 +2729,7 @@ class TestOrchestration(unittest.TestCase):
         self.assertIn("clearing", r.text, r.text)
         self.assertFalse(
             (text / "05_pass2" / "_jury" / "factqa" / "ds-A--mm.md").is_file()
-            and "old adj verdict" in (text / "05_pass2" / "_jury" / "factqa" / "ds-A--mm.md").read_text(),
+            and "old adj verdict" in (text / "05_pass2" / "_jury" / "factqa" / "ds-A--mm.md").read_text(encoding="utf-8"),
             "factqa-adjudicate reused a stale verdict after the brief changed")
 
     # 78 -- prep stops at the first artefact a person has to read ─────────────
@@ -2760,11 +2760,11 @@ class TestOrchestration(unittest.TestCase):
         self.approve("prep35b", "02_brief/brief.md")
         self.approve("prep35b", "03_glossary/binding.md")
         runlog = self.h.sandbox / "RUNLOG.tsv"
-        n0 = sum(1 for line in runlog.read_text().splitlines() if "\tinvent\t" in line) if runlog.is_file() else 0
+        n0 = sum(1 for line in runlog.read_text(encoding="utf-8").splitlines() if "\tinvent\t" in line) if runlog.is_file() else 0
         r = self.run_cli("prep35b", "invent")
         self.assertTrue((text / ".deps" / "invent-none").is_file(), "invent did not record a no-op")
         self.assertIn("nothing to pin", r.text)
-        n1 = sum(1 for line in runlog.read_text().splitlines() if "\tinvent\t" in line)
+        n1 = sum(1 for line in runlog.read_text(encoding="utf-8").splitlines() if "\tinvent\t" in line)
         self.assertEqual(n0, n1, "invent spent a model call on a text with nothing to pin")
         # a stale invent-none marker must not skip the invent step
         text = self.text("prep35c")
@@ -2834,12 +2834,12 @@ class TestOrchestration(unittest.TestCase):
         self.approve("negative-invent", "02_brief/brief.md")
         self.approve("negative-invent", "03_glossary/binding.md")
         runlog = self.h.sandbox / "RUNLOG.tsv"
-        n0 = sum(1 for line in runlog.read_text().splitlines() if "\tinvent\t" in line) if runlog.is_file() else 0
+        n0 = sum(1 for line in runlog.read_text(encoding="utf-8").splitlines() if "\tinvent\t" in line) if runlog.is_file() else 0
         r = self.run_cli("negative-invent", "invent")
         self.assertIn("nothing to pin", r.text)
         self.assertTrue((text / ".deps" / "invent-none").is_file(),
                         "invent did not record a no-op")
-        n1 = sum(1 for line in runlog.read_text().splitlines() if "\tinvent\t" in line) if runlog.is_file() else 0
+        n1 = sum(1 for line in runlog.read_text(encoding="utf-8").splitlines() if "\tinvent\t" in line) if runlog.is_file() else 0
         self.assertEqual(n0, n1, "invent spent a model call on a text with nothing to pin")
         # prep must not run the phase either (stale-marker guard must not follow
         # the negative tail)
@@ -2873,9 +2873,9 @@ class TestOrchestration(unittest.TestCase):
         self.assertEqual(r.rc, 0, r.text)
         self.assertIn("abstaining", r.text)
         mm = text / "05_pass2" / "_jury" / "gate" / "ds-A--mm.md"
-        self.assertIn("|Maybe|", mm.read_text())
+        self.assertIn("|Maybe|", mm.read_text(encoding="utf-8"))
         mimo = text / "05_pass2" / "_jury" / "gate" / "ds-A--mimo.md"
-        self.assertIn("|Yes|", mimo.read_text())
+        self.assertIn("|Yes|", mimo.read_text(encoding="utf-8"))
 
     # 81 -- judge-stress accepts name:model roster entries ─────────────────────
 
@@ -2913,7 +2913,7 @@ class TestOrchestration(unittest.TestCase):
                        "mm:example/x", "mimo:example/y"],
                       cwd=self.h.sandbox, env=env, capture_output=True, text=True, timeout=120)
         self.assertEqual(proc.returncode, 0, "judge-stress failed on a named roster")
-        log = CALLLOG.read_text()
+        log = CALLLOG.read_text(encoding="utf-8")
         self.assertIn("example/x", log)
         self.assertNotIn("mm:", log, "judge-stress passed a role-spec entry verbatim")
         self.assertIn("STRESS PASS", proc.stdout)
@@ -3236,7 +3236,7 @@ class TestOrchestration(unittest.TestCase):
                         "the gate did not use the derived judge slot name")
         engines = text / ".deps" / "engines-gate.txt"
         self.assertTrue(engines.is_file(), "the gate roster was not recorded")
-        self.assertIn("judges=golf_flash delta_flash echo_flash", engines.read_text())
+        self.assertIn("judges=golf_flash delta_flash echo_flash", engines.read_text(encoding="utf-8"))
         # producer and judge resolving to the same model are refused
         r = self.run_cli("fixture", "review", env={
             "PRODUCERS": "writer:example/alpha-flash",
@@ -3331,9 +3331,9 @@ class TestOrchestration(unittest.TestCase):
         r = self.run_cli("invent30", "invent")
         self.assertEqual(r.rc, 0, r.text)
         table = text / "03_glossary" / "inventions.md"
-        self.assertIn("Ted DeLout", table.read_text())
-        self.assertIn("| homophone |", table.read_text())
-        self.assertIn("| FUNNY |", table.read_text())
+        self.assertIn("Ted DeLout", table.read_text(encoding="utf-8"))
+        self.assertIn("| homophone |", table.read_text(encoding="utf-8"))
+        self.assertIn("| FUNNY |", table.read_text(encoding="utf-8"))
         # funny votes pick the name even when IPA prefers another
         (text / "02_brief" / "brief.md").write_text(
             "# brief\n\nInventions policy: license-pun\n", encoding="utf-8")
@@ -3342,13 +3342,13 @@ class TestOrchestration(unittest.TestCase):
             "FAKE_FUNNY_PICK": "Ted Deadloss", "FAKE_HEAR": "dead loss",
             "INVENT_REGEN": "1"})
         self.assertEqual(r.rc, 0, r.text)
-        self.assertIn("| Ted Deadloss |", table.read_text())
-        self.assertIn("3x1", table.read_text())
+        self.assertIn("| Ted Deadloss |", table.read_text(encoding="utf-8"))
+        self.assertIn("3x1", table.read_text(encoding="utf-8"))
         r = self.run_cli("invent30", "invent")
         self.assertIn("already pinned", r.text)
         r = self.run_cli("invent30", "produce")
         self.assertEqual(r.rc, 0, r.text)
-        self.assertIn("inventions.md", (text / "05_pass2" / "ds-A.md").read_text())
+        self.assertIn("inventions.md", (text / "05_pass2" / "ds-A.md").read_text(encoding="utf-8"))
         # a failed re-draft keeps the pinned table
         bad30 = ("| SOURCE | PINNED ENGLISH | SOUND | JOKE |\n|---|---|---|---|\n"
                  "| Simon | Simon | Simon ~ Simon | kept as is |")
@@ -3356,7 +3356,7 @@ class TestOrchestration(unittest.TestCase):
             "FAKE_INVENTIONS": bad30, "INVENT_REGEN": "1"})
         self.assertEqual(r.rc, 2, r.text)
         self.assertIn("keeping the pinned table", r.text)
-        self.assertIn("| Ted Deadloss |", table.read_text())
+        self.assertIn("| Ted Deadloss |", table.read_text(encoding="utf-8"))
         # an incomplete candidate set is refused, no half-table left behind
         table.unlink()
         r = self.run_cli("invent30", "invent", env={
@@ -3448,7 +3448,7 @@ class TestOrchestration(unittest.TestCase):
                             prompts / "factqa-source-agree.md", *cand, *fqev)
         r = self.run_cli("bind29", "pick")
         self.assertEqual(r.rc, 0, r.text)
-        sheet = (text / "05_pass2" / "decision-sheet.md").read_text()
+        sheet = (text / "05_pass2" / "decision-sheet.md").read_text(encoding="utf-8")
         self.assertIn("| ds-B | FAIL |", sheet)
         self.assertIn("missing=la Blanchotte", sheet)
         self.assertIn("| ds-A | PASS |", sheet)
@@ -3471,7 +3471,7 @@ class TestOrchestration(unittest.TestCase):
         self.approve("rulings31", "02_brief/brief.md")
         r = self.run_cli("rulings31", "rulings")
         self.assertEqual(r.rc, 0, r.text)
-        self.assertIn("(R2)", (text / "06_qa" / "questions-quality.md").read_text())
+        self.assertIn("(R2)", (text / "06_qa" / "questions-quality.md").read_text(encoding="utf-8"))
         self.assertIn("R2 -> Q02", r.text)
         r = self.run_cli("rulings31", "rulings")
         self.assertEqual(r.rc, 0, r.text)
@@ -3577,7 +3577,7 @@ class TestOrchestration(unittest.TestCase):
         self.assertIn("shadow example/golf-flash", r.text)
         self.assertIn("judges delta_flash echo_flash charlie_flash |", r.text)
         # LT_ENV names a scenario file directly; a missing file is an error
-        (text / ".env").rename(text / "scenario.env")
+        (text / ".env").replace(text / "scenario.env")
         r = self.run_cli("roster36", "prep", env={
             "PRODUCERS": "", "PRODUCERS_OVERRIDE": "", "JUDGES": "", "CRITICS": "",
             "UTILITY": "", "FACTQA_MODEL": "",
@@ -3588,9 +3588,9 @@ class TestOrchestration(unittest.TestCase):
             "UTILITY": "", "FACTQA_MODEL": "",
             "SHADOW_MODEL": "", "LT_ENV": str(text / "nothing.env")})
         self.assertEqual(r.rc, 2, r.text)
-        (text / "scenario.env").rename(text / ".env")
+        (text / "scenario.env").replace(text / ".env")
         # the legacy filename still loads
-        (text / ".env").rename(text / "roster.env")
+        (text / ".env").replace(text / "roster.env")
         r = self.run_cli("roster36", "prep", env={
             "PRODUCERS": "", "PRODUCERS_OVERRIDE": "", "JUDGES": "", "CRITICS": "",
             "UTILITY": "", "FACTQA_MODEL": "", "SHADOW_MODEL": ""})
@@ -3687,7 +3687,7 @@ class TestOrchestration(unittest.TestCase):
             "CRITICS": "fable=example/bravo-flash",
             "CRITIC_RUNS": "1", "FAKE_CRITIQUE_DIR": str(CD)})
         self.assertEqual(r.rc, 0, r.text)
-        critique = (text / "07_fixes" / "critique.md").read_text()
+        critique = (text / "07_fixes" / "critique.md").read_text(encoding="utf-8")
         self.assertIn("P1|TOO LITERAL", critique)
         self.approve("carry104", "07_fixes/critique.md")
         # A re-critique of the same candidate must carry the approved list forward
@@ -3697,7 +3697,7 @@ class TestOrchestration(unittest.TestCase):
             "CRITIC_RUNS": "2", "FAKE_CRITIQUE_DIR": str(CD)})
         self.assertEqual(r.rc, 0, r.text)
         self.assertIn("carrying the previously approved list forward", r.text)
-        critique2 = (text / "07_fixes" / "critique.md").read_text()
+        critique2 = (text / "07_fixes" / "critique.md").read_text(encoding="utf-8")
         self.assertIn("+ carry", critique2)
         self.assertIn("RHYTHM", critique2)
         self.assertIn("OVER-GENERALISING", critique2)
@@ -3723,7 +3723,7 @@ class TestOrchestration(unittest.TestCase):
         self.assertEqual(r.rc, 0, r.text)
         pl = text / "06_qa" / "rulings-publish.md"
         self.assertTrue(pl.is_file(), "the waive was never recorded")
-        self.assertIn("R1", pl.read_text())
+        self.assertIn("R1", pl.read_text(encoding="utf-8"))
         self.assertIn("waived for publish", r.text)
         # the waived ruling must not resurface as a coverage gap
         r = self.run_cli("waive105", "sweep")
@@ -3912,7 +3912,7 @@ class TestOrchestration(unittest.TestCase):
                                                      "FAKE_CALL_LOG": str(log)})
         self.assertNotEqual(r.rc, 0, r.text)
         self.assertIn("hit its timeout", r.text)
-        calls = log.read_text().splitlines() if log.is_file() else []
+        calls = log.read_text(encoding="utf-8").splitlines() if log.is_file() else []
         self.assertEqual(len(calls), 1,
                          f"a judge timeout must not be retried with the same budget (calls: {calls!r})")
 
@@ -4030,7 +4030,7 @@ class TestRunPhase(unittest.TestCase):
         # the winner was adopted and the polished text staged
         self.assertTrue((self.tx / "05_pass2" / "bp-A-P.md").is_file())
         self.assertIn("variant polished text",
-                      (self.tx / "05_pass2" / "bp-A-P.md").read_text())
+                      (self.tx / "05_pass2" / "bp-A-P.md").read_text(encoding="utf-8"))
         # every human sign-off the run waived is recorded by the real machinery
         rows = self._auto_approvals()
         for rel in ("02_brief/brief.md", "03_glossary/binding.md", "06_qa/terms.txt",
@@ -4057,7 +4057,7 @@ class TestRunPhase(unittest.TestCase):
         self.assertEqual(r.rc, 0, r.text)
         self.assertIn("published polished bp-A", r.text)
         self.assertIn("variant polished text",
-                      (self.tx / "09_final" / "target.md").read_text())
+                      (self.tx / "09_final" / "target.md").read_text(encoding="utf-8"))
         audit = (self.tx / "09_final" / "audit.md").read_text(encoding="utf-8")
         self.assertIn("shadow consensus GATE passed", audit)
         self.assertIn("reader probe GATE passed", audit)

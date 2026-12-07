@@ -5547,6 +5547,20 @@ def _sha256(path):
         return None
 
 
+def _dep_key(path):
+    """Canonical spelling of a recorded dependency path.
+
+    A path reaches this module as whatever string the caller built. On Windows
+    the same file has several legal spellings (8.3 short names, drive-letter
+    case, backslashes), and a stamp written under one spelling was then read as
+    "unstamped" under another — every input of every verdict looked stale. The
+    key is the realpath in POSIX form, so a stamp is compared by identity of
+    the file, not by how the caller happened to spell it.
+    """
+    p = os.path.realpath(path)
+    return p.replace(os.sep, "/")
+
+
 def cmd_factqa_share_check(argv):
     """factqa-share-check <answers-source> <unverified>
 
@@ -5566,7 +5580,7 @@ def cmd_dep_write(argv):
     ap.add_argument("stamp")
     ap.add_argument("paths", nargs="+")
     a = ap.parse_args(argv)
-    data = {p: _sha256(p) for p in a.paths}
+    data = {_dep_key(p): _sha256(p) for p in a.paths}
     d = os.path.dirname(a.stamp)
     if d:
         os.makedirs(d, exist_ok=True)
@@ -5598,8 +5612,13 @@ def cmd_dep_check(argv):
         # a hand-edited verdict fails without invalidating anyone else's verdicts.
         a.paths = sorted(old)
         a.exact = True
-    changed = [p for p in a.paths if p in old and old[p] != _sha256(p)]
-    unstamped = [p for p in a.paths if p not in old] if a.exact else []
+    # Compare by canonical key (see _dep_key): the recorded spelling and the
+    # caller's spelling need not match byte-for-byte.
+    recorded = {_dep_key(k): v for k, v in old.items() if isinstance(k, str)}
+    changed = [p for p in a.paths
+               if _dep_key(p) in recorded and recorded[_dep_key(p)] != _sha256(p)]
+    unstamped = ([p for p in a.paths if _dep_key(p) not in recorded]
+                 if a.exact else [])
     if not changed and not unstamped:
         print("deps current")
         sys.exit(0)

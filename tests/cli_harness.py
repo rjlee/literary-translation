@@ -55,7 +55,10 @@ class Harness:
     """One sandbox per test class — never the real repo."""
 
     def __init__(self):
-        self.tmp = Path(tempfile.mkdtemp(prefix="translation-orch."))
+        # resolve(): on Windows mkdtemp hands back the 8.3 short form
+        # (C:\Users\RUNNER~1\...), while the CLI canonicalises paths; the two
+        # spellings never compare equal, so every dep stamp read as "unstamped".
+        self.tmp = Path(tempfile.mkdtemp(prefix="translation-orch.")).resolve()
         self.sandbox = self.tmp / "repo"
         self.sandbox.mkdir()
         shutil.copytree(

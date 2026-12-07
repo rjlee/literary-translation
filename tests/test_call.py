@@ -184,7 +184,7 @@ class TestPerCallEnv(unittest.TestCase):
                                side_effect=self._spy(captured)):
             call.run(self.ctx, "local/example-model", "brief", "01_digest/foo.md")
         self.assertTrue((self.tmp / "01_digest" / "foo.md").is_file())
-        self.assertEqual((self.tmp / "01_digest" / "foo.md").read_text(), "hello world\n")
+        self.assertEqual((self.tmp / "01_digest" / "foo.md").read_text(encoding="utf-8"), "hello world\n")
 
     def test_launch_failure_reports_cause_and_exits_127(self):
         with mock.patch.object(call, "_run_engine",

@@ -39,6 +39,15 @@ derived from [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
   Five regression tests pin the call sites so these cannot return silently.
 
+- **Dep stamps are keyed by file identity, not by path spelling.** The second
+  Windows CI run showed every recorded input of every verdict reported as
+  `unstamped`: `tempfile.mkdtemp()` returns the 8.3 short form
+  (`C:\Users\RUNNER~1\…`) while the CLI canonicalises to the long form, so a
+  stamp written under one spelling never matched the other. `dep-write` and
+  `dep-check` now key on `os.path.realpath()` in POSIX form, which also makes
+  `..`, `.` and symlinked spellings compare equal. The CLI test harness
+  resolves its sandbox root for the same reason.
+
 ### Added
 
 - **`LT_SINGLE_PROFILE=lean|full` for single-model runs**: `lean` (now the

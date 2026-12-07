@@ -4000,3 +4000,45 @@ class TestIdiomSpike(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestDepKeysArePathCanonicalised(unittest.TestCase):
+    """A stamp must be compared by file identity, not by spelling.
+
+    On Windows one file has many legal spellings (8.3 short names such as
+    ``RUNNER~1``, backslashes, drive-letter case). A stamp written under one and
+    checked under another read as "unstamped" for every input, so every verdict
+    looked stale — the CI failure that painted 34 orchestration tests red.
+    """
+
+    def setUp(self):
+        self.d = tempfile.mkdtemp()
+        self.a = tmpfile(self.d, "a.md", "one\n")
+        self.stamp = os.path.join(self.d, "s.json")
+
+    def test_a_dotdot_spelling_matches_the_recorded_path(self):
+        run_scores("dep-write", self.stamp, self.a)
+        spelled = os.path.join(self.d, "sub", "..", "a.md")
+        os.makedirs(os.path.join(self.d, "sub"))
+        self.assertEqual(run_scores("dep-check", self.stamp, spelled).returncode, 0)
+
+    def test_a_trailing_slash_free_spelling_matches(self):
+        run_scores("dep-write", self.stamp, self.a)
+        spelled = os.path.join(self.d, ".", "a.md")
+        self.assertEqual(run_scores("dep-check", self.stamp, spelled).returncode, 0)
+
+    def test_a_symlink_spelling_matches_its_target(self):
+        link = os.path.join(self.d, "link.md")
+        try:
+            os.symlink(self.a, link)
+        except (OSError, NotImplementedError):
+            self.skipTest("symlinks unavailable")
+        run_scores("dep-write", self.stamp, self.a)
+        self.assertEqual(run_scores("dep-check", self.stamp, link).returncode, 0)
+
+    def test_exact_still_reports_an_absent_input(self):
+        b = tmpfile(self.d, "b.md", "two\n")
+        run_scores("dep-write", self.stamp, self.a)
+        r = run_scores("dep-check", self.stamp, self.a, b, "--exact")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("unstamped", r.stdout)
