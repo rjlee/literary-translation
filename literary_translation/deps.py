@@ -359,8 +359,12 @@ def stamp_state(ctx, name, label, *paths):
         print(f"  {label:<24} MISSING")
         return
     rc = checks.run_scores("dep-check", [str(s), "--self"])
+    # dep_check_paths is a pure path filter (no filesystem writes), so compute it
+    # unconditionally: the STALE branch below reports the --exact details even when
+    # the --self check already failed, and that branch references dp. Binding it
+    # only inside the rc==0 block left it unbound when --self failed -> UnboundLocalError.
+    dp = dep_check_paths(ctx, name, *paths)
     if rc == 0:
-        dp = dep_check_paths(ctx, name, *paths)
         rc = checks.run_scores("dep-check", [str(s)] + dp + ["--exact"])
     roster_ok = True
     if ctx.textslug and name in _MODEL_DEPENDENT:

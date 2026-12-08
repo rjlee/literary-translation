@@ -250,6 +250,37 @@ class TestDoctorBehavior(_Tmp):
         self.assertIn("MISSING", text)
 
 
+class TestStampStateSelfCheckFailure(_Tmp):
+    """stamp_state must report a stale stamp without crashing.
+
+    Regression: ``dp`` was bound only inside the ``rc == 0`` block, so the
+    STALE branch's ``--exact`` detail line raised UnboundLocalError whenever the
+    recorded inputs had changed -- the common "brief edited after the stamp was
+    written" case that made ``doctor`` die mid-audit instead of printing the
+    STALE line.
+    """
+
+    def test_changed_input_reports_stale_without_unbound_error(self):
+        import json
+        from literary_translation import deps
+
+        # A real file whose recorded hash no longer matches the live content:
+        # dep-check --self fails with "changed: <path>".
+        target = self.t / "02_brief" / "brief.md"
+        target.write_text("edited after the stamp was written\n", encoding="utf-8")
+        stamp = self.t / ".deps" / "polish.json"
+        stamp.parent.mkdir(parents=True, exist_ok=True)
+        stamp.write_text(json.dumps({str(target): "0" * 64}), encoding="utf-8")
+
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            deps.stamp_state(self._ctx(), "polish", "polish ds-A-P", str(target))
+        text = buf.getvalue()
+        self.assertIn("STALE", text)
+        # The error-reporting branch ran and named the changed input.
+        self.assertIn("changed:", text)
+
+
 class TestStageText(unittest.TestCase):
     def test_non_strict_branch_omits_require_log(self):
         captured = []
