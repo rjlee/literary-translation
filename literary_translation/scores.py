@@ -1559,11 +1559,18 @@ def _quote_key(body):
 
 def _span_present(body, text):
     """True if the entry's first quoted English span still occurs in text (so the
-    issue is still live). Used to drop carried entries already applied."""
+    issue is still live). Used to drop carried entries already applied.
+
+    Whole words, not substrings: an idiom fix often changes only an inflection
+    ("their waist" -> "their waists"), and a substring test reads the corrected
+    plural as still containing the fault. That turned a correct fix into
+    "still quotes a span present in the polished text" and failed a clean run.
+    """
     q = re.search(r'["\u201c\u201d]([^"\u201c\u201d]+)["\u201c\u201d]', body)
     if not q:
         return True                    # no English quote: cannot prove applied, keep
-    return _norm(q.group(1)) in _norm(text)
+    needle = re.escape(_norm_quote(q.group(1)))
+    return bool(re.search(r"(?<!\w)" + needle + r"(?!\w)", _norm_quote(text)))
 
 
 def merge_critique(paths, cap=12, carry=None, carry_text=None):

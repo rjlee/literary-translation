@@ -448,6 +448,17 @@ class TestIdiomGate(unittest.TestCase):
         self.assertEqual(r.returncode, 2)
         self.assertIn("still quotes a span present", r.stdout + r.stderr)
 
+    def test_an_inflection_only_fix_counts_as_fixed(self):
+        # The idiom fix is often just the natural inflection: "cinched their
+        # waist" -> "cinched their waists". A substring test reads the corrected
+        # plural as still containing the singular and fails a clean run.
+        self.assertEqual(
+            scores._span_present('P1|X|"cinched their waist" vs \u00ab taille \u00bb - x',
+                                 "The sash cinched their waists was fastened.\n"), False)
+        self.assertEqual(
+            scores._span_present('P1|X|"cinched their waist" vs \u00ab taille \u00bb - x',
+                                 "The sash cinched their waist.\n"), True)
+
     def test_a_fixed_entry_without_a_fixlog_fails(self):
         open(self.fixlog, "w", encoding="utf-8").write("FIXLOG\n")
         r = self.gate()
