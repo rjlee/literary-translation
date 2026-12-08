@@ -222,11 +222,11 @@ def critique(ctx, args):
     t = ctx.t
     alias = args[0] if args else ""
     if not alias:
-        print(f"critique needs the winner alias: literary-translation {ctx.textslug} critique <alias> [--no-carry]")
+        print(f"critique needs the winner alias: literary-translation {ctx.textslug} critique <alias> [--no-carry] [--reuse]")
         raise SystemExit(1)
-    carry = ""
-    if not (len(args) >= 2 and args[1] == "--no-carry"):
-        carry = "1"
+    flags = set(args[1:])
+    carry = "" if "--no-carry" in flags else "1"
+    reuse = "--reuse" in flags
     src = ctx.src_file()
     if not src:
         print(f"no source in {t}/00_source/")
@@ -246,10 +246,13 @@ def critique(ctx, args):
     # Monotonic union: carry the previously approved list forward when it was
     # drafted against THIS candidate (sha match) and is still the approved artefact.
     carry_args = []
+    carried_n = 0
     if carry and critique_md.is_file() and critique_sha.is_file() \
        and critique_sha.read_text(encoding="utf-8").strip() == approvals.sha256_of(cand) \
        and approvals.is_approved(ctx, "07_fixes/critique.md"):
         carry_args = ["--carry", str(critique_md)]
+        carried_n = sum(1 for line in critique_md.read_text(encoding="utf-8").splitlines()
+                        if re.match(RX_P_ENTRY, line))
         print("critique: carrying the previously approved list forward")
     elif carry and critique_md.is_file():
         print(f"critique: note - not carrying the previous list (unapproved or drafted against a different {alias})")
@@ -268,24 +271,40 @@ def critique(ctx, args):
         car_args.append(str(rr))
         print(f"critique: reader's report attached ({rr})")
     runs = []
-    for i in range(1, ctx.roster.critique_runs + 1):
-        out = critique_dir / f"run-{i}.md"
-        rc = helpers.model_call(ctx, ctx.roster.critic, "critique", str(out), *car_args)
-        if rc != 0:
-            # The primary critic is unguarded in the shell (set -e kills the run
-            # with the model_call rc, so a timeout keeps its own code).
-            raise SystemExit(rc)
-        runs.append(str(out))
-    if ctx.roster.critic2:
-        out = critique_dir / "run-extra.md"
-        if helpers.model_call(ctx, ctx.roster.critic2, "critique", str(out), *car_args) != 0:
-            _stderr(f"critique: WARNING - secondary critic {ctx.roster.critic2} failed; union continues without it")
-            try:
-                out.unlink()
-            except Exception:
-                pass
-        if out.is_file():
+    if reuse:
+        # Re-merge stored samples without a model call. The merge is deterministic;
+        # a fix to the merge must not need a fresh (paid) sample, and a stored run
+        # that no longer matches the candidate is refused rather than half-used.
+        for i in range(1, ctx.roster.critique_runs + 1):
+            out = critique_dir / f"run-{i}.md"
+            if not out.is_file():
+                print(f"critique --reuse: missing {out}; run critique without --reuse to take a sample")
+                raise SystemExit(1)
             runs.append(str(out))
+        if ctx.roster.critic2:
+            out = critique_dir / "run-extra.md"
+            if out.is_file():
+                runs.append(str(out))
+        print(f"critique: reusing {len(runs)} existing run(s); no model call")
+    else:
+        for i in range(1, ctx.roster.critique_runs + 1):
+            out = critique_dir / f"run-{i}.md"
+            rc = helpers.model_call(ctx, ctx.roster.critic, "critique", str(out), *car_args)
+            if rc != 0:
+                # The primary critic is unguarded in the shell (set -e kills the run
+                # with the model_call rc, so a timeout keeps its own code).
+                raise SystemExit(rc)
+            runs.append(str(out))
+        if ctx.roster.critic2:
+            out = critique_dir / "run-extra.md"
+            if helpers.model_call(ctx, ctx.roster.critic2, "critique", str(out), *car_args) != 0:
+                _stderr(f"critique: WARNING - secondary critic {ctx.roster.critic2} failed; union continues without it")
+                try:
+                    out.unlink()
+                except Exception:
+                    pass
+            if out.is_file():
+                runs.append(str(out))
     if len(runs) < 1:
         _stderr("critique: every critic run failed (provider/content filter?)")
         raise SystemExit(1)
@@ -294,6 +313,10 @@ def critique(ctx, args):
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             rc = checks.run_scores("check-critique", [r, str(cand)])
         if rc != 0:
+            if reuse:
+                _stderr(f"critique --reuse: {Path(r).name} does not match the candidate "
+                        "(its quotes are not all present); refusing a stale sample")
+                raise SystemExit(2)
             _stderr(f"critique: WARNING - {Path(r).name} failed format checks")
     if len(runs) > 1 or carry_args:
         # Merge into a temp file and move the result over critique.md. The
@@ -383,7 +406,9 @@ def critique(ctx, args):
             _stderr("critique: could not record the idiom dispositions after appending")
             raise SystemExit(2)
         audit_args = ["--idiom-audit", str(audit)]
-    audit_cap = 12 + audit_count if audit_count else 12
+    # The merge caps only fresh entries (12 per union); the carried list is kept
+    # whole, so the list length can legitimately be carried + 12 + appended.
+    audit_cap = 12 + carried_n + (audit_count if audit_count else 0)
     # Format problems have always warned here (the operator reviews the list);
     # an unclosed audit finding is different: it is fatal, because the list is
     # the only path from finding to fix.

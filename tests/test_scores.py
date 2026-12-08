@@ -3227,8 +3227,26 @@ class TestMergeCritique(unittest.TestCase):
         a = self.w("a.md", "".join(f'P{i}|CAT|"span {i}" vs « fr {i} » - d\n' for i in range(1, 6)))
         b = self.w("b.md", "".join(f'P{i}|CAT|"span {i+5}" vs « fr {i+5} » - d\n' for i in range(1, 5)))
         r, txt = self.run_it(6, a, b)
-        self.assertIn("reached the cap of 6", r.stdout)
+        self.assertIn("beyond the cap of 6", r.stdout)
         self.assertEqual(sum(1 for l in txt.splitlines() if l.startswith("P")), 6)
+
+    def test_carry_entries_do_not_count_against_the_cap(self):
+        # A reopen carries an approved list. Those entries are already live in the
+        # text; the cap bounds only what the fresh runs add, so a long approved
+        # list cannot starve a fresh finding (the first live reopen did exactly that).
+        prev = self.w("prev.md", "".join(
+            f'P{i}|RHYTHM|"old {i}" vs « ancien {i} » - d\n' for i in range(1, 6)))
+        fresh = self.w("fresh.md", "".join(
+            f'P{i}|FLAT IDIOM|"new {i}" vs « neuf {i} » - d\n' for i in range(1, 7)))
+        out = os.path.join(self.d, "merged.md")
+        r = run_scores("merge-critique", "--cap", "3", "--carry", prev, out, fresh)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        txt = open(out, encoding="utf-8").read()
+        lines = [l for l in txt.splitlines() if l.startswith("P")]
+        self.assertEqual(len(lines), 8)          # 5 carried + 3 fresh
+        self.assertIn('"old 5"', txt)
+        self.assertIn('"new 3"', txt)
+        self.assertNotIn('"new 4"', txt)
 
     def test_single_run_passthrough_has_footer(self):
         a = self.w("a.md", 'P1|TOO LITERAL|"a" vs « x » - d\n')

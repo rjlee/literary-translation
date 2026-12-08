@@ -1573,8 +1573,11 @@ def merge_critique(paths, cap=12, carry=None, carry_text=None):
     key wins; later identical keys increment that entry's run count. With `carry`
     (a previous list) its entries are seeded FIRST (so they win the key and keep
     their position) and any whose quoted span is absent from `carry_text` is
-    dropped - it was already applied. Returns (entries, contributions, conflicts)
-    with entries = [(cat, body, [runs])] where a carried entry has runs == ["carry"]."""
+    dropped - it was already applied. `cap` bounds only the entries the fresh runs
+    add: a carried entry was already approved and is still live in the text, so a
+    reopen must not lose a fresh finding to the length of the approved list.
+    Returns (entries, contributions, conflicts, dropped) with entries =
+    [(cat, body, [runs])] where a carried entry has runs == ["carry"]."""
     entries = []            # [(key, cat, body, [runs])]
     by_key = {}
     conflicts = []
@@ -1602,12 +1605,15 @@ def merge_critique(paths, cap=12, carry=None, carry_text=None):
             e = (k, cat, body, (False, [idx]))
             by_key[k] = e
             entries.append(e)
-    entries = entries[:cap]
+    carried = [e for e in entries if e[3][0]]
+    fresh = [e for e in entries if not e[3][0]]
+    dropped = max(0, len(fresh) - cap)
+    entries = carried + fresh[:cap]
     used = sorted({r for _k, _c, _b, (_cr, runs) in entries for r in runs})
     contributions = {r: sum(1 for _k, _c, _b, (_cr, runs) in entries if r in runs) for r in used}
     n_carried = sum(1 for _k, _c, _b, (cr, _runs) in entries if cr)
     contributions["carry"] = n_carried
-    return entries, contributions, conflicts
+    return entries, contributions, conflicts, dropped
 
 
 def _report_items(text):
@@ -1680,7 +1686,8 @@ def cmd_merge_critique(argv):
     (same category + quoted span), entries are renumbered P1..Pn consecutively, and
     a provenance footer records which run first raised each entry. This keeps the
     polish list cumulative across runs instead of trading one run's findings for the
-    next (single-model recall is a lottery)."""
+    next (single-model recall is a lottery). --cap bounds the entries the fresh runs
+    may add; carried entries are always kept because they are already approved."""
     ap = argparse.ArgumentParser(prog="scores.py merge-critique")
     ap.add_argument("--cap", type=int, default=12)
     ap.add_argument("--carry", help="previous approved list; its entries seed the union "
@@ -1691,14 +1698,14 @@ def cmd_merge_critique(argv):
     a = ap.parse_args(argv)
 
     carry_text = read(a.carry_text) if a.carry_text else (read(a.carry) if a.carry else None)
-    entries, contrib, conflicts = merge_critique(a.runs, a.cap, a.carry, carry_text)
+    entries, contrib, conflicts, dropped = merge_critique(a.runs, a.cap, a.carry, carry_text)
     if a.out in a.runs or a.out == a.carry:
         sys.exit("merge-critique: output must differ from every input")
     os.makedirs(os.path.dirname(a.out) or ".", exist_ok=True)
     with open(a.out, "w", encoding="utf-8") as f:
         for i, (_k, cat, body, _src) in enumerate(entries, 1):
             f.write(f"P{i}|{cat}|{body}\n")
-        f.write("\n<!-- merged from %d run(s)%s, cap %d; %d entries after de-dup\n"
+        f.write("\n<!-- merged from %d run(s)%s, fresh cap %d; %d entries after de-dup\n"
                 % (len(a.runs), " + carry" if a.carry else "", a.cap, len(entries)))
         for i, (_k, _cat, _body, (cr, runs)) in enumerate(entries, 1):
             if cr and not runs:
@@ -1720,8 +1727,9 @@ def cmd_merge_critique(argv):
         print("  run %d: %d entr(ies)" % (r, contrib[r]))
     if conflicts:
         print("  %d category conflict(s) resolved by first occurrence" % len(conflicts))
-    if len(entries) >= a.cap:
-        print("  note: reached the cap of %d; later entries were dropped" % a.cap)
+    if dropped:
+        print("  note: the fresh runs raised %d entr(ies) beyond the cap of %d; "
+              "they were dropped" % (dropped, a.cap))
 
 
 def filter_new_entries(cur_path, prev_path, text_path, out_path):

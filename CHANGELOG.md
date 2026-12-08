@@ -7,6 +7,19 @@ derived from [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **A carried polish list no longer starves the fresh critique entries.** On a
+  reopen, `merge-critique` seeds the previously approved list first and then
+  applied `--cap` to the whole union. With nine live carried entries, only
+  three slots remained, so the critic's remaining findings were silently
+  dropped even though it had stayed within its own per-run limit. The cap now
+  bounds only what the fresh runs add; carried entries are kept because they
+  were already approved and are still present in the candidate. The provenance
+  footer reports the fresh cap, and the phase's format check allows for the
+  carried list instead of flagging it. `critique --reuse` also re-merges stored
+  run files without a model call, refusing a stored sample whose quoted spans
+  no longer occur in the candidate, so a merge fix is replayable instead of
+  needing a fresh paid sample.
+
 - **The test suite no longer depends on a global `~/.config/opencode`**: the
   CLI harness sandbox copied `literary_translation/` and `prompts/` but not
   `.opencode/agents/`, so `health`'s runner-agent check passed only on a

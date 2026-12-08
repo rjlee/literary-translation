@@ -1392,6 +1392,36 @@ class TestOrchestration(unittest.TestCase):
         q_bak2.replace(q)
     # 55 -- publish refusals through the shadow/reader gates + reuse ---------
 
+    def test_54b_critique_reuse_remerges_stored_runs_without_a_model_call(self):
+        """A merge fix must be replayable: --reuse re-merges the stored samples
+        deterministically, keeps the approved carry, and makes no model call."""
+        text = self._fin8_seed("fin8b")
+        CD = text / "crit"
+        CD.mkdir(parents=True, exist_ok=True)
+        (CD / "run-1.txt").write_text(
+            'P1|TOO LITERAL|"winner text" vs « le texte » - flat\n', encoding="utf-8")
+        r = self.run_cli("fin8b", "critique", "ds-A", env={
+            "CRITIC_RUNS": "1", "CRITICS": "example/golf-flash",
+            "FAKE_CRITIQUE_DIR": str(CD)})
+        self.assertEqual(r.rc, 0, r.text)
+        self.approve("fin8b", "07_fixes/critique.md")
+        # A fresh finding that the stored sample raised but the first merge kept
+        run1 = text / "07_fixes" / "_critique" / "run-1.md"
+        run1.write_text(run1.read_text(encoding="utf-8")
+                        + 'P2|FLAT IDIOM|"winner" vs « le texte » - weak\n', encoding="utf-8")
+        log = self.sandbox / ".reuse-calls"
+        log.write_text("", encoding="utf-8")
+        r = self.run_cli("fin8b", "critique", "ds-A", "--reuse", env={
+            "CRITICS": "example/golf-flash", "FAKE_CALL_LOG": str(log)})
+        self.assertEqual(r.rc, 0, r.text)
+        self.assertEqual(log.read_text(encoding="utf-8").splitlines(), [],
+                         "reuse must not call a model")
+        self.assertIn("reusing 1 existing run(s); no model call", r.text)
+        self.assertIn("carrying the previously approved list forward", r.text)
+        critique = (text / "07_fixes" / "critique.md").read_text(encoding="utf-8")
+        self.assertIn("winner text", critique)
+        self.assertIn('"winner"', critique)
+
     def test_55_publish_shadow_reader_gates(self):
         import hashlib, re
         text = self.text("fin8")
