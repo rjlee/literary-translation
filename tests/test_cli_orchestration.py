@@ -1512,6 +1512,10 @@ class TestOrchestration(unittest.TestCase):
         self.assertIn("original winner",
                       (text / "09_final" / "target-unpolished.md").read_text(encoding="utf-8"))
         audit = (text / "09_final" / "audit.md").read_text(encoding="utf-8")
+        self.assertIn("final target replaced", audit,
+                      "a republish over an existing target must record the replacement")
+        self.assertNotIn("final target written", audit,
+                      "a republish must not describe the replacement as a fresh write")
         self.assertIn("translator's foreword published", audit)
         self.assertIn("reader probe GATE passed", audit)
         self.assertIn("shadow consensus GATE passed", audit)
@@ -2515,6 +2519,10 @@ class TestOrchestration(unittest.TestCase):
         audit = (text / "09_final" / "audit.md").read_text(encoding="utf-8")
         self.assertNotIn("unpolished winner kept", audit,
                          "first publish claimed a predecessor it never kept")
+        self.assertIn("final target written", audit,
+                      "first publish did not record how the target came to be")
+        self.assertNotIn("final target replaced", audit,
+                         "first publish claimed a replacement of a target that never existed")
         self.assertIn("reader probe GATE passed", audit)
         self.assertIn("shadow consensus GATE passed", audit)
 

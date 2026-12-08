@@ -1098,7 +1098,9 @@ def publish(ctx, args):
     # All gates passed: adopt the staged text and keep the predecessor for audit.
     # Refresh the backup on every publish: keeping only the first copy would make
     # the audit line claim a stale predecessor is kept. A first publish has no
-    # predecessor, so no backup is made and the audit must not claim one.
+    # predecessor, so no backup is made and the audit must not claim one. The
+    # wording is gated the same way: a first publish writes a target, it does
+    # not replace one, and the audit must say so truthfully.
     kept_predecessor = tgt.is_file()
     if kept_predecessor:
         shutil.copy(tgt, final_dir / "target-unpolished.md")
@@ -1107,7 +1109,10 @@ def publish(ctx, args):
     audit_lines.append("")
     now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     audit_lines.append(f"## published {now}")
-    audit_lines.append(f"- final target replaced by the approved polish of {alias} ({rel})")
+    if kept_predecessor:
+        audit_lines.append(f"- final target replaced by the approved polish of {alias} ({rel})")
+    else:
+        audit_lines.append(f"- final target written from the approved polish of {alias} ({rel})")
     audit_lines.append("- presentation normalised (typeset: curly quotes, paragraph convention)")
     if kept_predecessor:
         audit_lines.append("- unpolished winner kept as 09_final/target-unpolished.md")

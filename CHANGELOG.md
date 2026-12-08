@@ -15,6 +15,13 @@ derived from [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   line are now both gated on the predecessor actually existing, so a first
   publish leaves no `target-unpolished.md` and claims none.
 
+- **The publish audit no longer claims a replacement that never happened.**
+  "- final target replaced by the approved polish of ..." was recorded
+  unconditionally, but a first publish has no prior target to replace. The
+  wording is now gated on the predecessor existing, like the backup itself: a
+  first publish records "- final target written from the approved polish of
+  ...".
+
 - **`doctor` reports a stale stamp instead of crashing on it.** The stamp's
   self-check compares every path recorded in the stamp against the live file.
   When that check failed, the diagnostic that prints the failure details
