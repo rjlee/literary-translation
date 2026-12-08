@@ -5503,8 +5503,10 @@ def _smarten_doubles(s):
 def _smarten_singles(s):
     """Straight single quotes -> U+2019 apostrophes, except a matched quoted span
     at a word boundary ('word' -> U+2018...U+2019) so nested quotes stay correct.
-    A word-internal apostrophe ('Here's the ballet', l'heure) is not the closing
-    quote: the scan skips it, and inside a matched span it becomes U+2019."""
+    A quote followed by an alphanumeric (a word-internal apostrophe like in
+    'Here's the ballet', or an inner opening quote) cannot close a span: the
+    scan skips it, and inside a matched span it becomes U+2018 when it opens a
+    word, U+2019 otherwise."""
     out = list(s)
     i = 0
     while i < len(s):
@@ -5518,8 +5520,9 @@ def _smarten_singles(s):
             continue
         j = i + 1
         while j < len(s):
-            # a word-internal apostrophe cannot close a span; keep looking
-            if s[j] == "'" and not (s[j - 1].isalnum() and s[j + 1:j + 2].isalnum()):
+            # Neither a word-internal apostrophe nor a word-opening quote can
+            # close a span; the close is a quote followed by a non-alphanumeric.
+            if s[j] == "'" and not s[j + 1:j + 2].isalnum():
                 break
             j += 1
         if j < len(s):
@@ -5529,7 +5532,11 @@ def _smarten_singles(s):
                 out[i], out[j] = "\u2018", "\u2019"  # 'Here's the ballet'
                 for k in range(i + 1, j):
                     if s[k] == "'":
-                        out[k] = "\u2019"            # inner apostrophes
+                        kprev = s[k - 1] if k else ""
+                        if (not kprev.isalnum()) and s[k + 1:k + 2].isalnum():
+                            out[k] = "\u2018"        # inner opening quote
+                        else:
+                            out[k] = "\u2019"        # inner apostrophe
                 i = j + 1
                 continue
         out[i] = "\u2019"                           # 'tis, 'erbert (elision)

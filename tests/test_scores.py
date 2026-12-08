@@ -3787,6 +3787,22 @@ class TestTypeset(unittest.TestCase):
         out = scores.typeset_text("who calls you 'madame' even\n", indent=0)
         self.assertIn("\u2018madame\u2019", out)
 
+    def test_smarten_nested_single_quotes_outer(self):
+        # 'He said 'hello' to her': the span scan paired the outer opening with
+        # the inner *opening* quote and fell through to the elision branch, so
+        # the outer opening rendered as U+2019. A quote that opens a word can
+        # never close a span; the close must open with U+2018 and the inner
+        # quote must render as its own opening/closing pair.
+        out = scores.typeset_text("'He said 'hello' to her'\n", indent=0)
+        self.assertEqual(out, "\u2018He said \u2018hello\u2019 to her\u2019\n")
+        out = scores.typeset_text("'outer 'inner' tail'\n", indent=0)
+        self.assertEqual(out, "\u2018outer \u2018inner\u2019 tail\u2019\n")
+        # a word-internal apostrophe inside the nested span stays an apostrophe
+        out = scores.typeset_text("'outer 'Here's the point' tail'\n", indent=0)
+        self.assertEqual(
+            out, "\u2018outer \u2018Here\u2019s the point\u2019 tail\u2019\n")
+        self.assertEqual(scores.typeset_text(out, indent=0), out)          # idempotent
+
     def test_elision_apostrophes(self):
         out = scores.typeset_text("'erbert and don't\n", indent=0)
         self.assertIn("\u2019erbert", out)

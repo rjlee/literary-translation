@@ -392,9 +392,18 @@ def evidence_state(ctx, label, path):
 
 
 def cand_stamp(ctx, stamp, *paths):
+    """Record a verdict-bearing candidate stamp; a failed write aborts the phase.
+
+    Fail-open here hides the failure until a later MISSING/STALE rejection
+    blames the inputs instead of the write site (review 2026-12-08, finding 5);
+    dep_record_required and the seed path treat an unstamped verdict as fatal
+    for the same reason."""
     stamp = Path(stamp)
     stamp.parent.mkdir(parents=True, exist_ok=True)
-    checks.run_scores("dep-write", [str(stamp)] + [str(p) for p in paths])
+    rc = checks.run_scores("dep-write", [str(stamp)] + [str(p) for p in paths])
+    if rc != 0:
+        print(f"dep-record: could not write the stamp {stamp} (rc={rc})", file=sys.stderr)
+        raise SystemExit(rc if rc > 0 else 1)
 
 
 def cand_fresh(ctx, stamp, *paths):

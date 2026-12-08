@@ -152,6 +152,20 @@ class JudgePartialRetry(unittest.TestCase):
         self.assertIn("Q02|Yes|ok", text)
         self.assertEqual(len(calls), 2)
 
+    def test_empty_question_set_fails_the_fidelity_gate(self):
+        # An empty question set would pass the fidelity gate vacuously (a
+        # zero min_lines requirement matches no verdicts): the gate must
+        # refuse loudly before any judge call is made.
+        empty_q = _write(self.d / "empty-q.md", "no questions in this file\n")
+        with mock.patch.object(helpers, "judge_call",
+                               side_effect=AssertionError("no judge call on an empty question set")):
+            with self.assertRaises(SystemExit):
+                helpers.judge_fidelity_checked(mock.Mock(), "mm", str(self.out),
+                                               self.cand, self.src, empty_q,
+                                               self.brief, self.glos)
+        self.assertFalse(self.out.exists(),
+                         "no verdict file may be written for an empty question set")
+
 
 class SubsetCache(unittest.TestCase):
     def setUp(self):

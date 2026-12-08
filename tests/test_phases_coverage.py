@@ -7,10 +7,12 @@ directories; each stops at its first guard, before any model call.
 """
 import contextlib
 import io
+import json
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 REPO = Path(__file__).resolve().parent.parent
@@ -20,6 +22,7 @@ from literary_translation import context as context_mod
 from literary_translation import roster as roster_mod
 from literary_translation import phases
 from literary_translation import helpers
+from literary_translation import deps
 
 
 def _roster():
@@ -322,6 +325,59 @@ class TestStageText(unittest.TestCase):
         with mock.patch.object(helpers.checks, "run_scores", lambda sub, argv: 2):
             rc = helpers.stage_text(None, "out.md", "", "dest.md")
         self.assertEqual(rc, 2)
+
+
+class TestCandStampFailure(unittest.TestCase):
+    """review 2026-12-08 finding 5: a failed stamp write must abort at the write
+    site, not surface later as a confusing MISSING/STALE rejection that blames
+    the inputs (dep_record_required and the seed path abort for the same reason)."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.t = Path(self._tmp.name)
+        self.ctx = SimpleNamespace(t=self.t, textslug="cand-stamp")
+        self.src = self.t / "source.txt"
+        self.src.write_text("source\n", encoding="utf-8")
+
+    def test_a_failed_stamp_write_aborts_loudly(self):
+        stamp = self.t / ".deps" / "gate.json"
+        stamp.mkdir(parents=True)  # dep-write cannot open a directory as a stamp file
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            with self.assertRaises(SystemExit) as cm:
+                deps.cand_stamp(self.ctx, str(stamp), str(self.src))
+        self.assertEqual(cm.exception.code, 1)
+        self.assertIn("could not write the stamp", err.getvalue())
+
+    def test_a_writable_stamp_is_recorded(self):
+        stamp = self.t / ".deps" / "gate.json"
+        deps.cand_stamp(self.ctx, str(stamp), str(self.src))
+        self.assertTrue(stamp.is_file())
+        self.assertEqual(len(json.loads(stamp.read_text(encoding="utf-8"))), 1)
+
+
+class TestClearPolishedVerdicts(unittest.TestCase):
+    """review 2026-12-08 finding 5: the _hot review-flags file is verdict-bearing
+    (finalise reads it into the polish report), so a re-polish cycle must clear
+    it too — a survivor would be reported against the re-polished text."""
+
+    def test_hot_review_flags_are_cleared_other_hot_files_survive(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        t = Path(tmp.name)
+        hot = t / "07_fixes" / "_hot"
+        hot.mkdir(parents=True)
+        (hot / "ds-P.review-flags.md").write_text("## flags\n", encoding="utf-8")
+        (hot / "ds-P.flags.md").write_text("other record\n", encoding="utf-8")
+        jury = t / "05_pass2" / "_jury" / "review"
+        jury.mkdir(parents=True)
+        (jury / "ds-P--j1.md").write_text("verdict\n", encoding="utf-8")
+        helpers.clear_polished_verdicts(SimpleNamespace(t=t), "ds-P")
+        self.assertFalse((hot / "ds-P.review-flags.md").exists())
+        self.assertTrue((hot / "ds-P.flags.md").exists(),
+                        "non-review-flags _hot files must survive")
+        self.assertFalse((jury / "ds-P--j1.md").exists())
 
 
 if __name__ == "__main__":

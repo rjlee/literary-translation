@@ -122,7 +122,7 @@ def _usage_notes():
                        "  through the real approval machinery (APPROVALS.tsv, note \"auto (e2e)\");\n"
                        "  deterministic gates are never waived. Default is full-auto: a contested\n"
                        "  polish and a pending tokens-allow.txt are waived (noted \"auto (e2e, contested)\"\n"
-                       "  and \"auto (e2e)\" respectively); the run publishes at the end through\n"
+                       "  and \"auto (e2e, tokens-allow)\" respectively); the run publishes at the end through\n"
                        "  publish's four gates. --gated restores the approval stops (those two need\n"
                        "  a human) and hands the publish command to the operator; --publish stays\n"
                        "  accepted (now the default).\n"
@@ -751,7 +751,8 @@ def summary_print(ctx, phase, rc, run_start, rl_start):
                     cost += float(cols[5].split("cost=", 1)[1] or "0")
                 except Exception:
                     pass
-        cum_n, cum_cost = runlog.calls_for_text(ctx.root, ctx.textslug) if ctx.textslug else (0, 0.0)
+        cum_n, cum_cost = (runlog.calls_for_text(ctx.root, ctx.textslug, getattr(ctx, "t", None))
+                           if ctx.textslug else (0, 0.0))
         h, rem = divmod(elapsed, 3600)
         m2, s2 = divmod(rem, 60)
         block = []

@@ -7,6 +7,57 @@ derived from [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **The fidelity gate no longer passes vacuously on an empty question set.**
+  `judge_fidelity_checked` used the bare `qg_count`, which returns 0 for an
+  empty, malformed or emptied `questions-quality.md`; `judge_verdict` was then
+  called with `min_lines=0`, so `n >= min_lines` was trivially true and the gate
+  passed without a single real verdict — even an empty verdict file "passed".
+  It now uses `qg_count_or_exit`, which refuses an empty set loudly, exactly as
+  produce and pick already do. The blast radius was bounded at publish (the
+  publish guard refuses an empty question set), but intermediate phases could
+  complete on a vacuous gate and misreport PASS.
+
+- **The tokens-allow waiver is distinguishable in APPROVALS.tsv.** The full-auto
+  `run` approved a pending `tokens-allow.txt` with the plain `auto (e2e)` note —
+  the same note as routine authoring sign-offs, so the judgment waiver was
+  identifiable only in the runtime waiver summary, not in the audit trail. It
+  now records the distinct `auto (e2e, tokens-allow)` note the run module's
+  docstring always promised; the CLI help and changelog had given the plain
+  note until now.
+
+- **Nested single quotes render the outer opening as a left quote.** The span
+  scan paired the outer opening with the first closable quote — the inner
+  opening — so `'He said 'hello' to her'` became `’outer ‘inner’ tail’`: the
+  outer opening fell through to the elision branch and rendered U+2019. The scan
+  now skips any quote followed by an alphanumeric (a word-internal apostrophe
+  or an inner opening quote) when looking for a span close, and turns inner
+  quotes that open a word into U+2018. Elisions and word-internal apostrophes
+  are unchanged; the pass stays idempotent.
+
+- **RUNLOG "this text so far" counts `--out` runs outside `texts/<slug>/`.** The
+  run dir is the `--out` directory, but the RUNLOG row records the outfile
+  verbatim, so a run outside `texts/<slug>/` carried no `/<slug>/` segment and
+  its calls were not counted: the cumulative line undercounted calls and cost.
+  `calls_for_text` now also matches a row whose outfile resolves under the run
+  dir; each row still counts once, never twice.
+
+- **A failed stamp write aborts at the write site, and a re-polish clears the
+  stale review-flags.** `cand_stamp` discarded the `dep-write` return code, so a
+  failed stamp write surfaced later as a confusing MISSING/STALE rejection that
+  blamed the inputs instead of the write; it now aborts the phase with a legible
+  message, the same treatment `dep_record_required` and the seed path give an
+  unstamped verdict. `clear_polished_verdicts` also omitted
+  `07_fixes/_hot/<alias>.review-flags.md`, so a stale change-review survived a
+  polish re-run and `finalise` reported it against the re-polished text; the
+  pattern list now includes it.
+
+- **A launch failure is no longer retried.** `judge_call` (and `model_call`)
+  retried any exit code except 124/137, including 127 — a missing or
+  unlaunchable toolchain — so a permanently broken environment was retried with
+  15s sleeps and misleading "attempt failed" messages, and the final sleep
+  delayed the failure report. rc=127 now returns immediately; transient
+  failures still retry, but the sleep is skipped after the last attempt.
+
 - **A quoted span with an internal apostrophe now opens with a left quote.**
   `_smarten_singles` found the closing quote at the first `'` after the opening,
   so in `'Here's the ballet,'` it stopped at the apostrophe in *Here's*, saw a
@@ -280,7 +331,7 @@ derived from [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   (handing the operator the `publish` command) and stop at every contested
   polish and pending `tokens-allow.txt`. It now defaults to the full-auto path:
   a contested polish and a pending `tokens-allow.txt` are auto-approved with a
-  distinct note (`auto (e2e, contested)` / `auto (e2e)`), a closing waiver
+  distinct note (`auto (e2e, contested)` / `auto (e2e, tokens-allow)`), a closing waiver
   summary reports them, and the run publishes through publish's own gates.
   `--gated` restores the step-by-step behavior — those two stops still need a
   human, and the run hands off the `publish` command. `--publish` stays accepted

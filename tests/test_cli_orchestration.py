@@ -4223,7 +4223,7 @@ class TestRunPhase(unittest.TestCase):
         rows = {}
         for line in tsv.read_text(encoding="utf-8").splitlines():
             parts = line.split("\t")
-            if parts and parts[0] and len(parts) >= 4 and "auto (e2e)" in parts[3]:
+            if parts and parts[0] and len(parts) >= 4 and "auto (e2e" in parts[3]:
                 rows[parts[0]] = parts
         return rows
 
@@ -4320,8 +4320,9 @@ class TestRunPhase(unittest.TestCase):
         self.assertFalse((self.tx / "09_final" / "target.md").exists())
 
     def test_run_full_auto_waives_tokens_allow(self):
-        # Full-auto: a pending tokens-allow.txt is auto-approved (with the auto
-        # note) and the run publishes anyway; the waiver is reported.
+        # Full-auto: a pending tokens-allow.txt is auto-approved with a distinct
+        # note (so the waiver is identifiable in APPROVALS.tsv, not just in the
+        # closing summary) and the run publishes anyway; the waiver is reported.
         CD, PD = self._polish_fixtures()
         allow = self.tx / "09_final" / "tokens-allow.txt"
         allow.parent.mkdir(parents=True, exist_ok=True)
@@ -4336,6 +4337,12 @@ class TestRunPhase(unittest.TestCase):
         self.assertIn("waivers used: tokens-allow.txt", r.text)
         self.assertIn("published polished bp-A", r.text)
         self.assertIn("09_final/tokens-allow.txt", self._auto_approvals())
+        # the waiver note is distinct from the plain auto note
+        tsv = (self.tx / "APPROVALS.tsv").read_text(encoding="utf-8")
+        rows = [line.split("\t") for line in tsv.splitlines()
+                if line.startswith("09_final/tokens-allow.txt\t")]
+        self.assertTrue(rows, "the tokens-allow waiver must be recorded")
+        self.assertIn("auto (e2e, tokens-allow)", rows[-1][3])
 
     def test_run_full_auto_waives_contested_polish(self):
         # Full-auto waives the contested-polish stop: the staged -P is approved
@@ -4631,6 +4638,11 @@ class TestRunPhase(unittest.TestCase):
         self.assertIn("run summary: digest (chosen-slug)", r.text)
         self.assertTrue((out_dir / "01_digest" / "digest-1.md").is_file())
         self.assertFalse((self.h.sandbox / "texts" / "chosen-slug").exists())
+        # the run dir is outside texts/<slug>/ and the RUNLOG row records the
+        # outfile verbatim, so the cumulative "this text so far" line must
+        # count the calls by run dir, not by the /<slug>/ path segment
+        self.assertIn("model calls 3", r.text)
+        self.assertIn("this text so far: 3 calls", r.text)
 
     def test_run_out_prefers_run_dir_env_over_slug_env(self):
         out_dir = self.h.sandbox / "env-out"

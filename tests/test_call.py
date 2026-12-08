@@ -1,5 +1,7 @@
 """Behavioral tests for literary_translation/call.py — the per-call environment, the
 failure paths and the atomic write (review, High findings 1-2)."""
+import contextlib
+import io
 import json
 import os
 import sys
@@ -13,6 +15,8 @@ REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO))
 
 import literary_translation.call as call
+import literary_translation.runlog as runlog
+from literary_translation import helpers
 
 
 def _write_prompt(tmp):
@@ -309,6 +313,102 @@ class TestArtefactOverwriteIsPortable(unittest.TestCase):
         src = inspect.getsource(call_mod)
         self.assertNotIn("os.rename(", src)
         self.assertIn("os.replace(", src)
+
+class TestCallsForText(unittest.TestCase):
+    """RUNLOG 'this text so far' accounting: a row matches by the /<textslug>/
+    path segment, or — when a run dir is given, for --out runs outside
+    texts/<slug>/ whose outfile is recorded verbatim — by resolving under that
+    run dir. Each row counts once, never twice."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="runlog-test."))
+
+    def _log(self, rows):
+        lines = []
+        for i, (outfile, cost) in enumerate(rows, start=1):
+            lines.append(f"2026-12-08T00:00:0{i}\tm\tp\t{outfile}\ttokens=10\tcost={cost}\n")
+        (self.tmp / "RUNLOG.tsv").write_text("".join(lines), encoding="utf-8")
+
+    def test_textslug_segment_matches_without_run_dir(self):
+        self._log([("/repo/texts/book/05_pass2/a.md", "0.5")])
+        self.assertEqual(runlog.calls_for_text(self.tmp, "book"), (1, 0.5))
+
+    def test_run_dir_matches_outside_texts(self):
+        # the --out flow: the outfile carries no /<slug>/ segment at all
+        self._log([("/elsewhere/out/05_pass2/a.md", "0.25")])
+        self.assertEqual(runlog.calls_for_text(self.tmp, "book"), (0, 0.0))
+        self.assertEqual(
+            runlog.calls_for_text(self.tmp, "book", run_dir="/elsewhere/out"),
+            (1, 0.25))
+
+    def test_relative_outfile_resolves_against_root(self):
+        self._log([("outrel/05_pass2/a.md", "0.125")])
+        self.assertEqual(
+            runlog.calls_for_text(self.tmp, "book", run_dir=str(self.tmp / "outrel")),
+            (1, 0.125))
+
+    def test_no_double_count_and_no_cross_match(self):
+        self._log([("/repo/texts/book/a.md", "0.5"),
+                   ("/elsewhere/out/a.md", "0.25"),
+                   ("/elsewhere/other/a.md", "0.125")])
+        self.assertEqual(
+            runlog.calls_for_text(self.tmp, "book", run_dir="/elsewhere/out"),
+            (2, 0.75))
+
+
+class TestRetryPolicy(unittest.TestCase):
+    """review 2026-12-08 finding 6: a launch failure (rc=127) is an environment
+    fault, not a transient one — retrying buys the same broken launch twice, and
+    sleeping after the final attempt delays the failure report for no benefit."""
+
+    def setUp(self):
+        self.ctx = SimpleNamespace(roster=SimpleNamespace(engine_model=lambda j: "example/judge"))
+
+    def _call(self, fn, *args, exit_code=1):
+        err = io.StringIO()
+        with mock.patch.object(call, "run", side_effect=SystemExit(exit_code)) as m, \
+             mock.patch("time.sleep") as slp, \
+             contextlib.redirect_stderr(err):
+            rc = fn(self.ctx, *args)
+        return rc, m, slp, err.getvalue()
+
+    def test_judge_call_does_not_retry_a_launch_failure(self):
+        rc, m, slp, err = self._call(helpers.judge_call, "j1", "prompt", "out.md",
+                                      exit_code=127)
+        self.assertEqual(rc, 127)
+        self.assertEqual(m.call_count, 1, "a broken toolchain must not be relaunched")
+        slp.assert_not_called()
+        self.assertIn("not retrying", err)
+
+    def test_judge_call_still_retries_a_transient_failure_but_never_sleeps_last(self):
+        rc, m, slp, _ = self._call(helpers.judge_call, "j1", "prompt", "out.md",
+                                   exit_code=1)
+        self.assertEqual(rc, 1)
+        self.assertEqual(m.call_count, 2)
+        self.assertEqual(slp.call_count, 1, "sleep between attempts only, never after the last")
+
+    def test_judge_call_timeout_is_still_not_retried(self):
+        rc, m, slp, _ = self._call(helpers.judge_call, "j1", "prompt", "out.md",
+                                   exit_code=124)
+        self.assertEqual(rc, 124)
+        self.assertEqual(m.call_count, 1)
+        slp.assert_not_called()
+
+    def test_model_call_does_not_retry_a_launch_failure(self):
+        rc, m, slp, err = self._call(helpers.model_call, "example/model", "prompt",
+                                      "out.md", exit_code=127)
+        self.assertEqual(rc, 127)
+        self.assertEqual(m.call_count, 1)
+        slp.assert_not_called()
+        self.assertIn("not retrying", err)
+
+    def test_model_call_still_retries_a_transient_failure(self):
+        rc, m, slp, _ = self._call(helpers.model_call, "example/model", "prompt",
+                                   "out.md", exit_code=1)
+        self.assertEqual(rc, 1)
+        self.assertEqual(m.call_count, 3)
+        self.assertEqual(slp.call_count, 2)
+
 
 if __name__ == "__main__":
     unittest.main()

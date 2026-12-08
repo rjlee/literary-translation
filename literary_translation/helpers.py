@@ -82,9 +82,16 @@ def judge_call(ctx, judge, prompt, outfile, *attachments, reasoning_effort=None)
                 # failure: return immediately, never buy the same budget twice.
                 print(f"judge_call: {judge} hit its timeout on '{prompt}' - not retrying the same budget", file=sys.stderr)
                 return rc
+            if rc == 127:
+                # A launch failure (missing/unlaunchable toolchain) is an
+                # environment fault, not a transient one: retrying buys the
+                # same broken launch twice (review 2026-12-08, finding 6).
+                print(f"judge_call: {judge} could not launch the engine (rc=127) - not retrying a broken toolchain", file=sys.stderr)
+                return rc
             print(f"judge_call: {judge} attempt {try_} failed", file=sys.stderr)
-            import time
-            time.sleep(int(os.environ.get("JUDGE_RETRY_SLEEP", "15")))
+            if try_ < 2:
+                import time
+                time.sleep(int(os.environ.get("JUDGE_RETRY_SLEEP", "15")))
     return 1
 
 
@@ -141,12 +148,17 @@ def model_call(ctx, model, prompt, outfile, *attachments, reasoning_effort=None)
             return 0
         except SystemExit as e:
             rc = e.code if isinstance(e.code, int) and e.code > 0 else 1
-            print(f"model_call: {model} attempt {try_} failed for {prompt}", file=sys.stderr)
             if rc == 124 or rc == 137:
                 # A timeout is the model's own budget verdict, not a transient
                 # failure: return immediately, never buy the same budget twice.
                 print(f"model_call: {model} hit its timeout on '{prompt}' - not retrying the same budget; raise LT_TIMEOUT_JUDGE_HEAVY_S or use a faster model", file=sys.stderr)
                 return rc
+            if rc == 127:
+                # A launch failure is an environment fault, not a transient
+                # one: retrying buys the same broken launch twice (finding 6).
+                print(f"model_call: {model} could not launch the engine (rc=127) - not retrying a broken toolchain", file=sys.stderr)
+                return rc
+            print(f"model_call: {model} attempt {try_} failed for {prompt}", file=sys.stderr)
             if try_ < 3:
                 import time
                 time.sleep(int(os.environ.get("MODEL_RETRY_SLEEP", "15")))
@@ -592,7 +604,10 @@ def review_cache_ok(ctx, verdict_file, changes):
 
 def judge_fidelity_checked(ctx, judge, outfile, candidate, src, qfile, brief, glos, reasoning_effort=None):
     """A fidelity judge with a self-contradiction guard."""
-    judge_verdict(ctx, judge, "judge-fidelity", outfile, RX_FID, qg_count(qfile),
+    # An empty QG question set would pass this gate vacuously (min_lines=0
+    # matches no verdicts): refuse loudly, exactly as produce/pick do.
+    n = qg_count_or_exit(ctx, str(qfile))
+    judge_verdict(ctx, judge, "judge-fidelity", outfile, RX_FID, n,
                   src, candidate, qfile, brief, glos, abstain_q=qfile, reasoning_effort=reasoning_effort)
     if checks.run_scores("check-verdicts", [outfile, qfile]) != 0:
         print(f"judge {judge}: verdict self-contradictory or repeated for {Path(candidate).name} - re-asking once", file=sys.stderr)
@@ -600,7 +615,7 @@ def judge_fidelity_checked(ctx, judge, outfile, candidate, src, qfile, brief, gl
             Path(outfile).unlink()
         except Exception:
             pass
-        judge_verdict(ctx, judge, "judge-fidelity", outfile, RX_FID, qg_count(qfile),
+        judge_verdict(ctx, judge, "judge-fidelity", outfile, RX_FID, n,
                       src, candidate, qfile, brief, glos, abstain_q=qfile, reasoning_effort=reasoning_effort)
         if checks.run_scores("check-verdicts", [outfile, qfile]) != 0:
             # Verbose judges echo every answer and then append "repeat not permitted"
@@ -616,12 +631,16 @@ def judge_fidelity_checked(ctx, judge, outfile, candidate, src, qfile, brief, gl
 
 
 def clear_polished_verdicts(ctx, alias_p):
+    # The _hot review-flags file is verdict-bearing too: finalise reads it into
+    # the polish report, so a survivor of the previous cycle would be reported
+    # against the re-polished text (review 2026-12-08, finding 5).
     t = ctx.t
     for pattern in ["05_pass2/_jury/gate/{}--*.md",
                     "05_pass2/_jury/align/{}--*.md",
                     "05_pass2/_jury/factqa/{}--*.md",
                     "05_pass2/_jury/review/{}--*.md",
-                    "06_qa/factqa/{}.*.md"]:
+                    "06_qa/factqa/{}.*.md",
+                    "07_fixes/_hot/{}.review-flags.md"]:
         import glob
         for f in glob.glob(str(t / pattern.format(alias_p, alias_p))):
             try:

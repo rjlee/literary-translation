@@ -299,9 +299,10 @@ def run(ctx, args):
             print(f"  literary-translation {ctx.textslug} approve {tokens_rel}", file=sys.stderr)
             print(f"  then: {publish_cmd}", file=sys.stderr)
             raise SystemExit(2)
-        # Full-auto: the allow-list is approved with the auto note and the run
-        # continues; the closing summary reports the waiver.
-        _auto_approve(ctx, tokens_rel)
+        # Full-auto: the allow-list is approved with a distinct auto note (so the
+        # waiver is identifiable in APPROVALS.tsv, not just in the closing
+        # summary) and the run continues.
+        _auto_approve(ctx, tokens_rel, note="auto (e2e, tokens-allow)")
         waivers.append("tokens-allow.txt")
 
     # The cross-model shadow consensus check runs at publish; the shadow must be
