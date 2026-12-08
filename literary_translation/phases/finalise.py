@@ -1097,8 +1097,10 @@ def publish(ctx, args):
 
     # All gates passed: adopt the staged text and keep the predecessor for audit.
     # Refresh the backup on every publish: keeping only the first copy would make
-    # the audit line claim a stale predecessor is kept.
-    if tgt.is_file():
+    # the audit line claim a stale predecessor is kept. A first publish has no
+    # predecessor, so no backup is made and the audit must not claim one.
+    kept_predecessor = tgt.is_file()
+    if kept_predecessor:
         shutil.copy(tgt, final_dir / "target-unpolished.md")
     shutil.move(str(next_file), str(tgt))
     audit_lines = []
@@ -1107,7 +1109,8 @@ def publish(ctx, args):
     audit_lines.append(f"## published {now}")
     audit_lines.append(f"- final target replaced by the approved polish of {alias} ({rel})")
     audit_lines.append("- presentation normalised (typeset: curly quotes, paragraph convention)")
-    audit_lines.append("- unpolished winner kept as 09_final/target-unpolished.md")
+    if kept_predecessor:
+        audit_lines.append("- unpolished winner kept as 09_final/target-unpolished.md")
     if tokens_note:
         audit_lines.append(f"- {tokens_note} (09_final/tokens-diff.md)")
     audit_lines.append("- reader probe GATE passed (06_qa/reader-gaps.md)")

@@ -7,6 +7,14 @@ derived from [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **A first publish no longer claims a predecessor it never kept.** The publish
+  audit recorded "- unpolished winner kept as 09_final/target-unpolished.md"
+  unconditionally, but that backup is only copied when a previous `target.md`
+  exists. On a first publish there is no predecessor, so the line was a false
+  claim about an artefact that was never written. The backup copy and the audit
+  line are now both gated on the predecessor actually existing, so a first
+  publish leaves no `target-unpolished.md` and claims none.
+
 - **`doctor` reports a stale stamp instead of crashing on it.** The stamp's
   self-check compares every path recorded in the stamp against the live file.
   When that check failed, the diagnostic that prints the failure details

@@ -2406,6 +2406,118 @@ class TestOrchestration(unittest.TestCase):
         self.assertIn("shadow consensus GATE passed", audit)
         self.assertIn("tokens-diff", audit)
 
+    def test_67a_e2e_first_publish_no_predecessor(self):
+        """A first publish (no pre-existing 09_final/target.md) must not claim a
+        predecessor it never kept.
+
+        test_67 pre-writes 09_final/target.md, so its "unpolished winner kept"
+        audit line is true there. This runs the same chain with NO prior target:
+        publish must adopt the polished text, leave no target-unpolished.md (or
+        target-prev.md) behind, and not claim one in the audit.
+        """
+        text = self.text("e2e16fp")
+        for d in ("00_source", "06_qa", "08_shadow"):
+            (text / d).mkdir(parents=True, exist_ok=True)
+        (text / "00_source" / "source.txt").write_text(
+            "Froides, noires, les châtaignes grillées grillaient.\n", encoding="utf-8")
+        (text / "06_qa" / "questions-source.md").write_text("1. What colour?\n", encoding="utf-8")
+        (text / "08_shadow" / "independent.md").write_text("shadow text\n", encoding="utf-8")
+        MUTANTS = (
+            "=== M1 ===\nvariant one\n=== M2 ===\nvariant two\n=== M3 ===\nvariant three\n"
+            "=== M4 ===\nvariant four\n=== M5 ===\nvariant five\n=== KEY ===\n"
+            "M1|negation inverted|expects: \"negation\"\nM2|count changed|expects: \"negation\"\n"
+            "M3|noun swapped|expects: \"negation\"\nM4|clause dropped|expects: \"negation\"\n"
+            "M5|polarity flipped|expects: \"negation\"\n")
+        env = {"FAKE_VERDICT": MUTANTS, "FAKE_FAULT_PATH": "/06_qa/mutants/m",
+               "FAKE_TERMS": "variant"}
+        r = self.run_cli("e2e16fp", "digest", env=env)
+        self.assertEqual(r.rc, 0, r.text)
+        self.approve("e2e16fp", "02_brief/brief.md")
+        r = self.run_cli("e2e16fp", "glossary", env=env)
+        self.assertEqual(r.rc, 0, r.text)
+        self.approve("e2e16fp", "03_glossary/binding.md")
+        r = self.run_cli("e2e16fp", "terms", env=env)
+        self.assertEqual(r.rc, 0, r.text)
+        self.approve("e2e16fp", "06_qa/terms.txt")
+        r = self.run_cli("e2e16fp", "ucp", env=env)
+        self.assertEqual(r.rc, 0, r.text)
+        r = self.run_cli("e2e16fp", "qlist", env=env)
+        self.assertEqual(r.rc, 0, r.text)
+        self.approve("e2e16fp", "06_qa/questions-quality.md")
+        r = self.run_cli("e2e16fp", "produce", env=env)
+        self.assertEqual(r.rc, 0, r.text)
+        r = self.run_cli("e2e16fp", "mutate", str(text / "05_pass2" / "ds-A.md"), env=env)
+        self.assertEqual(r.rc, 0, r.text)
+        r = self.run_cli("e2e16fp", "rank", env=env)
+        self.assertTrue((text / ".deps" / "calib.json").is_file(), "e2e: calibration never ran")
+        self.assertNotIn("calibration FAILED", r.text, "e2e: calibration failed")
+        sheet = text / "05_pass2" / "decision-sheet.md"
+        self.assertTrue(sheet.is_file(), "e2e: rank wrote no decision sheet")
+        self.assertRegex(sheet.read_text(encoding="utf-8"), r"AUTO-SELECT|ESCALATE")
+        # critique -> approve -> polish -> approve -P -> publish
+        WIN = "ds-A"
+        CD = text / "crit"
+        CD.mkdir(parents=True, exist_ok=True)
+        (CD / "run-1.txt").write_text(
+            'P1|TOO LITERAL|"variant one" vs « le texte » - flat; direction: re-solve\n',
+            encoding="utf-8")
+        (CD / "run-2.txt").write_text(
+            'P1|TOO LITERAL|"variant one" vs « le texte » - flat; direction: re-solve\n'
+            'P2|RHYTHM|"variant two" vs « le texte » - stilted\n', encoding="utf-8")
+        (CD / "run-3.txt").write_text(
+            'P1|FLAT IDIOM|"variant three" vs « le texte » - weak\n', encoding="utf-8")
+        (CD / "counter").unlink(missing_ok=True)
+        r = self.run_cli("e2e16fp", "critique", WIN, env={
+            "FAKE_VERDICT": MUTANTS, "FAKE_TERMS": "variant",
+            "FAKE_CRITIQUE_DIR": str(CD)})
+        self.assertEqual(r.rc, 0, r.text)
+        self.approve("e2e16fp", "07_fixes/critique.md")
+        import re
+        critique = (text / "07_fixes" / "critique.md").read_text(encoding="utf-8")
+        NP = len(re.findall(r"^P[0-9]+\|", critique, flags=re.M))
+        fixlog = "\n".join(f"P{i} - re-translated" for i in range(1, NP + 1))
+        PD = text / "polish"
+        PD.mkdir(parents=True, exist_ok=True)
+        (PD / "fix-1.txt").write_text(f"variant polished text\nFIXLOG\n{fixlog}\n",
+                                      encoding="utf-8")
+        seed_idiom_audit(text, text / "05_pass2" / f"{WIN}.md")
+        r = self.run_cli("e2e16fp", "polish", WIN, env={
+            "FAKE_VERDICT": MUTANTS, "FAKE_TERMS": "variant",
+            "FAKE_POLISH_DIR": str(PD)})
+        self.assertEqual(r.rc, 0, r.text)
+        self.approve("e2e16fp", f"05_pass2/{WIN}-P.md")
+        model_txt = text / "08_shadow" / "model.txt"
+        model_txt.write_text(INDEP_SHADOW + "\n", encoding="utf-8")
+        self.h.dep_write(text / "08_shadow" / "dep.json",
+                         text / "00_source" / "source.txt",
+                         text / "02_brief" / "brief.md",
+                         text / "03_glossary" / "binding.md",
+                         self.h.sandbox / "prompts" / "shadow.md",
+                         model_txt,
+                         text / "08_shadow" / "independent.md")
+        (text / "09_final").mkdir(parents=True, exist_ok=True)
+        # First publish: there is NO pre-existing target.md, so publish must not
+        # keep or claim a predecessor.
+        r = self.run_cli("e2e16fp", "publish", WIN, env={
+            "PRODUCERS": "", "FAKE_VERDICT": MUTANTS, "FAKE_TERMS": "variant",
+            "FAKE_READER_QUESTIONS": "RQ1|Q: what colour?|MUST SAY: red|KEY: red",
+            "FAKE_READER_ANSWERS": "RQ1|ANSWER: red|BASIS: red",
+            "READ_REGEN": "1"})
+        self.assertEqual(r.rc, 0, r.text)
+        self.assertTrue((text / "05_pass2" / f"{WIN}-P.md").is_file())
+        self.assertIn("variant polished text",
+                      (text / "09_final" / "target.md").read_text(encoding="utf-8"))
+        # The first-publish invariants: no predecessor backup, no false claim.
+        self.assertFalse((text / "09_final" / "target-unpolished.md").is_file(),
+                         "first publish kept an unpolished predecessor")
+        self.assertFalse((text / "09_final" / "target-prev.md").is_file(),
+                         "first publish kept a previous target")
+        audit = (text / "09_final" / "audit.md").read_text(encoding="utf-8")
+        self.assertNotIn("unpolished winner kept", audit,
+                         "first publish claimed a predecessor it never kept")
+        self.assertIn("reader probe GATE passed", audit)
+        self.assertIn("shadow consensus GATE passed", audit)
+
     # 68 -- model-failure injection: a phase aborts, no artifact --------------
 
     def test_68_model_failure_injection(self):
