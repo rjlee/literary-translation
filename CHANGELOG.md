@@ -7,6 +7,61 @@ derived from [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **`doctor` reports a stale stamp instead of crashing on it.** The stamp's
+  self-check compares every path recorded in the stamp against the live file.
+  When that check failed, the diagnostic that prints the failure details
+  referenced the caller's path list, which was only computed when the self-check
+  passed — so the details branch reached an unbound variable and `doctor` died
+  with `UnboundLocalError`, never printing the rest of the audit. A changed
+  brief is the common trigger (the stamp records the brief's hash, and editing
+  the brief changes it). The path list is now computed before the branch (it is
+  a pure path filter, no side effects), so the STALE line and its `changed:` /
+  `unstamped:` details print as intended.
+
+- **A no-gloss MARK decision waives its reader obligation.** A MARK row keeps a
+  French word and carries an INFER: what the reader must still understand, fed to
+  the reader probe as a comprehension question. But the decision column is the
+  brief's ruling: when it says "no gloss" (or "no fair gloss", "no craft gloss"),
+  the brief has forbidden the text conveying the term, so the INFER is an
+  obligation the brief has waived. The obligations generator now drops such rows,
+  so no unanswerable question is ever drafted. An earlier run kept "les houris du
+  ciel de Mahomet" un-glossed by ruling, yet the probe was asked what houris are;
+  the source never says and the ruling forbids a gloss, so the only honest answer
+  was NOT TOLD and the reader gate failed publish.
+
+- **A corrected inflection no longer reads as an unfixed span.** `_span_present`
+  matched the quoted span as a plain substring, so an idiom fix that changed
+  only an inflection was called still present: the audit's finding was
+  `"cinched their waist"`, the fixer followed its direction and wrote
+  `"cinched their waists"`, and the gate answered `IDIOM05: P16 still quotes a
+  span present in the polished text`, failing a run the fixer had fixed
+  correctly. It now matches whole words, as the idiom gate's own span check
+  already did. This also applies where the same helper drops a carried entry
+  that has already been applied, so a carried entry whose fix changed the
+  inflection is no longer kept as live.
+
+- **A keep-pin can be covered by its disposition.** `rulings-check` demanded a
+  QG question cite every brief decision, but a brief ruling that keeps a
+  rendering is enforced by the idiom gate, not by a question: the audit spans
+  "that crowned them" and "showed themselves indolent rather than fiery" are
+  pinned keeps, so no QG was written for them and the phase could never pass
+  coverage for any run with such a pin. `rulings-check --idiom-dispositions`
+  now accepts a `RULED|Rn` row as the check for that class, and the post-audit
+  passes (`check`, `doctor`, `pick`, `rulings`) pass it when the file exists.
+  A pin whose span has disappeared, or a pin the audit did not rule on, still
+  fails.
+
+- **A brief pin now removes a conflicting polish entry.** The disposition
+  resolver already let an approved brief ruling outrank a critique entry, but
+  `drop-critique` only dropped conflicts with a QG pin. A live reopen hit the
+  gap: the idiom audit called « qui les couronnait » a calque, polish followed
+  it, the independent change review said the plain verb lost the image (3/3),
+  and the brief then pinned "that crowned them"; the entry survived the drop
+  pass and would have removed the pinned span. `drop-critique --brief` now
+  applies the same conflict test to the brief's numbered pins, and the critique
+  phase always passes the brief. Tests cover the drop, a forbidden form (not a
+  pin), and a pin the candidate no longer carries.
+
 - **A carried polish list no longer starves the fresh critique entries.** On a
   reopen, `merge-critique` seeds the previously approved list first and then
   applied `--cap` to the whole union. With nine live carried entries, only

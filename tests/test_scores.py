@@ -2992,6 +2992,63 @@ class TestCheckCritique(unittest.TestCase):
         r = run_scores("check-critique", p, cand, "--questions", q)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
+    def test_drop_critique_removes_an_entry_that_removes_a_brief_pin_and_renumbers(self):
+        # A brief ruling is as authoritative as a QG. The audit called the
+        # crowning image a calque, but the change review said the plain verb
+        # loses it; the brief pins the image, so the conflicting entry must go
+        # before polish sees it.
+        cand = tmpfile(self.d, "cand-briefpin.md",
+                       "The faint vapour that crowned them came from the coals. "
+                       "The old miller ate.")
+        q = tmpfile(self.d, "q-briefpin.md", "")
+        brief = tmpfile(self.d, "brief-briefpin.md",
+                        '- [R32] Keep "that crowned them" for the coals.\n')
+        p = tmpfile(self.d, "crit-briefpin.md",
+                    'P1|UNIDIOMATIC COLLOCATION|"that crowned them" vs '
+                    '\u00ab qui les couronnait \u00bb - x\n'
+                    'P2|FLAT IDIOM|"the old miller" vs \u00ab le vieux \u00bb - y\n')
+        r = run_scores("drop-critique", p, "--questions", q, "--brief", brief,
+                       "--candidate", cand)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("dropped P1", r.stdout)
+        self.assertIn("R32", r.stdout)
+        body = open(p, encoding="utf-8").read()
+        self.assertNotIn("crowned", body)
+        self.assertIn('P1|FLAT IDIOM|"the old miller"', body)
+
+    def test_drop_critique_keeps_an_entry_when_the_brief_quote_is_forbidden(self):
+        # "Never use X; write Y" forbids X. Only the positive rendering is a pin.
+        cand = tmpfile(self.d, "cand-briefneg.md",
+                       "The faint vapour that crowned them came from the coals.")
+        q = tmpfile(self.d, "q-briefneg.md", "")
+        brief = tmpfile(self.d, "brief-briefneg.md",
+                        '- [R1] Never use "that crowned them"; write "a vapour above them".\n')
+        p = tmpfile(self.d, "crit-briefneg.md",
+                    'P1|LITERAL TRAP|"that crowned them" vs '
+                    '\u00ab qui les couronnait \u00bb - x\n')
+        r = run_scores("drop-critique", p, "--questions", q, "--brief", brief,
+                       "--candidate", cand)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("nothing to drop", r.stdout)
+        self.assertIn("crowned", open(p, encoding="utf-8").read())
+
+    def test_drop_critique_keeps_an_entry_when_the_brief_pin_is_not_in_the_candidate(self):
+        # The pin protects a rendering the candidate still carries. Once the
+        # rendering is gone, an entry about that span is not a conflict.
+        cand = tmpfile(self.d, "cand-briefgone.md",
+                       "The faint vapour that hung above them came from the coals.")
+        q = tmpfile(self.d, "q-briefgone.md", "")
+        brief = tmpfile(self.d, "brief-briefgone.md",
+                        '- [R32] Keep "that crowned them" for the coals.\n')
+        p = tmpfile(self.d, "crit-briefgone.md",
+                    'P1|LITERAL TRAP|"that hung above them" vs '
+                    '\u00ab qui les couronnait \u00bb - x\n')
+        r = run_scores("drop-critique", p, "--questions", q, "--brief", brief,
+                       "--candidate", cand)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("nothing to drop", r.stdout)
+        self.assertIn("hung above", open(p, encoding="utf-8").read())
+
     def test_drop_critique_removes_the_conflict_and_renumbers(self):
         cand = tmpfile(self.d, "cand-drop.md",
                        "Ivan Ogareff, versed in Tartar customs, understood the old miller.")

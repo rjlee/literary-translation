@@ -342,12 +342,15 @@ def critique(ctx, args):
             _stderr("critique: report items without a disposition - re-run critique for fresh samples, or add the missing RR<<n>> lines to 07_fixes/report-dispositions.md and re-run")
             raise SystemExit(1)
         print(f"report dispositions in {disp}")
-    # Shape check on the merged list (warns only). A QG pin outranks an editorial
-    # entry, so drop conflicts first (recording each drop) instead of presenting a
-    # list that polish cannot apply without breaking an approved question.
+    # Shape check on the merged list (warns only). A QG or brief pin outranks an
+    # editorial entry, so drop conflicts first (recording each drop) instead of
+    # presenting a list that polish cannot apply without breaking an approved pin.
     qg_args = []
     if qfile.is_file():
-        checks.run_scores("drop-critique", [str(critique_md), "--questions", str(qfile), "--candidate", str(cand)])
+        drop_args = [str(critique_md), "--questions", str(qfile), "--candidate", str(cand)]
+        if brief.is_file():
+            drop_args += ["--brief", str(brief)]
+        checks.run_scores("drop-critique", drop_args)
         qg_args = ["--questions", str(qfile)]
     # The idiom audit is a separate reader's findings. Every finding that is not
     # ruled by an approved pin must become a real polish entry, appended by

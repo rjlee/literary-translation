@@ -23,9 +23,9 @@ Subcommands:
                  assert consecutive P1..Pn (<=10), a known CATEGORY, each quoted English
                  span present in the candidate and each entry cites the French; non-zero
                  on fault; [--questions Q] also refuses an entry that removes a QG pin
-  drop-critique  <critique> --questions Q [--candidate C]
-                 remove polish entries that would remove a QG-pinned rendering and
-                 renumber the survivors; prints every drop with its Q number
+  drop-critique  <critique> --questions Q [--brief B] [--candidate C]
+                 remove polish entries that would remove a pinned rendering and
+                 renumber the survivors; prints every drop with its Q or R number
   typeset        <in> [<out>] [--indent N] [--check]
                  deterministic presentation pass: curly quotes, no blank-line runs, one
                  final newline, paragraph-convention indent; idempotent, no model
@@ -4963,20 +4963,35 @@ def qg_pinned_literals(questions_text):
     return pins
 
 
-def critique_qg_conflicts(entry, pins, candidate_norm):
+def critique_pin_conflicts(entry, pins, candidate_norm):
     """Pins a polish entry would remove: the entry's English quote contains a
-    QG-pinned literal that is present in the candidate (so the question is
-    currently testing that wording)."""
+    pinned literal that is present in the candidate.
+
+    ``pins`` is a list of ``(label, literal)`` pairs, where the label names the
+    authority (``Q22`` for an approved question, ``R32`` for a brief ruling).
+    The same test serves both: a pin only conflicts when the candidate still
+    carries the wording the pin protects, so an entry that quotes a pin only to
+    repair an already-changed span is not blocked.
+    """
     q = re.search(r'["\u201c\u201d]([^"\u201c\u201d]+)["\u201c\u201d]', entry)
     if not q:
         return []
     quoted = _norm_quote(q.group(1))
     out = []
-    for qn, lit in pins:
+    for label, lit in pins:
         ln = _norm_quote(lit)
         if len(ln) >= 3 and ln in quoted and ln in candidate_norm:
-            out.append((qn, lit))
+            out.append((label, lit))
     return out
+
+
+def critique_qg_conflicts(entry, pins, candidate_norm):
+    """The QG-only form of :func:`critique_pin_conflicts`.
+
+    Kept as its own name because ``check-critique`` reports the Q number it
+    returns and the QG scan has its own, older contract."""
+    return critique_pin_conflicts(entry, [(qn, lit) for qn, lit in pins],
+                                  candidate_norm)
 
 
 def _cat_key(c):
@@ -5064,19 +5079,22 @@ def cmd_check_critique(argv):
 
 
 def cmd_drop_critique(argv):
-    """drop-critique <critique> --questions Q [--candidate C]
+    """drop-critique <critique> --questions Q [--brief B] [--candidate C]
 
-    Remove polish entries that would remove a QG-pinned rendering, then renumber.
-    The question set is approved before the critique and outranks an editorial
-    suggestion; dropping the entry (rather than letting polish apply it and turn a
-    passing QG contested) keeps the fix list executable. Prints each drop with the
-    Q number, so the union's provenance is not silently changed."""
+    Remove polish entries that would remove a pinned rendering, then renumber.
+    An approved question set and an approved brief both outrank an editorial
+    suggestion; dropping the entry (rather than letting polish apply it and
+    break the pin) keeps the fix list executable. Prints each drop with the Q
+    or R number, so the union's provenance is not silently changed."""
     ap = argparse.ArgumentParser(prog="scores.py drop-critique")
     ap.add_argument("critique")
     ap.add_argument("--questions", required=True)
+    ap.add_argument("--brief")
     ap.add_argument("--candidate")
     a = ap.parse_args(argv)
-    pins = qg_pinned_literals(read(a.questions))
+    pins = [(f"Q{qn:02d}", lit) for qn, lit in qg_pinned_literals(read(a.questions))]
+    if a.brief:
+        pins += [(f"R{rid}", lit) for rid, lit in _idiom_pin_lines(a.brief)]
     cand = _norm_quote(read(a.candidate)) if a.candidate else ""
     lines = read(a.critique).splitlines()
     out, dropped = [], []
@@ -5087,10 +5105,10 @@ def cmd_drop_critique(argv):
             out.append(line)
             continue
         n += 1
-        conflicts = critique_qg_conflicts(line, pins, cand) if pins else []
+        conflicts = critique_pin_conflicts(line, pins, cand) if pins else []
         if conflicts:
-            qn, lit = conflicts[0]
-            dropped.append((n, qn, lit))
+            label, lit = conflicts[0]
+            dropped.append((n, label, lit))
             continue
         entries += 1
         out.append(re.sub(r"^P\d+", f"P{entries}", line))
@@ -5099,8 +5117,8 @@ def cmd_drop_critique(argv):
         return
     with open(a.critique, "w", encoding="utf-8") as f:
         f.write("\n".join(out) + ("\n" if out else ""))
-    for pn, qn, lit in dropped:
-        print(f"drop-critique: dropped P{pn} (conflicts with Q{qn:02d} {lit!r})")
+    for pn, label, lit in dropped:
+        print(f"drop-critique: dropped P{pn} (conflicts with {label} {lit!r})")
     print(f"drop-critique: kept {n - len(dropped)} of {n} entries")
 
 
