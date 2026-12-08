@@ -501,6 +501,9 @@ def qlist(ctx, args):
         rc_args += ["--inventions", str(inventions)]
     pl = t / "06_qa" / "rulings-publish.md"
     pl_args = ["--publish-list", str(pl)] if pl.is_file() else []
+    idiom_disp = t / "07_fixes" / "idiom" / "dispositions.md"
+    if idiom_disp.is_file():
+        rc_args += ["--idiom-dispositions", str(idiom_disp)]
     _capture_both_to_file("rulings-check",
                           [str(brief), str(qfile)] + pl_args + rc_args,
                           str(gaps))
@@ -548,6 +551,9 @@ def rulings(ctx, args):
     gaps = t / "06_qa" / "rulings-uncited.md"
     pl = t / "06_qa" / "rulings-publish.md"
     pl_args = ["--publish-list", str(pl)] if pl.is_file() else []
+    idiom_disp = t / "07_fixes" / "idiom" / "dispositions.md"
+    if idiom_disp.is_file():
+        rc_args += ["--idiom-dispositions", str(idiom_disp)]
     _capture_both_to_file("rulings-check",
                           [str(brief), str(qfile)] + rc_args + pl_args,
                           str(gaps))

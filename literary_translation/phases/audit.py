@@ -515,6 +515,12 @@ def check(ctx, args):
             rcargs += ["--inventions", str(inventions)]
         if rulings_publish.is_file():
             rcargs += ["--publish-list", str(rulings_publish)]
+        # A keep-pin ruling has no question to answer: its check is the idiom
+        # gate, which reads the audit's RULED|Rn disposition. Passing the
+        # evidence keeps coverage honest instead of asking for a waiver.
+        idiom_disp = t / "07_fixes" / "idiom" / "dispositions.md"
+        if idiom_disp.is_file():
+            rcargs += ["--idiom-dispositions", str(idiom_disp)]
         if checks.run_scores("rulings-check", [str(brief), str(qfile), *rcargs]) != 0:
             fail("rulings-check: uncited brief decisions (see output above)")
         else:
@@ -825,6 +831,9 @@ def sweep(ctx, args):
         inv = t / "03_glossary" / "inventions.md"
         if inv.is_file():
             rargs += ["--inventions", str(inv)]
+        idiom_disp = t / "07_fixes" / "idiom" / "dispositions.md"
+        if idiom_disp.is_file():
+            rargs += ["--idiom-dispositions", str(idiom_disp)]
         run_check("every brief decision has a check", "rulings-check", [str(brief), str(qfile)] + rargs)
     else:
         print("  [--]   no question set yet")

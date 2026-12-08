@@ -809,6 +809,31 @@ class TestRulings(unittest.TestCase):
         b = self.brief("- [R1] present tense, waived: style only, no check possible")
         self.assertEqual(scores.uncovered_rulings(b, "Q01|QG|none"), [])
 
+    def test_keep_pin_ruled_by_the_idiom_audit_is_not_a_gap(self):
+        # A keep-pin can have no question: its check is the idiom gate, which
+        # refuses a polished text whose pinned span has gone. The audit's
+        # RULED|Rn disposition is the citation.
+        b = self.brief('- [R1] Keep "that crowned them" for the coals.')
+        disp = tmpfile(self.d, "disp.md", "IDIOM03|RULED|R1\n")
+        self.assertEqual(scores.uncovered_rulings(
+            b, "Q01|QG|unrelated", idiom_dispositions=disp), [])
+        gap = scores.uncovered_rulings(b, "Q01|QG|other (R9)")
+        self.assertEqual([r for r, _l in gap], [1])
+
+    def test_a_ruled_disposition_does_not_cover_a_different_ruling(self):
+        b = self.brief('- [R1] one decision', '- [R2] another decision')
+        disp = tmpfile(self.d, "disp2.md", "IDIOM01|RULED|R2\n")
+        self.assertEqual([r for r, _l in scores.uncovered_rulings(
+            b, "Q01|QG|none", idiom_dispositions=disp)], [1])
+
+    def test_ruling_outside_the_idiom_gate_cannot_be_covered_by_a_disposition(self):
+        # Only a keep-pin's span is enforced at publish; a FREE finding's
+        # disposition says nothing about a ruling the idiom gate never reads.
+        b = self.brief('- [R1] Keep "that crowned them" for the coals.')
+        disp = tmpfile(self.d, "disp3.md", "IDIOM03|FIXED|P5\n")
+        self.assertEqual([r for r, _l in scores.uncovered_rulings(
+            b, "Q01|QG|none", idiom_dispositions=disp)], [1])
+
     def test_tagging_is_idempotent_and_numbered(self):
         b = self.brief("- first decision of the brief", "- second decision of the brief")
         self.assertEqual(run_scores("rulings-tag", b).returncode, 0)

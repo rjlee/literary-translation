@@ -395,6 +395,9 @@ def rank(ctx, args):
     rulings_publish = t / "06_qa" / "rulings-publish.md"
     if rulings_publish.is_file():
         rcargs2 += ["--publish-list", str(rulings_publish)]
+    idiom_disp = t / "07_fixes" / "idiom" / "dispositions.md"
+    if idiom_disp.is_file():
+        rcargs2 += ["--idiom-dispositions", str(idiom_disp)]
     if checks.run_scores("rulings-check", [str(brief), str(qfile), *rcargs2]) != 0:
         print("rank refused: uncited brief decisions (see rulings-check output)", file=sys.stderr)
         print("  generate a question for each (qlist), or mark the line 'waived: <reason>'", file=sys.stderr)

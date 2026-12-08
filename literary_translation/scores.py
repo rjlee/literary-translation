@@ -2883,19 +2883,42 @@ def unquoted_rulings(brief, questions_text, pins_text="", publish_ids=()):
     return out
 
 
-def uncovered_rulings(brief, questions_text, pins_text="", publish_ids=()):
+def uncovered_rulings(brief, questions_text, pins_text="", publish_ids=(),
+                      idiom_dispositions=""):
     """Rulings that no check cites.
 
     Coverage is explicit. A question that enforces a ruling must say so: "(R12)".
     Token overlap was tried first and it lied: the hangar ruling looked covered
     because the word "Curt" appears in Q17, which is about a different ruling.
     Entities are shared across rulings, so no keyword heuristic can tell them apart.
+
+    A keep-pin is covered by evidence rather than by a question: a ruling the
+    idiom audit disposed as RULED|Rn is enforced at publish by ``idiom-gate``,
+    which refuses a polished text whose pinned span has gone. Requiring a
+    question too would ask a judge to test "this wording stays" against a
+    version of the text that has not been written yet.
     """
     skip = {str(x) for x in publish_ids}
-    uncited = {rid for rid, _l, w in ruling_ids(brief) if not w} - cited_rulings(questions_text)
+    ruled = idiom_ruled_ids(idiom_dispositions)
+    uncited = ({rid for rid, _l, w in ruling_ids(brief) if not w}
+               - cited_rulings(questions_text) - ruled)
     return [(rid, line) for rid, line, w in ruling_ids(brief)
             if rid in uncited and not w and str(rid) not in skip
             and not mechanically_covered(line, pins_text)]
+
+
+def idiom_ruled_ids(dispositions):
+    """Ruling ids a dispositions file records as RULED, e.g. {32} for RULED|R32."""
+    out = set()
+    if not dispositions:
+        return out
+    rows, _errs = parse_idiom_dispositions(dispositions)
+    for _n, status, target in rows:
+        if status == "RULED":
+            m = re.fullmatch(r"R(\d+)", target or "")
+            if m:
+                out.add(int(m.group(1)))
+    return out
 
 
 def cmd_gate_status(argv):
@@ -4095,13 +4118,17 @@ def cmd_rulings_check(argv):
     ap.add_argument("--terms")
     ap.add_argument("--publish-list")
     ap.add_argument("--inventions")
+    ap.add_argument("--idiom-dispositions",
+                    help="the audit's dispositions file: a RULED|Rn row is the "
+                         "check for a keep-pin ruling (idiom-gate enforces it)")
     a = ap.parse_args(argv)
     pins = ""
     for p in (a.binding, a.terms, a.inventions):
         if p and os.path.exists(p):
             pins += read(p) + "\n"
     gap = uncovered_rulings(a.brief, read(a.questions), pins,
-                            publish_scoped(getattr(a, "publish_list", None)))
+                            publish_scoped(getattr(a, "publish_list", None)),
+                            a.idiom_dispositions or "")
     errs = []
     if gap:
         errs.append("brief decisions no question cites:")
