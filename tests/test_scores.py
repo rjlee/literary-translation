@@ -1184,6 +1184,30 @@ class TestMarkInfer(unittest.TestCase):
         self.assertIn("a: INFER: the narrator holds a rank", r.stdout)
         self.assertNotIn("b:", r.stdout)
 
+    def test_no_gloss_decision_is_detected(self):
+        # The brief's own wording decides, including the qualified forms ("no
+        # fair gloss", "no craft gloss") a MARK table actually uses.
+        self.assertTrue(scores.mark_row_waives_gloss(
+            "Italicise houris; keep Mahomet; no gloss"))
+        self.assertTrue(scores.mark_row_waives_gloss("Keep gypsies; no fair gloss"))
+        self.assertTrue(scores.mark_row_waives_gloss("Keep Karschi; no craft gloss"))
+        self.assertFalse(scores.mark_row_waives_gloss(
+            "Italicise doutare; source apposition carries it"))
+        self.assertFalse(scores.mark_row_waives_gloss(""))
+
+    def test_obligations_waive_a_no_gloss_row(self):
+        # A MARK row whose decision says "no gloss" has waived its INFER: the
+        # brief forbids the text conveying it, so no reader question may demand
+        # it. The houris of Mahomet's heaven were once asked of the probe and
+        # could only be answered NOT TOLD.
+        b = tmpfile(self.d, "b5.md",
+                    "| houris | MARK | italicise houris; no gloss | companions of the blessed |\n"
+                    "| doutare | MARK | italicise; apposition carries it | a lute |\n")
+        r = run_scores("reader-obligations", b)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotIn("houris", r.stdout)
+        self.assertIn("doutare: a lute", r.stdout)
+
 
 class TestUntaggedPinnedLiterals(unittest.TestCase):
     """A quoted English rendering stated in prose is a rule no question can cite.

@@ -2703,6 +2703,20 @@ def mark_rows_without_infer(brief):
     return bad
 
 
+# A MARK decision that explicitly declines a gloss ("no gloss", "no fair gloss",
+# "no craft gloss") is the brief's ruling that the translation will not convey the
+# term. An INFER on such a row is an obligation the brief has waived: the reader
+# cannot be asked for a fact the decision forbids the text to tell. Earlier runs
+# drafted an unanswerable probe question for exactly this shape - "les houris du
+# ciel de Mahomet", kept un-glossed by ruling, yet demanded of the reader.
+NO_GLOSS_RE = re.compile(r"\bno\s+(?:\w+\s+)?gloss\b", re.I)
+
+
+def mark_row_waives_gloss(note):
+    """True when a MARK decision explicitly declines a gloss."""
+    return bool(NO_GLOSS_RE.search(note or ""))
+
+
 # Single quotes must not be elision apostrophes: "l'U.S. Air-Forces" is not a
 # quotation, and reading it as one reported the French source as a pinned
 # English rendering.
@@ -3217,13 +3231,16 @@ def cmd_reader_obligations(argv):
     The reader probe asks what a monolingual reader understood. A MARK decision
     (a French word kept in the English) creates a specific thing the reader must
     still get, and this is where that becomes an input to the probe rather than
-    an unenforced note in a table.
+    an unenforced note in a table. A MARK decision that explicitly declines a
+    gloss ("no gloss") waives the obligation: the brief has forbidden the text
+    from conveying it, so no question may demand it.
     """
     ap = argparse.ArgumentParser(prog="scores.py reader-obligations")
     ap.add_argument("brief")
     a = ap.parse_args(argv)
-    rows = [(src, infer) for src, _note, infer in mark_rows(a.brief)
-            if infer and infer not in ("-", "\u2014")]
+    rows = [(src, infer) for src, note, infer in mark_rows(a.brief)
+            if infer and infer not in ("-", "\u2014")
+            and not mark_row_waives_gloss(note)]
     if not rows:
         return 0
     print("# Reader obligations from MARK decisions")
