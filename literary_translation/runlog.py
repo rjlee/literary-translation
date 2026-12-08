@@ -38,13 +38,16 @@ def calls_for_text(root, textslug, run_dir=None):
     """Calls and cost attributable to one text. A row matches when its outfile
     carries the /<textslug>/ segment (the normal texts/<slug>/ flow) or, when
     run_dir is given, when it resolves under that run dir — the --out flow
-    records the outfile verbatim and may live outside texts/<slug>/."""
+    records the outfile verbatim and may live outside texts/<slug>/.
+
+    Matching is separator-agnostic so Windows backslash rows work too: the
+    slug is matched on the resolved path's components, not a forward-slash
+    substring, and the run-dir test uses is_relative_to, not a string
+    prefix."""
     log = Path(root) / "RUNLOG.tsv"
     if not log.is_file():
         return 0, 0.0
-    run_prefix = None
-    if run_dir is not None:
-        run_prefix = str(Path(run_dir).resolve()) + "/"
+    rd = Path(run_dir).resolve() if run_dir is not None else None
     n = 0
     c = 0.0
     for line in log.read_text(encoding="utf-8").splitlines():
@@ -52,12 +55,13 @@ def calls_for_text(root, textslug, run_dir=None):
         if len(cols) < 6:
             continue
         outfile = cols[3]
-        matched = f"/{textslug}/" in outfile
-        if not matched and run_prefix:
-            p = Path(outfile)
-            if not p.is_absolute():
-                p = Path(root) / p
-            matched = str(p.resolve()).startswith(run_prefix)
+        p = Path(outfile)
+        if not p.is_absolute():
+            p = Path(root) / p
+        p = p.resolve()
+        matched = textslug in p.parts
+        if not matched and rd is not None:
+            matched = p.is_relative_to(rd)
         if matched:
             n += 1
             try:
