@@ -219,6 +219,18 @@ derived from [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Term rendering consistency is an advisory check on the decision sheet.**
+  Term checking was presence-based: a pinned term could be rendered three
+  different ways and every occurrence would pass. `term_consistency` now flags
+  terms rendered two or more distinct ways, reusing the existing inflection
+  handling (`_term_variants`) and the markup/case folding: legitimate
+  inflections fold to the pinned form, any other whole word sharing the term's
+  stem is a distinct rendering. Multi-word phrases match on the head (last)
+  word's stem, so determiner variation ("la" vs "les") is not detected
+  (documented limitation). The flag is advisory, like `suspect_terms`: it shows
+  as `(+N divergent)` in the gate table's terms column plus a consistency table
+  (term → renderings seen → count) in the sheet, and never fails a gate.
+
 - **A calibrated idiom gate, so a stiff or calque rendering cannot reach
   publish.** The pipeline had no machine check for the defect a bilingual
   reader notices first: English that is grammatical, faithful and unidiomatic

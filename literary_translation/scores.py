@@ -942,6 +942,69 @@ def _term_variants(term):
     return [v for v in out if v and v != term]
 
 
+def _term_stem(term):
+    """The inflection-free stem a term's renderings are built from.
+
+    Mirrors _term_variants: the stem is what the singular/plural inflections
+    are built from, so any whole word sharing this stem is a candidate
+    rendering of the term.
+    """
+    if len(term) > 3 and term.endswith("es"):
+        return term[:-2]
+    if len(term) > 3 and term.endswith("s"):
+        return term[:-1]
+    return term
+
+
+def term_consistency(text, terms):
+    """Flag terms rendered two or more distinct ways (inflection-aware).
+
+    Returns [(term, [(rendering, count), ...]), ...] for terms whose
+    occurrences include two or more distinct renderings, each list sorted
+    by count (desc) then rendering. Every whole-word occurrence of a term
+    or its legitimate inflections (_term_variants) folds to the pinned
+    term; any other whole word sharing the term's stem is a distinct
+    rendering. Markup and case are folded by _norm_term_text, so
+    presentation differences are not renderings. Advisory only - this
+    never fails a gate.
+
+    Multi-word phrases are matched by their head (last) word's stem;
+    determiner variation (e.g. "la" vs "les") is not detected.
+    """
+    norm_text = _norm_term_text(text)
+    out = []
+    for term in terms:
+        nterm = _norm_term_text(term)
+        if not nterm:
+            continue
+        variants = {_norm_term_text(v) for v in [term] + _term_variants(term)}
+        counts = {}
+        if " " in nterm:
+            # Multi-word phrase: the head (last) word carries the inflection.
+            # Match the phrase with an inflected head; legitimate variants
+            # fold to the pinned form, anything else sharing the head stem is
+            # a distinct rendering.
+            words = nterm.split()
+            head = _term_stem(words[-1])
+            pat = (r"\b" + r" ".join(re.escape(w) for w in words[:-1])
+                   + " " + re.escape(head) + r"[\w']*")
+            for m in re.finditer(pat, norm_text):
+                hit = m.group(0)
+                key = nterm if hit in variants else hit
+                counts[key] = counts.get(key, 0) + 1
+        else:
+            stem = _term_stem(nterm)
+            if len(stem) >= 2:
+                for m in re.finditer(r"\b" + re.escape(stem) + r"[\w']*", norm_text):
+                    hit = m.group(0)
+                    key = nterm if hit in variants else hit
+                    counts[key] = counts.get(key, 0) + 1
+        if len(counts) > 1:
+            ranked = sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))
+            out.append((term, ranked))
+    return out
+
+
 def suspect_terms(texts, terms, protected=()):
     """Terms absent from every non-baseline candidate.
 
@@ -1431,6 +1494,20 @@ def write_sheet(path, questions, rows, ranking, stats, conv, winner, reason, sho
                 for judge, verdict, why in votes:
                     arrow = " →" if judge in r.get("flips", {}).get(n, set()) else ""
                     L.append(f"- {r['alias']} {label} {judge}{arrow}: {verdict} - {why}")
+        L.append("")
+    cons = [(r["alias"], term, renderings) for r in rows
+            for term, renderings in r.get("consistency", [])]
+    if cons:
+        L.append("## Term consistency (advisory)\n")
+        L.append("Terms rendered two or more distinct ways (inflection-aware; markup and "
+                 "case folded; flagged `(+N divergent)` in the gate table above). "
+                 "Advisory only - not a gate failure; the term presence check is "
+                 "what fails a candidate.\n")
+        L.append("| alias | term | renderings seen | distinct |")
+        L.append("|---|---|---|---|")
+        for alias, term, renderings in cons:
+            rend = ", ".join(f"{rn} x{ct}" for rn, ct in renderings)
+            L.append(f"| {alias} | {term} | {rend} | {len(renderings)} |")
         L.append("")
     L.append("## Preference ranking (gate-PASS candidates)\n")
     if need_pairs:
@@ -6207,6 +6284,9 @@ def cmd_pick(argv):
         termstr = (f"{pres}/{tot}" if tot else "-")
         if suspect:
             termstr += f" (+{len(suspect)} suspect)"
+        consistency = term_consistency(text, active_terms)
+        if consistency:
+            termstr += f" (+{len(consistency)} divergent)"
         if tot and pres < tot:
             status = "FAIL"
         pinned = pinned_names(a.inventions) if a.inventions else []
@@ -6234,6 +6314,7 @@ def cmd_pick(argv):
                      "detail": detail, "factqa": miss, "fq_status": fq_status, "terms": termstr,
                      "names": namestr,
                      "coverage": covstr, "coverage_detail": cov,
+                     "consistency": consistency,
                      "stylo": stylometry(text, source)})
 
     clean = [r["alias"] for r in rows if r["status"] == "PASS"]

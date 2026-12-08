@@ -89,6 +89,35 @@ class TestParsers(unittest.TestCase):
         self.assertEqual(scores.term_presence("the son of *la Blanchotte*", ["the son of la Blanchotte"]), (1, 1))
         self.assertEqual(scores.term_presence("l\u2019Olympia", ["l'Olympia"]), (1, 1))
 
+    def test_term_consistency_inflection_folds(self):
+        # singular/plural of the pinned term are the same rendering
+        self.assertEqual(scores.term_consistency("the drums and the drum", ["drums"]), [])
+        # a word that shares the stem but is not an inflection is a distinct rendering
+        self.assertEqual(
+            scores.term_consistency("the drummed and the drum", ["drum"]),
+            [("drum", [("drum", 1), ("drummed", 1)])])
+        # case and markup are presentation, not renderings
+        self.assertEqual(scores.term_consistency("Drums and *drums*", ["drums"]), [])
+
+    def test_term_consistency_ranks_by_count(self):
+        self.assertEqual(
+            scores.term_consistency("drum drum drum drummed", ["drum"]),
+            [("drum", [("drum", 3), ("drummed", 1)])])
+
+    def test_term_consistency_multiword_head_matching(self):
+        # a multi-word phrase folds legitimate head inflections ...
+        self.assertEqual(
+            scores.term_consistency("la blanchotte and la blanchottes", ["la blanchotte"]), [])
+        # ... but a head that diverges past the inflections is flagged
+        self.assertEqual(
+            scores.term_consistency("le tambour and le tambourines", ["le tambour"]),
+            [("le tambour", [("le tambour", 1), ("le tambourines", 1)])])
+        # documented limitation: determiner variation is not detected
+        self.assertEqual(
+            scores.term_consistency("la blanchotte et les blanchottes", ["la blanchotte"]), [])
+        # a term the text never renders is not flagged
+        self.assertEqual(scores.term_consistency("nothing here", ["drums"]), [])
+
     def test_binding_article_names(self):
         p = tmpfile(self.d, "b.md",
                     "1. **Simon** - no article.\n"
@@ -2472,6 +2501,30 @@ class TestPickSubprocess(unittest.TestCase):
         self.assertIn("| b | PASS |", sheet)
         self.assertIn("(+1 suspect)", sheet)
         self.assertIn("`drums`", sheet)
+
+    def test_divergent_renderings_are_advisory_on_the_sheet(self):
+        # both candidates contain the pinned term, so neither fails the gate;
+        # a's "drummed" next to "drum" is a rendering disagreement, listed
+        # admissively in the sheet and never failing anyone
+        self.cand_file("a", "the drummed and the drum rumbled.\n")
+        self.cand_file("b", "the drum rumbled.\n")
+        self.gate_yes("a"); self.gate_yes("b")
+        self.unanimous("a", "b")
+        r, sheet = self.pick("a", "b", terms="drum\n")
+        self.assertIn("| a | PASS |", sheet)
+        self.assertIn("1/1 (+1 divergent)", sheet)
+        self.assertIn("## Term consistency (advisory)", sheet)
+        self.assertIn("| a | drum | drum x1, drummed x1 | 2 |", sheet)
+        self.assertNotIn("| b | drum |", sheet)
+
+    def test_consistent_renderings_produce_no_consistency_section(self):
+        self.cand_file("a", "the drum and the drums rumbled.\n")
+        self.cand_file("b", "the drum rumbled.\n")
+        self.gate_yes("a"); self.gate_yes("b")
+        self.unanimous("a", "b")
+        r, sheet = self.pick("a", "b", terms="drum\n")
+        self.assertNotIn("Term consistency", sheet)
+        self.assertNotIn("divergent", sheet)
 
     def test_pinned_loanword_stays_hard_when_a_different_word_is_used(self):
         # The counterpart: "crotales" is the glossary's required loanword, and
