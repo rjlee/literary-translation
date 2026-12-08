@@ -8,6 +8,17 @@ machine-recorded sign-offs from human ones. Deterministic gates are never
 waived: contradiction checks, calibration, gate/pick, critique, polish and
 publish's own gates all run, and any failure stops the run with the exact
 command that unblocks the pipeline.
+
+By default `run` is full-auto: it also waives the judgment stops — a contested
+polish and a pending tokens-allow list are auto-approved with a distinct
+"auto (e2e, ...)" note, a closing waiver summary reports them, and the run
+publishes at the end through publish's own gates. `--gated` restores the
+step-by-step approval path: authoring sign-offs are still auto-approved, but a
+contested polish and a pending tokens-allow list stop the run for a human
+decision, and the run hands the publish command to the operator instead of
+running it. A decision sheet that ESCALATES (no AUTO-SELECT winner) is never
+waived in either mode — the winner stays a human decision and the run stops
+with the refusal.
 """
 from __future__ import annotations
 
@@ -20,14 +31,18 @@ from ._registry import register
 
 
 def _parse_args(args):
-    publish = False
+    gated = False
+    publish_explicit = False
     no_canary = False
     winner_hint = None
     i = 0
     while i < len(args):
         a = args[i]
         if a == "--publish":
-            publish = True
+            publish_explicit = True
+            i += 1
+        elif a == "--gated":
+            gated = True
             i += 1
         elif a == "--no-canary":
             no_canary = True
@@ -42,13 +57,16 @@ def _parse_args(args):
             winner_hint = a.split("=", 1)[1]
             i += 1
         else:
-            print(f"run: unknown argument '{a}' (usage: literary-translation <slug> run [--publish] [--no-canary] [--winner <alias>])",
+            print(f"run: unknown argument '{a}' (usage: literary-translation <slug> run [--gated] [--no-canary] [--winner <alias>])",
                   file=sys.stderr)
             raise SystemExit(1)
     if winner_hint is not None and not re.fullmatch(r"[A-Za-z0-9_.-]+", winner_hint):
         print(f"run: --winner: invalid alias '{winner_hint}' (expected a candidate alias like bp-A)", file=sys.stderr)
         raise SystemExit(1)
-    return publish, no_canary, winner_hint
+    # Full-auto is the default: publish unless --gated restores the gated path.
+    # --publish stays accepted (now implicit) so existing invocations keep working.
+    publish = publish_explicit or not gated
+    return publish, gated, no_canary, winner_hint
 
 
 def _has_section(path):
@@ -133,7 +151,7 @@ def run(ctx, args):
     # after the submodules are imported, so a top-level import would be circular.
     from . import run_nested
 
-    publish, no_canary, winner_hint = _parse_args(args)
+    publish, gated, no_canary, winner_hint = _parse_args(args)
     t = ctx.t
     src = ctx.src_file()
     if src is None:
@@ -141,6 +159,13 @@ def run(ctx, args):
         raise SystemExit(1)
 
     print("[AUTO RUN] human sign-offs waived; deterministic gates still run")
+    if gated:
+        print("run: --gated - a contested polish and a pending tokens-allow list still "
+              "need a human; the run will not auto-publish")
+    else:
+        print("run: full-auto - a contested polish and a pending tokens-allow list are "
+              "waived (noted), and the run publishes at the end")
+    waivers = []
     print(f"run: {ctx.textslug}")
 
     def stop(msg, rc=1):
@@ -233,12 +258,19 @@ def run(ctx, args):
 
     # -- polish -----------------------------------------------------------------
     rc = run_nested(ctx, "polish", [winner])
-    if rc != 0:
-        if rc == 3:
-            stop(f"polish is contested for {winner} - review 05_pass2/{winner}-P.md and approve it, or run fix-gate; then publish", 3)
-        stop(f"polish failed for {winner} (rc={rc})", rc)
     rel = f"05_pass2/{winner}-P.md"
-    _auto_approve(ctx, rel)
+    if rc == 0:
+        _auto_approve(ctx, rel)
+    elif rc == 3 and not gated:
+        # Full-auto waives the contested-polish stop: the staged -P is approved
+        # with a distinct note and the run continues. publish's own gates still
+        # run, so an objectively bad -P is still refused downstream.
+        _auto_approve(ctx, rel, note="auto (e2e, contested)")
+        waivers.append(f"contested polish for {winner}")
+    elif rc == 3:
+        stop(f"polish is contested for {winner} - review 05_pass2/{winner}-P.md and approve it, or run fix-gate; then publish", 3)
+    else:
+        stop(f"polish failed for {winner} (rc={rc})", rc)
 
     # -- foreword (only a brief with a context note requires it) -----------------
     brief = t / "02_brief" / "brief.md"
@@ -262,10 +294,15 @@ def run(ctx, args):
     tokens_rel = "09_final/tokens-allow.txt"
     tokens = t / tokens_rel
     if tokens.is_file() and not approvals.is_approved(ctx, tokens_rel):
-        print(f"run: 09_final/tokens-allow.txt needs approval - review it, then run:", file=sys.stderr)
-        print(f"  literary-translation {ctx.textslug} approve {tokens_rel}", file=sys.stderr)
-        print(f"  then: {publish_cmd}", file=sys.stderr)
-        raise SystemExit(2)
+        if gated:
+            print(f"run: 09_final/tokens-allow.txt needs approval - review it, then run:", file=sys.stderr)
+            print(f"  literary-translation {ctx.textslug} approve {tokens_rel}", file=sys.stderr)
+            print(f"  then: {publish_cmd}", file=sys.stderr)
+            raise SystemExit(2)
+        # Full-auto: the allow-list is approved with the auto note and the run
+        # continues; the closing summary reports the waiver.
+        _auto_approve(ctx, tokens_rel)
+        waivers.append("tokens-allow.txt")
 
     # The cross-model shadow consensus check runs at publish; the shadow must be
     # drafted and stamped first (publish refuses an unstamped shadow).
@@ -276,4 +313,6 @@ def run(ctx, args):
     rc = run_nested(ctx, "publish", [winner])
     if rc != 0:
         stop(f"publish refused the run (see the output above) - fix the refusal, then run: {publish_cmd}", rc)
+    if waivers:
+        print("run: waivers used: " + "; ".join(waivers))
     return 0

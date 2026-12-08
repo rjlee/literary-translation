@@ -261,17 +261,20 @@ actually does, and the important parts.
 ### 4.0 Orchestrate
 
 **`run`** — the one-command, end-to-end pipeline: prep → sweep → canary → produce
-→ gate/mutate → rank → idiom-audit → critique → polish, then shadow → publish with
-`--publish`.
+→ gate/mutate → rank → idiom-audit → critique → polish, then shadow → publish.
+The default is full-auto: it publishes at the end through publish's own gates and
+waives the judgment stops — a contested polish and a pending `tokens-allow.txt`,
+each recorded with a distinct `auto (e2e, ...)` note.
 Human sign-offs are auto-approved through the real content-addressed machinery
 (`APPROVALS.tsv`, note `auto (e2e)`, lapsing on edit), while every deterministic
 gate — contradiction checks, calibration, gate/pick, critique, polish and
 publish's own gates — still runs; any failure stops the run with the exact command
-to unblock it. `tokens-allow.txt` and shadow dispositions are never auto-approved.
+to unblock it. Shadow dispositions are never auto-approved.
+`--gated` restores the approval stops (a contested polish and a pending
+tokens-allow need a human, and the run hands off the publish command).
 `--winner <alias>` asserts the winner when the decision sheet ESCALATES (honoured
 only for a gate-PASS candidate, and refused when the sheet's AUTO-SELECT names a
-different candidate). The default stops before publish and prints the publish
-command.
+different candidate).
 
 ### 4.1 Preflight
 

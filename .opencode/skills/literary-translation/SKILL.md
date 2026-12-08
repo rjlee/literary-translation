@@ -133,12 +133,15 @@ decision sheet, gate semantics and fact-QA chain are in
 
 `literary-translation <slug> run` walks the same chain — prep → sweep →
 canary → produce → gate + mutate → rank → idiom-audit → critique → polish →
-foreword, then —
-with `--publish` — the tokens-allow check → shadow → publish — auto-approving the human sign-offs through the real
+foreword, then tokens-allow check → shadow → publish — auto-approving the human
+sign-offs through the real
 content-addressed machinery (`APPROVALS.tsv`, note `auto (e2e)`, lapsing on
 edit exactly like any other approval) while every deterministic gate still runs
-and any failure stops the run. The default stops before publish and prints the
-publish command; `--publish` opts into publish's four gates;
+and any failure stops the run. The default is full-auto: it publishes at the end
+and waives the judgment stops — a contested polish and a pending
+`tokens-allow.txt`, each recorded with a distinct `auto (e2e, ...)` note.
+`--gated` restores the approval stops (those two need a human, and the run hands
+off the publish command); `--publish` stays accepted but is now the default.
 `--no-canary` skips the sharpness test; `--winner <alias>` asserts the winner
 when the decision sheet ESCALATES (honoured only for a gate-PASS candidate,
 refused when the sheet's AUTO-SELECT names a different one).
@@ -146,9 +149,7 @@ refused when the sheet's AUTO-SELECT names a different one).
 **Use it only when the user explicitly asks for the end-to-end path** — it is
 the same chain with the checkpoints machine-waived, not a substitute for
 reviewing the artefacts. On every `run`, read the run summary and the
-artefacts before publishing. `09_final/tokens-allow.txt` is never
-auto-approved: if present and unapproved, the run stops with the
-approval/publish commands. Human-reviewed sign-offs with no rule to waive
+artefacts before publishing. Human-reviewed sign-offs with no rule to waive
 (e.g. shadow dispositions) are never auto-approved either.
 
 ## Approval / checkpoint rules

@@ -4232,9 +4232,13 @@ class TestRunPhase(unittest.TestCase):
     def test_run_happy_path_through_polish(self):
         CD, PD = self._polish_fixtures()
         env = self._base_env(FAKE_CRITIQUE_DIR=str(CD), FAKE_POLISH_DIR=str(PD))
-        r = self._run("--winner", "bp-A", env=env)
+        # --gated keeps the historic behavior: the run stops before publish and
+        # hands the operator the publish command (the full-auto default publishes;
+        # see test_run_default_publishes).
+        r = self._run("--gated", "--winner", "bp-A", env=env)
         self.assertEqual(r.rc, 0, r.text)
         self.assertIn("[AUTO RUN] human sign-offs waived", r.text)
+        self.assertIn("run: --gated", r.text)
         # the run stops before publish and hands the operator the publish command
         self.assertIn("next: literary-translation run-t publish bp-A", r.text)
         # the winner was adopted and the polished text staged
@@ -4286,6 +4290,94 @@ class TestRunPhase(unittest.TestCase):
         for rel in ("07_fixes/critique.md", "05_pass2/bp-A-P.md"):
             self.assertIn(rel, rows)
 
+    def test_run_default_publishes(self):
+        # The default is full-auto: no --publish needed, the run publishes at the
+        # end through publish's own gates.
+        CD, PD = self._polish_fixtures()
+        env = self._base_env(
+            FAKE_CRITIQUE_DIR=str(CD), FAKE_POLISH_DIR=str(PD),
+            FAKE_READER_QUESTIONS="RQ1|Q: what colour?|MUST SAY: red|KEY: red",
+            FAKE_READER_ANSWERS="RQ1|ANSWER: red|BASIS: red",
+            READ_REGEN="1")
+        r = self._run("--winner", "bp-A", env=env)
+        self.assertEqual(r.rc, 0, r.text)
+        self.assertIn("run: full-auto", r.text)
+        self.assertIn("published polished bp-A", r.text)
+        self.assertIn("variant polished text",
+                      (self.tx / "09_final" / "target.md").read_text(encoding="utf-8"))
+
+    def test_run_gated_publish_stops_at_tokens_allow(self):
+        # --gated --publish: a pending tokens-allow.txt stops the run for a human
+        # (rc=2) — the historic `run --publish` behavior.
+        CD, PD = self._polish_fixtures()
+        allow = self.tx / "09_final" / "tokens-allow.txt"
+        allow.parent.mkdir(parents=True, exist_ok=True)
+        allow.write_text("variant\n", encoding="utf-8")
+        env = self._base_env(FAKE_CRITIQUE_DIR=str(CD), FAKE_POLISH_DIR=str(PD))
+        r = self._run("--gated", "--publish", "--winner", "bp-A", env=env)
+        self.assertEqual(r.rc, 2, r.text)
+        self.assertIn("tokens-allow.txt needs approval", r.text)
+        self.assertFalse((self.tx / "09_final" / "target.md").exists())
+
+    def test_run_full_auto_waives_tokens_allow(self):
+        # Full-auto: a pending tokens-allow.txt is auto-approved (with the auto
+        # note) and the run publishes anyway; the waiver is reported.
+        CD, PD = self._polish_fixtures()
+        allow = self.tx / "09_final" / "tokens-allow.txt"
+        allow.parent.mkdir(parents=True, exist_ok=True)
+        allow.write_text("variant\n", encoding="utf-8")
+        env = self._base_env(
+            FAKE_CRITIQUE_DIR=str(CD), FAKE_POLISH_DIR=str(PD),
+            FAKE_READER_QUESTIONS="RQ1|Q: what colour?|MUST SAY: red|KEY: red",
+            FAKE_READER_ANSWERS="RQ1|ANSWER: red|BASIS: red",
+            READ_REGEN="1")
+        r = self._run("--winner", "bp-A", env=env)
+        self.assertEqual(r.rc, 0, r.text)
+        self.assertIn("waivers used: tokens-allow.txt", r.text)
+        self.assertIn("published polished bp-A", r.text)
+        self.assertIn("09_final/tokens-allow.txt", self._auto_approvals())
+
+    def test_run_full_auto_waives_contested_polish(self):
+        # Full-auto waives the contested-polish stop: the staged -P is approved
+        # with the distinct "auto (e2e, contested)" note, the waiver is reported
+        # in the closing summary, and the run publishes through publish's own
+        # gates (which adopt the contested regression on the recorded approval).
+        CD, PD = self._polish_fixtures()
+        env = self._base_env(
+            FAKE_CRITIQUE_DIR=str(CD), FAKE_POLISH_DIR=str(PD),
+            FAKE_JUDGE_CONTESTED_PATH="05_pass2/bp-A-P.md",
+            FAKE_READER_QUESTIONS="RQ1|Q: what colour?|MUST SAY: red|KEY: red",
+            FAKE_READER_ANSWERS="RQ1|ANSWER: red|BASIS: red",
+            READ_REGEN="1")
+        r = self._run("--winner", "bp-A", env=env)
+        self.assertEqual(r.rc, 0, r.text)
+        self.assertIn("waivers used: contested polish for bp-A", r.text)
+        self.assertIn("published polished bp-A", r.text)
+        self.assertIn("variant polished text",
+                      (self.tx / "09_final" / "target.md").read_text(encoding="utf-8"))
+        # publish adopts the contested regression on the recorded approval
+        self.assertIn("CONTESTED", r.text)
+        # the waiver note is distinct from the plain auto note, and it is the
+        # valid row (is_approved honours the last one for the artefact)
+        tsv = (self.tx / "APPROVALS.tsv").read_text(encoding="utf-8")
+        p_rows = [line for line in tsv.splitlines()
+                  if line.startswith("05_pass2/bp-A-P.md\t")]
+        self.assertTrue(p_rows, "the contested -P must be approved")
+        self.assertIn("auto (e2e, contested)", p_rows[-1])
+
+    def test_run_gated_contested_polish_stops(self):
+        # --gated keeps the contested-polish stop: rc=3, the run hands off to
+        # the operator, nothing is published, and no waiver is recorded.
+        CD, PD = self._polish_fixtures()
+        env = self._base_env(
+            FAKE_CRITIQUE_DIR=str(CD), FAKE_POLISH_DIR=str(PD),
+            FAKE_JUDGE_CONTESTED_PATH="05_pass2/bp-A-P.md")
+        r = self._run("--gated", "--winner", "bp-A", env=env)
+        self.assertEqual(r.rc, 3, r.text)
+        self.assertIn("polish is contested for bp-A", r.text)
+        self.assertFalse((self.tx / "09_final" / "target.md").exists())
+        self.assertNotIn("05_pass2/bp-A-P.md", self._auto_approvals())
+
     # -- stop-on-failure ──────────────────────────────────────────────────────
 
     def test_run_bad_winner_hint_stops_before_polish(self):
@@ -4295,6 +4387,34 @@ class TestRunPhase(unittest.TestCase):
         self.assertEqual(r.rc, 3, r.text)
         self.assertIn("--winner not-a-real-alias is not a gate-PASS candidate", r.text)
         self.assertFalse((self.tx / "05_pass2" / "not-a-real-alias-P.md").exists())
+
+    def test_run_escalate_sheet_stops_without_hint(self):
+        # The three producers' pairwise verdicts split on position (every judge
+        # picks the first-listed translation, in both display orders), so no
+        # candidate clears the win-probability bar and the sheet ESCALATEs.
+        # Without a --winner hint the run hard-stops there - before any waiver
+        # or publish - even in full-auto mode: the winner stays a human
+        # decision.
+        CD, PD = self._polish_fixtures()
+        env = self._base_env(FAKE_CRITIQUE_DIR=str(CD), FAKE_POLISH_DIR=str(PD))
+        r = self._run(env=env)
+        self.assertEqual(r.rc, 3, r.text)
+        self.assertIn("the decision sheet says ESCALATE", r.text)
+        sheet = (self.tx / "05_pass2" / "decision-sheet.md").read_text(encoding="utf-8")
+        self.assertIn("**ESCALATE**", sheet)
+        self.assertNotIn("AUTO-SELECT", sheet)
+        self.assertFalse((self.tx / "09_final" / "target.md").exists())
+        self.assertNotIn("waivers used", r.text)
+
+    def test_run_gated_escalate_sheet_stops_without_hint(self):
+        # The same hard stop under --gated: the winner decision is never waived,
+        # whatever the publish policy.
+        CD, PD = self._polish_fixtures()
+        env = self._base_env(FAKE_CRITIQUE_DIR=str(CD), FAKE_POLISH_DIR=str(PD))
+        r = self._run("--gated", env=env)
+        self.assertEqual(r.rc, 3, r.text)
+        self.assertIn("the decision sheet says ESCALATE", r.text)
+        self.assertFalse((self.tx / "09_final" / "target.md").exists())
 
     def test_run_unknown_argument_refuses(self):
         r = self._run("--bogus")
@@ -4314,11 +4434,18 @@ class TestRunPhase(unittest.TestCase):
         import tempfile
         from literary_translation.phases.run import (
             _parse_args, _winner_from_sheet, _gate_pass_aliases, _resolve_winner)
-        # argument parsing
-        self.assertEqual(_parse_args(["--winner", "bp-A"]), (False, False, "bp-A"))
+        # argument parsing: the default is full-auto (publish unless --gated);
+        # --publish stays accepted (now the default) for back-compat.
+        self.assertEqual(_parse_args(["--winner", "bp-A"]), (True, False, False, "bp-A"))
         self.assertEqual(_parse_args(["--publish", "--no-canary", "--winner", "ds-A"]),
-                         (True, True, "ds-A"))
-        self.assertEqual(_parse_args(["--winner=bp-A"]), (False, False, "bp-A"))
+                         (True, False, True, "ds-A"))
+        self.assertEqual(_parse_args(["--winner=bp-A"]), (True, False, False, "bp-A"))
+        # --gated restores the gated path: no auto-publish, judgment stops remain
+        self.assertEqual(_parse_args(["--gated"]), (False, True, False, None))
+        self.assertEqual(_parse_args(["--gated", "--no-canary", "--winner", "bp-A"]),
+                         (False, True, True, "bp-A"))
+        # --gated --publish publishes but keeps the judgment stops (old --publish)
+        self.assertEqual(_parse_args(["--gated", "--publish"]), (True, True, False, None))
         with self.assertRaises(SystemExit):
             _parse_args(["--winner"])
         with self.assertRaises(SystemExit):

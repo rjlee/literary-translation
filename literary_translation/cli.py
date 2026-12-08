@@ -120,12 +120,17 @@ def _usage_notes():
     return {
         "orchestrate": "  run walks the pipeline end-to-end with human sign-offs auto-approved\n"
                        "  through the real approval machinery (APPROVALS.tsv, note \"auto (e2e)\");\n"
-                       "  deterministic gates are never waived. Default stops before publish; --publish runs\n"
-                       "  publish's four gates; --no-canary skips the sharpness test; --winner <alias>\n"
-                       "  asserts the winner when the decision sheet ESCALATES (honoured only for a\n"
-                       "  gate-PASS candidate in the sheet, and refused when the sheet's\n"
-                       "  AUTO-SELECT names a different candidate). 09_final/tokens-allow.txt and\n"
-                       "  shadow dispositions are never auto-approved.",
+                       "  deterministic gates are never waived. Default is full-auto: a contested\n"
+                       "  polish and a pending tokens-allow.txt are waived (noted \"auto (e2e, contested)\"\n"
+                       "  and \"auto (e2e)\" respectively); the run publishes at the end through\n"
+                       "  publish's four gates. --gated restores the approval stops (those two need\n"
+                       "  a human) and hands the publish command to the operator; --publish stays\n"
+                       "  accepted (now the default).\n"
+                       "  --no-canary skips the sharpness test; --winner <alias> asserts the winner\n"
+                       "  when the decision sheet ESCALATES (honoured only for a gate-PASS candidate\n"
+                       "  in the sheet, refused when the sheet's AUTO-SELECT names a different\n"
+                       "  candidate); an ESCALATE with no AUTO-SELECT winner is never waived. Shadow\n"
+                       "  dispositions are never auto-approved.",
         "pick": "  gate auto-fixes flagged candidates (stages *-F, re-gated in the same run)",
         "after": "  shadow drafts the independent translation with SHADOW_MODEL (must be a\n"
                  "  different family from every producer) and answers the source fact\n"

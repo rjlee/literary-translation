@@ -155,13 +155,15 @@ may also be run individually.
 **Or drive it end-to-end.** `run` walks the same chain, auto-approving the human
 sign-offs through the real content-addressed machinery (recorded in
 `APPROVALS.tsv` with the note `auto (e2e)`, lapsing on edit like any other
-approval). Deterministic gates are never waived — contradiction checks,
-calibration, gate/pick, critique, polish and publish's own gates all run, and
-any failure stops the run.
+approval). The default is full-auto: it also waives the judgment stops — a
+contested polish and a pending `09_final/tokens-allow.txt`, each noted distinctly
+— and publishes at the end through publish's own gates. Deterministic gates are
+never waived — contradiction checks, calibration, gate/pick, critique, polish and
+publish's own gates all run, and any failure stops the run.
 
 ```bash
-literary-translation <slug> run                # stop before publish, print the publish command
-literary-translation <slug> run --publish      # also run publish's four gates
+literary-translation <slug> run                # full-auto: publish at the end (judgment stops waived, noted)
+literary-translation <slug> run --gated        # keep the approval stops and hand off the publish command
 literary-translation --source path/to/text.txt run --no-canary
 ```
 
@@ -182,15 +184,15 @@ already carry pipeline state, otherwise the run refuses to mix the two trees.
 `<dir>` instead of `texts/<slug>/`. `health` is repo-global and refuses all of
 these flags.
 
-`run` accepts `--publish` (opt into publish — the default stops before it and
-prints `literary-translation <slug> publish <alias>`), `--no-canary` (skip the
-sharpness test, for a text already known to be a good match) and
-`--winner <alias>` (assert the winner when the decision sheet ESCALATES — see
-the note in `run`'s own help text; the hint is honoured only when the alias is
-a gate-PASS candidate in the sheet, and refused when the sheet's AUTO-SELECT
-names a different candidate). `09_final/tokens-allow.txt` is never
-auto-approved: if it is present and unapproved, the run stops with the
-approval/publish commands. Human-reviewed sign-offs that have no rule to waive
+`run` accepts `--gated` (keeps the approval stops — a contested polish and a
+pending `09_final/tokens-allow.txt` need a human, and the run hands off
+`literary-translation <slug> publish <alias>` instead of running it),
+`--no-canary` (skip the sharpness test, for a text already known to be a good
+match) and `--winner <alias>` (assert the winner when the decision sheet
+ESCALATES — see the note in `run`'s own help text; the hint is honoured only
+when the alias is a gate-PASS candidate in the sheet, and refused when the
+sheet's AUTO-SELECT names a different candidate). `--publish` stays accepted
+but is now the default. Human-reviewed sign-offs that have no rule to waive
 (e.g. shadow dispositions) are never auto-approved either.
 
 ## Configuration
@@ -274,7 +276,7 @@ See [docs/pipeline-overview.md](docs/pipeline-overview.md#part-6--two-modes).
 ### Tests
 
 ```bash
-python3 -m unittest discover -s tests            # full suite (919 tests, fully mocked)
+python3 -m unittest discover -s tests            # full suite (943 tests, fully mocked)
 python3 -m unittest discover -s tests -p 'test_scores.py' -v
 ```
 

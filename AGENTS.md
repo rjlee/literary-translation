@@ -26,7 +26,7 @@ judgement it can deterministically (never asks a model to count or hash), and
 finishes with independent cross-model evidence. Nothing reaches
 `09_final/target.md` without passing all of it.
 
-- Status: 1.0.0. The offline suite is green (919 tests, fully mocked). No live
+- Status: 1.0.0. The offline suite is green (943 tests, fully mocked). No live
   text run is certified by CI; that is always a manual, human-reviewed step.
 - Python ≥ 3.11, standard library only — no third-party runtime dependencies.
 - All model calls go through the `opencode` CLI, via two project-local runner
@@ -42,9 +42,11 @@ finishes with independent cross-model evidence. Nothing reaches
    Every judgement is computed by `scores.py`, produced by a real call through
    the pipeline, or recorded by the user's explicit approval — nothing else.
 2. **Never approve on the user's behalf.** Human checkpoints are the user's
-   decision; run the phase, show the artefact, ask. The `run` wrapper's
-   auto-approval applies only when the user explicitly asked for the end-to-end
-   path.
+   decision; run the phase, show the artefact, ask. The one exception is the
+   `run` wrapper, which the user invokes explicitly for the end-to-end path:
+   it records machine sign-offs (note "auto (e2e)"), and by default waives the
+   judgment stops (contested polish, pending tokens-allow) and auto-publishes.
+   `--gated` restores the approval stops, and an ESCALATE winner is never waived.
 3. **Never bypass a refusal.** A refusal is a gate. Fix what it names or stop and
    ask. Do not edit the artefact underneath a gate to get past it.
 4. **Never edit an approved or stamped artefact** (approvals are
@@ -101,7 +103,8 @@ literary-translation <slug> publish <alias>
 `polish` refuses without an approved `07_fixes/critique.md`; `foreword` needs an
 approved `-P`; `publish` needs the `-P` and `09_final/foreword.md` approved, plus
 current `08_shadow/` consensus. `literary-translation <slug> run` does this
-chain (and the approvals) for you when the user asked for the end-to-end path.
+chain (and the approvals) for you, publishing at the end by default; `--gated`
+keeps the approval stops and hands off the publish command instead.
 
 `mutate` takes the good candidate's path (normally an approved `-A`/`-B`) and
 auto-chains `calib`. Both are optional when the canary's calibration still
@@ -140,7 +143,7 @@ authoritative flag contract; README covers the primary `--source`/`--out` forms.
 | `literary_translation/runlog.py` | `RUNLOG.tsv` rows and the run-summary block |
 | `literary_translation/phases/` | one module per phase group; `_registry.py` holds the callables, `manifest.py` the metadata |
 | `prompts/` | 39 prompt templates, tokenised for the source language (`{{SOURCE_LANG}}`) |
-| `tests/` | 18 modules, 919 mocked tests, invented fixtures under `tests/fixtures/` |
+| `tests/` | 18 modules, 943 mocked tests, invented fixtures under `tests/fixtures/` |
 | `docs/` | `new-text-runbook.md` (operations), `pipeline-overview.md` (design), review prompt |
 | `.opencode/` | runner agents, the `literary-translation` skill, project config |
 | `bin/` | `judge-stress.sh` (live stress test, never automated), `stampcheck.py` (byte-identical artefacts) |

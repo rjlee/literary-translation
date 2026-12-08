@@ -17,6 +17,10 @@ Masked behaviours of `opencode run --agent headless -m MODEL --format json PROMP
                        fix-*, critique, factqa, ...) verbatim
   FAKE_JUDGE=<text>    forces judge/align prompts to emit this instead of valid
                        verdicts (for testing the parse/format guards)
+  FAKE_JUDGE_CONTESTED_PATH=<substr>
+                       fidelity-judge prompts attaching a path containing this
+                       substring emit a Maybe (dissent) verdict on every QG
+                       question: one stage's gate contested, the rest unaffected
   FAKE_READER_QUESTIONS / FAKE_READER_ANSWERS  serve the reader-questions and
                        reader-probe prompts distinctly (falling back to FAKE_VERDICT)
 
@@ -238,6 +242,24 @@ def main():
                         for line in text.split("\n")
                     ).rstrip("\n")
                     break
+
+        # FAKE_JUDGE_CONTESTED_PATH: if an attachment path contains this substring,
+        # the judge dissents on every QG question instead of answering. A Maybe on
+        # each question is a CONTESTED gate verdict, so an end-to-end test can make
+        # one stage's gate contested (e.g. the polished text's regression) without
+        # disturbing the pipeline's other judge calls. Every question gets a line:
+        # check-verdicts rejects a verdict set with missing IDs.
+        contest_path = os.environ.get("FAKE_JUDGE_CONTESTED_PATH")
+        if contest_path and any(_slashed(contest_path) in _slashed(f) for f in files):
+            qf, _ = _first_file_matching(files, r"^Q[0-9]+\|QG\|")
+            text = ""
+            if qf:
+                for line in _read_lines(qf):
+                    n = _sed_capture(line, r"^Q([0-9]+)\|QG\|.*")
+                    if n:
+                        text += f"Q{n}|Maybe|fixture dissent\n"
+            if not text:
+                text = "Q01|Maybe|fixture dissent\n"
 
     elif "COVERAGE sentence by sentence" in prompt_text:
         if os.environ.get("FAKE_JUDGE"):

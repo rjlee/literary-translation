@@ -6,11 +6,13 @@ phase reference is the CLI with no arguments (`literary-translation`).
 
 **One command instead of the whole order.** `literary-translation <slug> run`
 walks the same chain — prep → sweep → canary → produce → gate/mutate → rank →
-idiom-audit → critique → polish, then shadow → publish with `--publish` — auto-approving each
+idiom-audit → critique → polish, then shadow → publish — auto-approving each
 human sign-off through the real approval machinery (recorded in `APPROVALS.tsv`
 with the note `auto (e2e)`, lapsing on edit) while every deterministic gate still
-runs. The default stops before publish and prints the publish command; `--publish`
-opts into publish's four gates; `--winner <alias>` asserts the winner when the
+runs. The default is full-auto: it publishes at the end and waives the judgment
+stops (a contested polish and a pending `tokens-allow.txt`, each noted
+distinctly); `--gated` restores the approval stops and hands off the publish
+command. `--winner <alias>` asserts the winner when the
 decision sheet ESCALATES (honoured only for a gate-PASS candidate). It is not a
 substitute for reviewing the artefacts — it is the same chain with the
 checkpoints machine-waived, so read the run summary and the artefacts before

@@ -275,6 +275,21 @@ derived from [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- **`run` is full-auto by default: it publishes at the end and waives the
+  judgment stops.** The end-to-end `run` wrapper used to stop before publish
+  (handing the operator the `publish` command) and stop at every contested
+  polish and pending `tokens-allow.txt`. It now defaults to the full-auto path:
+  a contested polish and a pending `tokens-allow.txt` are auto-approved with a
+  distinct note (`auto (e2e, contested)` / `auto (e2e)`), a closing waiver
+  summary reports them, and the run publishes through publish's own gates.
+  `--gated` restores the step-by-step behavior — those two stops still need a
+  human, and the run hands off the `publish` command. `--publish` stays accepted
+  (now the default). A decision sheet that ESCALATES with no AUTO-SELECT winner
+  is never waived — the winner stays a human decision and the run stops with the
+  refusal, in both modes. Deterministic gates (calibration, gate/pick, critique,
+  idiom audit, regression, protected-token diff, reader probe, shadow consensus,
+  family independence) are never waived.
+
 - **Baseline fact-QA/alignment is skipped under `SKIP_BASELINES`, and retries
   ask only for what is missing**: `rank` sets `SKIP_BASELINES=1`; `gate`
   already skipped the reference-only `-Z` baseline, and `factqa-all` and the

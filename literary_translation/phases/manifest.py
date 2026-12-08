@@ -200,8 +200,8 @@ def _hint_publish(ctx):
 PHASES = (
     # -- orchestrate -------------------------------------------------------
     Phase("run", "orchestrate",
-          "[--publish] [--no-canary] [--winner <alias>]",
-          help_text="run the pipeline end-to-end, auto-approving human sign-offs (deterministic gates still run)",
+          "[--gated] [--no-canary] [--winner <alias>]",
+          help_text="run the pipeline end-to-end, auto-approving human sign-offs and publishing at the end (deterministic gates still run; --gated restores the approval stops and hands off the publish command)",
           summary=False),
     # -- preflight -----------------------------------------------------------
     Phase("health", "preflight",
