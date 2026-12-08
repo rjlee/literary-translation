@@ -219,6 +219,19 @@ derived from [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **A ranking computed from position noise is refused: judges below a
+  reliability floor cannot decide.** `decide()` never consumed the agreement
+  stats the sheet already printed, so a judge that flipped its verdict when
+  A/B order swapped carried the same weight as a stable one. `decide()` now
+  takes the stats and refuses with a "judges not reliable" reason (→ ESCALATE)
+  when order-consistency or judge agreement falls below `JUDGE_RELIABILITY_FLOOR`
+  (0.5 — chance level for the two-judge minimum panel); the refusal states the
+  floor, and the sheet's ranking section still prints the stats, so the
+  operator sees why it fired. Panels with no complete A/B pair (None stats)
+  are not refused: that is "no data", not "low agreement". No existing verdict
+  changes — a split panel escalated before and still escalates, now with the
+  reliability reason.
+
 - **Term rendering consistency is an advisory check on the decision sheet.**
   Term checking was presence-based: a pinned term could be rendered three
   different ways and every occurrence would pass. `term_consistency` now flags

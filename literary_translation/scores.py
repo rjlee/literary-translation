@@ -1431,8 +1431,22 @@ def pick_fallback(rows, baselines):
     return best["alias"], reason
 
 
-def decide(clean, strength, outs, per_judge_strength, baselines, min_prob=0.75):
-    """Return (winner|None, reason). `clean` = gate-PASS aliases, ranked by strength."""
+# The floor below which a panel's ranking is not trusted: order-consistency
+# (the same alias winning in both A/B orders) under 0.5 means a judge flips
+# more often than not when the order swaps - position noise, not judgment.
+# Judge agreement under 0.5 means the panel disagrees more than chance on
+# multi-judge pairs. Both are chance-level for the two-judge minimum panel.
+JUDGE_RELIABILITY_FLOOR = 0.5
+
+
+def decide(clean, strength, outs, per_judge_strength, baselines, min_prob=0.75, stats=None):
+    """Return (winner|None, reason). `clean` = gate-PASS aliases, ranked by strength.
+
+    `stats` (agreement_stats output) gates the ranking on judge reliability:
+    below JUDGE_RELIABILITY_FLOOR on order-consistency or judge agreement the
+    verdict is a "judges not reliable" refusal, because a ranking computed
+    from position noise is not a decision. stats=None (no pairs judged, e.g.
+    a single candidate) skips the gate."""
     if not clean:
         return None, "no candidate passes the fidelity gate"
     ranked = sorted(clean, key=lambda a: -strength[a])
@@ -1441,6 +1455,18 @@ def decide(clean, strength, outs, per_judge_strength, baselines, min_prob=0.75):
         return None, f"a zero-shot baseline ({leader}) leads the ranking - pipeline adds no value here"
     if len(ranked) == 1:
         return leader, "single candidate passes the gate"
+    if stats is not None:
+        oc = stats.get("order_consistency")
+        ja = stats.get("judge_agreement")
+        below = []
+        if oc is not None and oc < JUDGE_RELIABILITY_FLOOR:
+            below.append(f"order-consistency {oc:.0%}")
+        if ja is not None and ja < JUDGE_RELIABILITY_FLOOR:
+            below.append(f"judge agreement {ja:.0%}")
+        if below:
+            return None, ("judges not reliable: " + " and ".join(below) +
+                          f" below the {JUDGE_RELIABILITY_FLOOR:.0%} floor - "
+                          "the ranking is position noise, not judgment")
     runner = ranked[1]
     p = win_prob(strength, leader, runner)
     if p < min_prob:
@@ -6363,7 +6389,8 @@ def cmd_pick(argv):
                             "per_judge": {j: pj_rank[j][al] for j in judges},
                             "vs_baselines": " ".join(vb) or "-"})
         stats = agreement_stats(pairs)
-        winner, reason = decide(clean, strength, outs, per_judge, baselines, a.min_prob)
+        winner, reason = decide(clean, strength, outs, per_judge, baselines, a.min_prob,
+                               stats=stats)
         if not winner:
             shortlist = [r["alias"] for r in ranking if r["alias"] not in baselines][:3]
     elif clean and len(clean) == 1:

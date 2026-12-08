@@ -417,6 +417,51 @@ class TestDecide(unittest.TestCase):
         w, r = self.run_decide(pairs, ["a", "b", "x-Z"], {"x-Z"})
         self.assertIsNone(w)
 
+    def run_decide_stats(self, pairs, clean, baselines=set()):
+        outs = scores.outcomes(pairs)
+        st = scores.bradley_terry(clean, outs)
+        judges = {j for *_, j, _ in pairs}
+        pj = {j: scores.bradley_terry(clean, [o for o in outs if o[3] == j]) for j in judges}
+        return scores.decide(clean, st, outs, pj, baselines,
+                             stats=scores.agreement_stats(pairs))
+
+    def test_position_biased_panel_refuses(self):
+        # both judges vote the same letter in both A/B orders: order-consistency
+        # is 0 - position noise, not judgment - and the ranking is refused
+        pairs = [("a", "b", "j1", "a"), ("b", "a", "j1", "a"),
+                 ("a", "b", "j2", "a"), ("b", "a", "j2", "a")]
+        w, r = self.run_decide_stats(pairs, ["a", "b"])
+        self.assertIsNone(w)
+        self.assertIn("judges not reliable", r)
+        self.assertIn("order-consistency 0%", r)
+        self.assertIn("50%", r)  # the floor is stated in the refusal
+
+    def test_split_panel_refuses_on_agreement(self):
+        # two individually consistent judges who always disagree with each
+        # other: order-consistency is 1.0, but judge agreement is 0 - the
+        # panel is not reliable, and the refusal names the agreement floor
+        pairs = [("a", "b", "j1", "a"), ("b", "a", "j1", "b"),
+                 ("a", "b", "j2", "b"), ("b", "a", "j2", "a")]
+        w, r = self.run_decide_stats(pairs, ["a", "b"])
+        self.assertIsNone(w)
+        self.assertIn("judges not reliable", r)
+        self.assertIn("judge agreement 0%", r)
+
+    def test_reliable_panel_unchanged(self):
+        # high agreement: the floor does not fire, the winner stands
+        w, r = self.run_decide_stats(self.unanimous("a", "b"), ["a", "b"])
+        self.assertEqual(w, "a")
+
+    def test_no_complete_pairs_skips_the_floor(self):
+        # None means "no data", not "low agreement": a panel with no complete
+        # A/B pair is not refused on reliability
+        st = {"order_consistency": None, "position_a_rate": None, "judge_agreement": None}
+        outs = scores.outcomes([("a", "b", "j1", "a"), ("b", "a", "j1", "b")])
+        strength = scores.bradley_terry(["a", "b"], outs)
+        pj = {"j1": scores.bradley_terry(["a", "b"], outs)}
+        w, r = scores.decide(["a", "b"], strength, outs, pj, set(), stats=st)
+        self.assertEqual(w, "a")
+
 
 # ---------- stylometry ----------
 
@@ -2525,6 +2570,19 @@ class TestPickSubprocess(unittest.TestCase):
         r, sheet = self.pick("a", "b", terms="drum\n")
         self.assertNotIn("Term consistency", sheet)
         self.assertNotIn("divergent", sheet)
+
+    def test_position_biased_panel_escalates(self):
+        # both judges vote WINNER|A in both A/B orders: order-consistency is
+        # 0, the ranking is position noise, and the sheet refuses to select
+        self.cand_file("a"); self.cand_file("b")
+        self.gate_yes("a"); self.gate_yes("b")
+        for j in ("mm", "mimo"):
+            self.pair("a", "b", j, "A"); self.pair("b", "a", j, "A")
+        r, sheet = self.pick("a", "b")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("**ESCALATE**", sheet)
+        self.assertIn("judges not reliable", sheet)
+        self.assertIn("order-consistency 0%", sheet)
 
     def test_pinned_loanword_stays_hard_when_a_different_word_is_used(self):
         # The counterpart: "crotales" is the glossary's required loanword, and
