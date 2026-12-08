@@ -5502,7 +5502,9 @@ def _smarten_doubles(s):
 
 def _smarten_singles(s):
     """Straight single quotes -> U+2019 apostrophes, except a matched quoted span
-    at a word boundary ('word' -> U+2018...U+2019) so nested quotes stay correct."""
+    at a word boundary ('word' -> U+2018...U+2019) so nested quotes stay correct.
+    A word-internal apostrophe ('Here's the ballet', l'heure) is not the closing
+    quote: the scan skips it, and inside a matched span it becomes U+2019."""
     out = list(s)
     i = 0
     while i < len(s):
@@ -5514,13 +5516,22 @@ def _smarten_singles(s):
             out[i] = "\u2019"                       # it's, don't, l'heure
             i += 1
             continue
-        j = s.find("'", i + 1)
-        span = s[i + 1:j] if j != -1 else ""
-        nxt = s[j + 1:j + 2] if j != -1 else ""
-        if span[:1].isalpha() and any(c.isalnum() for c in span) and not nxt.isalnum():
-            out[i], out[j] = "\u2018", "\u2019"     # 'madame' -> quoted span
-            i = j + 1
-            continue
+        j = i + 1
+        while j < len(s):
+            # a word-internal apostrophe cannot close a span; keep looking
+            if s[j] == "'" and not (s[j - 1].isalnum() and s[j + 1:j + 2].isalnum()):
+                break
+            j += 1
+        if j < len(s):
+            span = s[i + 1:j]
+            nxt = s[j + 1:j + 2]
+            if span[:1].isalpha() and any(c.isalnum() for c in span) and not nxt.isalnum():
+                out[i], out[j] = "\u2018", "\u2019"  # 'Here's the ballet'
+                for k in range(i + 1, j):
+                    if s[k] == "'":
+                        out[k] = "\u2019"            # inner apostrophes
+                i = j + 1
+                continue
         out[i] = "\u2019"                           # 'tis, 'erbert (elision)
         i += 1
     return "".join(out)

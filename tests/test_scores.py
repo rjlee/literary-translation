@@ -3792,6 +3792,17 @@ class TestTypeset(unittest.TestCase):
         self.assertIn("\u2019erbert", out)
         self.assertIn("don\u2019t", out)
 
+    def test_quoted_span_with_inner_apostrophe(self):
+        # 'Here's the ballet,' opened with U+2019 where U+2018 belongs: the
+        # scan found the apostrophe in Here's first and read the opening quote
+        # as an elision. A word-internal apostrophe is not the closing quote:
+        # the span must open with U+2018 and keep the apostrophe.
+        out = scores.typeset_text("'Here's the ballet,' he said.\n", indent=0)
+        self.assertEqual(out, "\u2018Here\u2019s the ballet,\u2019 he said.\n")
+        out = scores.typeset_text("'They're the gypsies!'\n", indent=0)
+        self.assertEqual(out, "\u2018They\u2019re the gypsies!\u2019\n")
+        self.assertEqual(scores.typeset_text(out, indent=0), out)          # idempotent
+
     def test_code_spans_untouched(self):
         out = scores.typeset_text('run `echo "x"` now\n', indent=0)
         self.assertIn('`echo "x"`', out)

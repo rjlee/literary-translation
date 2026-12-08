@@ -7,6 +7,16 @@ derived from [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **A quoted span with an internal apostrophe now opens with a left quote.**
+  `_smarten_singles` found the closing quote at the first `'` after the opening,
+  so in `'Here's the ballet,'` it stopped at the apostrophe in *Here's*, saw a
+  letter after it, and read the opening quote as an elision (U+2019) instead of a
+  quote (U+2018). The scan now skips word-internal apostrophes (a letter on both
+  sides) while looking for the closing quote and turns the ones it passes over
+  inside a matched span into U+2019, so the span opens correctly and the
+  apostrophe stays an apostrophe. Elisions, nested quotes and code spans are
+  unchanged; the pass stays idempotent.
+
 - **A first publish no longer claims a predecessor it never kept.** The publish
   audit recorded "- unpolished winner kept as 09_final/target-unpolished.md"
   unconditionally, but that backup is only copied when a previous `target.md`
