@@ -47,18 +47,25 @@ def calls_for_text(root, textslug, run_dir=None):
     log = Path(root) / "RUNLOG.tsv"
     if not log.is_file():
         return 0, 0.0
-    rd = Path(run_dir).resolve() if run_dir is not None else None
+    # run_dir and each outfile must be normalized the same way, or the
+    # is_relative_to test compares paths on different bases. A drive-less
+    # absolute path (e.g. "/elsewhere/out" on Windows) is not absolute per
+    # is_absolute(), so it is joined under root like a relative one; resolve()
+    # alone would anchor it to the process cwd instead.
+    def _resolve_under(base, p):
+        p = Path(p)
+        if not p.is_absolute():
+            p = Path(base) / p
+        return p.resolve()
+
+    rd = _resolve_under(root, run_dir) if run_dir is not None else None
     n = 0
     c = 0.0
     for line in log.read_text(encoding="utf-8").splitlines():
         cols = line.split("\t")
         if len(cols) < 6:
             continue
-        outfile = cols[3]
-        p = Path(outfile)
-        if not p.is_absolute():
-            p = Path(root) / p
-        p = p.resolve()
+        p = _resolve_under(root, cols[3])
         matched = textslug in p.parts
         if not matched and rd is not None:
             matched = p.is_relative_to(rd)
