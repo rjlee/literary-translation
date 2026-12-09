@@ -199,8 +199,8 @@ alignment coverage verdicts, the calibration verdicts and the pairwise verdicts.
 These are the files `pick` reads to decide the winner; they are always re-checked
 against the candidate that was judged before they are trusted.
 
-The phase order above is the operational order. The usage line groups the 46 phases
-into nine groups, which is how the toolchain is laid out; the group boundaries are
+The phase order above is the operational order. The usage line groups the phases,
+which is how the toolchain is laid out; the group boundaries are
 not hard gates — phases may be run individually, and `prep`/`rank`/`publish` are
 the choreography wrappers that resume where a run stopped.
 
@@ -253,7 +253,7 @@ plumbing end to end. It is not a certification. See Part 6.
 
 ## Part 4 — The pipeline in order
 
-The 46 phases, grouped the way the usage line groups them. Phases may be run
+The phases, grouped the way the usage line groups them. Phases may be run
 individually; `prep`, `rank`, `publish` and `run` are choreography wrappers that
 resume where the run stopped. Each entry notes the phase's purpose, what it
 actually does, and the important parts.
@@ -434,14 +434,24 @@ wording — diagnostic, not a gate.)
 3. **pick** — selects the winner from the gate verdicts, the pairwise evidence and the
    fact-QA record: the candidate with the highest Bradley-Terry strength (a
    strength ranking derived from the pairwise verdicts — read as "the best-ranked
-   candidate") that is also clean per the hard checks. It writes the decision sheet
+   candidate") that is also clean per the hard checks. Before selecting, it checks the panel:
+   a ranking is trusted only when the judges' order-consistency and agreement both
+   meet the reliability floor (0.5 — chance level for the two-judge minimum panel);
+   below the floor, pick refuses with a 'judges not reliable' reason and escalates,
+   because a ranking computed from position noise cannot certify, and the sheet
+   still prints the statistics above the ranking so the operator sees why it fired.
+   It writes the decision sheet
    (`05_pass2/decision-sheet.md`) — AUTO-SELECT (a winner) or ESCALATE (a human decides)
    — and is told when to escalate (missing pairs, contested adjudication), which the
    rank loop resolves by running `pairs` and `factqa-adjudicate` (with one repair pass
    per candidate per run) before re-running. Beside the sheet it writes a
    machine-readable verdict summary (`05_pass2/_jury/summary.json`): the same
    evidence as JSON, regenerated every run and never read back — the sheet and
-   the verdict files stay the source of truth.
+   the verdict files stay the source of truth. The sheet also carries a
+   'Term consistency (advisory)' table (each pinned term, the distinct renderings
+   seen and their counts), and the gate table's terms column flags a term rendered
+   two or more distinct ways with `(+N divergent)`; advisory only, it never fails a
+   gate — the term-presence check is what fails a candidate.
 
 The loop runs gate → factqa-all → pick per round (up to 4 rounds or a call budget). Evidence is scoped to the rank run: a candidate repaired in a previous rank invocation can be re-repaired now, and the "already repaired this run" message stays true. A contested repair drops the previous generation's gate, align and fact-QA verdicts so the next gate judges the new prose.
 

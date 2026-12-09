@@ -245,6 +245,6 @@ Bring up the console script for development with `pip install -e .` (see
 
 - `README.md` — setup, the harness-first operating path, the CLI, single-model mode, key semantics
 - `docs/new-text-runbook.md` — the operational order for a new text
-- `docs/pipeline-overview.md` — the approach and process, the 46 phases, the verification spine
+- `docs/pipeline-overview.md` — the approach and process, the phases, the verification spine
 - `bin/judge-stress.sh` — live stress test for the fidelity gate (calls real engines; keep out of automated paths)
 - `literary_translation/scores.py` — the deterministic check suite in this repository; part of this repo, not a read-only import (edit with its golden tests updated in the same commit)

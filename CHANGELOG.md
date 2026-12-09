@@ -7,6 +7,19 @@ derived from [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **The two polish-loop `-P` approval tests hash the file's raw bytes.**
+  `test_polish_loop_approved_p_not_reworked` and
+  `test_run_loop_full_auto_approves_reworked_p` hashed the `-P` with
+  `read_text().encode("utf-8")`, which normalises line endings to LF, while the
+  approval they compare against binds to the file's raw bytes
+  (`approvals.sha256_of` opens it `rb`). The `-P` is staged in text mode, so on
+  Windows it carries CRLF endings and the two hashes never matched — all three
+  Windows CI jobs were red on this while the three Ubuntu jobs stayed green. They
+  now hash the raw bytes with `read_bytes()`, exactly as `approvals.sha256_of`
+  does; on Linux the two computations are identical, so only the Windows
+  assertion changes. Test-only — the pipeline and the approval machinery are
+  untouched.
+
 - **The fidelity gate no longer passes vacuously on an empty question set.**
   `judge_fidelity_checked` used the bare `qg_count`, which returns 0 for an
   empty, malformed or emptied `questions-quality.md`; `judge_verdict` was then

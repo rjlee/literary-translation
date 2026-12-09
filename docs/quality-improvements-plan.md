@@ -1,9 +1,12 @@
 # Quality improvement plan
 
-Planning document — no code changes yet, written 2026-12-08 after the
-full-auto `run` work (commit `8bb2a4a`). Five levers for translation
-quality, ordered by leverage × feasibility. Each item is independently
-shippable; the suggested sequencing is at the end.
+Planning document — written 2026-12-08 after the full-auto `run` work
+(commit `8bb2a4a`), before any of these levers had shipped. Five levers
+for translation quality, ordered by leverage × feasibility. Each item is
+independently shippable; the suggested sequencing is at the end.
+
+Status: items 1, 2(a) and 3 have since shipped (`f82af1b`, `f1bf0e7`,
+`8a4258a`); items 2(b), 4 and 5 remain, pending real-run evidence.
 
 ## Ground rules (apply to every item)
 
@@ -22,10 +25,10 @@ shippable; the suggested sequencing is at the end.
 ## 1. Bounded polish refinement loop
 
 **Problem.** Polish is deliberately single-cycle — the report says it
-out loud (`finalise.py:520`: "cycles: 1 (single-cycle cap; -P is never
+out loud (`finalise.py`: "cycles: 1 (single-cycle cap; -P is never
 auto-reworked a second time)"). The advisory re-critique already runs on
 the polished `-P` and reports "N new, unsatisfied finding(s), NOT
-applied" (`finalise.py:524-526`). The detection works; the fix is
+applied". The detection works; the fix is
 withheld on purpose. Residual findings surface in the report and never
 get addressed.
 
@@ -38,7 +41,7 @@ get addressed.
   regression turns unclean (stop and keep the last clean `-P`).
 - Budget: a new `POLISH_MAX_ROUNDS` knob (default 1 = today's behavior;
   2–3 as an opt-in) plus a call budget mirroring `RANK_MAX_CALLS`
-  (`roster.py:63`, default 400).
+  (`roster.py`, default 400).
 - Default stays single-cycle until real-run evidence justifies more;
   `run`'s full-auto path can pass the knob through.
 
@@ -63,11 +66,11 @@ growth (mitigated by the call budget).
 
 ## 2. Judge-reliability weighting in the ranking decision
 
-**Problem.** `agreement_stats` (`scores.py:1079-1111`) computes
+**Problem.** `agreement_stats` (`scores.py`) computes
 `order_consistency`, `position_a_rate` and `judge_agreement`, and the
-decision sheet prints them (`scores.py:1450-1454`) — but `decide()`
-(`scores.py:1371-1394`) never consumes them. A judge that flips its
-verdict when A/B order swaps carries the same weight as a stable one.
+decision sheet prints them — but `decide()` never consumes them. A judge that
+flips its verdict when A/B order swaps carries the same weight as a stable
+one.
 
 **Proposal.** Two options, in increasing risk order:
 
@@ -99,10 +102,9 @@ changes outcomes on previously certified runs — must be loud (sheet note
 ## 3. Deterministic term-consistency check
 
 **Problem.** Term checking is presence-based: `term_present` asks whether
-the term appears *somewhere* (`scores.py:919-920`), `missing_terms` lists
-absent terms (`scores.py:928-930`). Nothing checks that a pinned term is
-rendered the *same way* at every occurrence — three different renderings
-of one term would all pass.
+the term appears *somewhere*, and `missing_terms` lists absent terms.
+Nothing checks that a pinned term is rendered the *same way* at every
+occurrence — three different renderings of one term would all pass.
 
 **Proposal.** A deterministic consistency pass in `scores.py`:
 
@@ -111,10 +113,10 @@ of one term would all pass.
   collect the renderings, and flag any term rendered two or more distinct
   ways.
 - Output: a consistency table in the decision sheet (term → renderings
-  seen → count) plus a flag column; advisory first (like `suspect_terms`,
-  `scores.py:945-959`), promoted to hard only with evidence.
+  seen → count) plus a flag column; advisory first (like `suspect_terms`),
+  promoted to hard only with evidence.
 - Wire into the existing gate/sheet machinery (the `terms` column already
-  exists on the decision sheet, `scores.py:1406`).
+  exists on the decision sheet).
 
 **Guardrails.** Inflection is legitimate (`_term_variants`); the check
 compares canonical forms, not raw strings. A term whose variants are all
@@ -165,8 +167,8 @@ keeping it advisory.
 **Problem.** The brief names register contrasts, but nothing
 deterministic checks the translation honours them; style currently rides
 on pairwise preference and critique. Stylometrics already exist as
-"signals only, never deciding" (`scores.py:1115-1177`) — the sheet's
-`stylo` column is exactly that stance.
+"signals only, never deciding" (`scores.py`) — the sheet's `stylo`
+column is exactly that stance.
 
 **Proposal.** A structured register pass: extract the brief's named
 register contrasts as a checklist ("the brief says X is formal, Y is

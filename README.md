@@ -276,7 +276,7 @@ See [docs/pipeline-overview.md](docs/pipeline-overview.md#part-6--two-modes).
 ### Tests
 
 ```bash
-python3 -m unittest discover -s tests            # full suite (943 tests, fully mocked)
+python3 -m unittest discover -s tests            # full suite (fully mocked)
 python3 -m unittest discover -s tests -p 'test_scores.py' -v
 ```
 
@@ -304,7 +304,7 @@ literary_translation/            the Python package
   helpers.py           model/judge calls, caches, regression, verdict guards
   scores.py            the deterministic check suite in this repository
   phases/              one module per phase group; registry + run_nested
-prompts/               39 prompt templates (tokenised for the source language;
+prompts/               prompt templates (tokenised for the source language;
                        French renders byte-identical to the pre-token files)
 .opencode/             the pipeline's OpenCode context: the two runner agents,
                        the literary-translation skill, and a project config
@@ -335,7 +335,7 @@ commit, and are reviewed like any other part of the port.
 ## Documentation
 
 - [docs/pipeline-overview.md](docs/pipeline-overview.md) — the approach and process,
-  the 46 phases, the cast, the verification spine
+  the phases, the cast, the verification spine
 - [docs/new-text-runbook.md](docs/new-text-runbook.md) — the operational order for a new text
 - [docs/software-review-prompt.md](docs/software-review-prompt.md) — the review prompt to hand a
   fresh reviewer
