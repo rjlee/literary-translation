@@ -244,6 +244,12 @@ def pick(ctx, args):
         "--questions", str(qfile),
         "--out-sheet", str(t / "05_pass2" / "decision-sheet.md"),
         "--out-shortlist-dir", str(t / "05_pass2" / "_bws"),
+        # Machine-readable companion to the decision sheet: the verdict evidence
+        # pick consumed, so an evidence run can be audited without scraping the
+        # markdown verdict files. Derived data only; the sheet and verdicts stay
+        # the source of truth.
+        "--out-summary", str(t / "05_pass2" / "_jury" / "summary.json"),
+        "--mode", "single" if ctx.roster.single_mode else "panel",
         *calib_args,
         *term_args,
         *aliases,

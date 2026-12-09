@@ -9,6 +9,7 @@ the same claim the shell check did, on the same sequential run.
 
 No network: every model call is served by tests/fixtures/fake_opencode.py.
 """
+import json
 import os
 import shutil
 import subprocess
@@ -514,6 +515,12 @@ class TestOrchestration(unittest.TestCase):
         self.assertEqual(r.rc, 3, r.text)
         self.assertIn("Pairwise judgments missing",
                       (text / "05_pass2" / "decision-sheet.md").read_text(encoding="utf-8"))
+        # the verdict-summary sidecar is written alongside the sheet even when
+        # pick stops for pairs (additive, regenerable, never a verdict source)
+        summary = json.loads((text / "05_pass2" / "_jury" / "summary.json").read_text(encoding="utf-8"))
+        self.assertEqual(summary["schema"], "verdict-summary-v1")
+        self.assertIsNone(summary["decision"]["winner"])
+        self.assertTrue(summary["decision"]["need_pairs"])
         self.assertTrue((text / "05_pass2" / "MAPPING.keep-private").is_file())
         # fable-A wins every judgment in both orders
         (pd / "ds-A__fable-A--mm.md").write_text("WINNER|B\nWHY|x\n", encoding="utf-8")
@@ -531,6 +538,11 @@ class TestOrchestration(unittest.TestCase):
         self.assertEqual(r.rc, 0, r.text)
         self.assertIn("AUTO-SELECT: fable-A",
                       (text / "05_pass2" / "decision-sheet.md").read_text(encoding="utf-8"))
+        # the sidecar records the decision the sheet made, with the panel mode
+        summary = json.loads((text / "05_pass2" / "_jury" / "summary.json").read_text(encoding="utf-8"))
+        self.assertEqual(summary["decision"]["winner"], "fable-A")
+        self.assertEqual(summary["mode"], "panel")
+        self.assertEqual(summary["ranking"][0]["alias"], "fable-A")
 
     def test_32_pick_coverage_majority_miss_fails(self):
         text = self.text("fixture")

@@ -81,6 +81,7 @@ import os
 import re
 import sys
 from collections import Counter
+from datetime import datetime, timezone
 
 VERDICT_RE = re.compile(r"^Q(\d+)\s*\|\s*(Yes|No|Maybe)\s*(?:\|\s*(.*))?$", re.I)
 PAIR_RE = re.compile(r"^WINNER\s*\|\s*(A|B|TIE)\s*$", re.I | re.M)
@@ -1586,6 +1587,91 @@ def write_sheet(path, questions, rows, ranking, stats, conv, winner, reason, sho
     with open(path, "w", encoding="utf-8") as f:
         f.write("\n".join(L))
     print(f"decision sheet -> {path}")
+
+
+def write_summary(path, mode, questions, rows, gate_dir, pairs, stats,
+                 ranking, winner, reason, shortlist, need_pairs, fallback):
+    """Machine-readable companion to the decision sheet (``--out-summary``).
+
+    A deterministic dump of the verdict evidence pick already consumed, so an
+    evidence run can be audited without scraping the markdown verdict files:
+    per-candidate gate verdicts (per judge, per run), the pairwise verdicts, the
+    agreement statistics (the reliability floor) and the decision. Derived data
+    only - the verdict files and the decision sheet remain the source of truth;
+    nothing reads this back. The verdict reasons are kept verbatim so the file is
+    self-contained; keys are sorted and the layout is fixed so two runs over the
+    same evidence differ only in ``generated``.
+    """
+    qg = sum(1 for _n, t, _ in questions if t == "QG")
+    qq = sum(1 for _n, t, _ in questions if t == "QQ")
+    # The panel that actually took part in this decision: gate judges plus the
+    # judges whose pair verdicts feed the ranking.
+    judges = sorted(({j for r in rows
+                      for j, _run, _p in gate_files(gate_dir, r["alias"])}
+                     | {j for _x, _y, j, _v in pairs}))
+
+    candidates = {}
+    for r in rows:
+        alias = r["alias"]
+        gate_verdicts = {}
+        for _j, run, p in gate_files(gate_dir, alias):
+            # Stem on disk ("<judge>" or "<judge>-rN") is the run's own key, so
+            # the matrix stays faithful to the verdict files it summarises.
+            stem = os.path.basename(p)[len(alias) + 2:-3]
+            gate_verdicts[stem] = {
+                "run": run,
+                "verdicts": {str(n): [verdict, vreason]
+                             for n, (verdict, vreason) in sorted(parse_judge(p).items())},
+            }
+        candidates[alias] = {
+            "status": r["status"],
+            "fails": r["fails"],
+            "contested": r["contested"],
+            "flips": {str(n): sorted(js) for n, js in r.get("flips", {}).items()},
+            "factqa_miss": r["factqa"],
+            "fq_status": r.get("fq_status"),
+            "terms": r["terms"],
+            "names": r.get("names"),
+            "coverage": r.get("coverage"),
+            "term_consistency": [[term, rend] for term, rend in r.get("consistency", [])],
+            "gate_verdicts": gate_verdicts,
+        }
+
+    summary = {
+        "schema": "verdict-summary-v1",
+        "generated": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "mode": mode,
+        "judges": judges,
+        "questions": {"total": len(questions), "gate": qg, "quality": qq},
+        "candidates": candidates,
+        "pairs": [{"x": x, "y": y, "judge": j,
+                   "winner": ("tie" if v == "tie" else (x if v == "a" else y))}
+                  for x, y, j, v in pairs],
+        "agreement": {
+            "order_consistency": stats.get("order_consistency"),
+            "position_a_rate": stats.get("position_a_rate"),
+            "judge_agreement": stats.get("judge_agreement"),
+            "reliability_floor": JUDGE_RELIABILITY_FLOOR,
+        },
+        "ranking": [{"alias": r["alias"], "strength": r["strength"],
+                     "win_pct": r["win_pct"], "per_judge": r["per_judge"],
+                     "vs_baselines": r["vs_baselines"]} for r in ranking],
+        "decision": {
+            "winner": winner,
+            "reason": reason,
+            "shortlist": shortlist,
+            "need_pairs": need_pairs,
+            "fallback": [{"alias": row["alias"], "faults": list(ledger)}
+                         for ledger, row in fallback],
+        },
+    }
+    d = os.path.dirname(path)
+    if d:
+        os.makedirs(d, exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(summary, f, indent=1, sort_keys=True, ensure_ascii=False)
+        f.write("\n")
+    print(f"verdict summary -> {path}")
 
 
 # ---------- main ----------
@@ -6252,6 +6338,11 @@ def cmd_pick(argv):
     ap.add_argument("--source")
     ap.add_argument("--out-sheet", required=True)
     ap.add_argument("--out-shortlist-dir")
+    ap.add_argument("--out-summary",
+                    help="also write a machine-readable verdict summary (JSON) here")
+    ap.add_argument("--mode", default="panel", choices=["panel", "single"],
+                    help="pipeline mode recorded in the summary; single-mode runs "
+                         "are plumbing and cannot certify")
     ap.add_argument("--min-prob", type=float, default=0.75)
     ap.add_argument("--force-escalate", action="store_true",
                     help="force ESCALATE (used when the calibration gate is not trusted)")
@@ -6462,6 +6553,9 @@ def cmd_pick(argv):
     conv = convergence({k: v for k, v in texts.items() if k not in baselines and v})
     write_sheet(a.out_sheet, qs, rows, ranking, stats, conv, winner, reason, shortlist,
                 need, baselines, suspect, fallback=fallback)
+    if a.out_summary:
+        write_summary(a.out_summary, a.mode, qs, rows, a.gate, pairs, stats,
+                      ranking, winner, reason, shortlist, need, fallback)
 
     if a.out_shortlist_dir and shortlist:
         os.makedirs(a.out_shortlist_dir, exist_ok=True)

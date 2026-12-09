@@ -438,7 +438,10 @@ wording — diagnostic, not a gate.)
    (`05_pass2/decision-sheet.md`) — AUTO-SELECT (a winner) or ESCALATE (a human decides)
    — and is told when to escalate (missing pairs, contested adjudication), which the
    rank loop resolves by running `pairs` and `factqa-adjudicate` (with one repair pass
-   per candidate per run) before re-running.
+   per candidate per run) before re-running. Beside the sheet it writes a
+   machine-readable verdict summary (`05_pass2/_jury/summary.json`): the same
+   evidence as JSON, regenerated every run and never read back — the sheet and
+   the verdict files stay the source of truth.
 
 The loop runs gate → factqa-all → pick per round (up to 4 rounds or a call budget). Evidence is scoped to the rank run: a candidate repaired in a previous rank invocation can be re-repaired now, and the "already repaired this run" message stays true. A contested repair drops the previous generation's gate, align and fact-QA verdicts so the next gate judges the new prose.
 

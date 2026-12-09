@@ -219,6 +219,21 @@ derived from [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **A machine-readable verdict summary accompanies the decision sheet.** The
+  `pick`/`rank` phase now writes `05_pass2/_jury/summary.json` beside
+  `decision-sheet.md`: a deterministic dump of the verdict evidence pick
+  consumed — per-candidate gate verdicts (per judge, per run, with the r1/r2
+  flip signal), the pairwise verdicts normalized to the winning alias, the
+  agreement statistics behind the reliability floor, and the decision (winner,
+  reason, shortlist, need-pairs, fault-ledger fallback). It lets an evidence run
+  be audited without scraping the markdown verdict files, and records the
+  agreement / order-swap / rerun dimensions the real-run evidence plan needs in
+  one place. Purely additive: a new file only, regenerable from the jury verdicts
+  on every run, derived data nothing reads back — the verdict files and the
+  decision sheet stay the source of truth, and no pinned format (RUNLOG,
+  APPROVALS, verdict files) changes. `--mode` records panel vs single-model, so a
+  plumbing run is distinguishable from a certifiable one.
+
 - **A pre-registered plan for measuring translation quality on a real run.**
   `docs/real-run-evidence-plan.md` defines what "better" means before any
   real text runs: five rubric dimensions derived from approved artefacts

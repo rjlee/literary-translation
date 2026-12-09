@@ -1,3 +1,4 @@
+import json
 import os
 import re
 import subprocess
@@ -2260,6 +2261,7 @@ class TestPickSubprocess(unittest.TestCase):
         self.fq = os.path.join(self.d, "factqa"); os.makedirs(self.fq)
         self.sheet = os.path.join(self.d, "sheet.md")
         self.bws = os.path.join(self.d, "bws")
+        self.summary = os.path.join(self.d, "summary.json")
 
     def cand_file(self, alias, text="The miller ate one, two, three baked chestnuts."):
         tmpfile(self.cand, alias + ".md", text)
@@ -2276,10 +2278,14 @@ class TestPickSubprocess(unittest.TestCase):
             self.pair(w, l, j, "A"); self.pair(l, w, j, "B")
 
     def pick(self, *aliases, terms=None, binding=None, force=False, judges=None,
-             require_factqa=False, align=None):
+             require_factqa=False, align=None, out_summary=None, mode=None):
         args = ["pick", "--gate", self.gate, "--pairs", self.pairs, "--factqa", self.fq,
                 "--cand", self.cand, "--questions", self.q, "--out-sheet", self.sheet,
                 "--out-shortlist-dir", self.bws]
+        if out_summary:
+            args += ["--out-summary", out_summary]
+        if mode:
+            args += ["--mode", mode]
         if terms:
             args += ["--terms", tmpfile(self.d, "terms.txt", terms)]
         if binding:
@@ -2726,6 +2732,117 @@ class TestPickSubprocess(unittest.TestCase):
         self.assertIn("| b | FAIL |", sheet)
         self.assertIn("S1x2", sheet)
         self.assertIn("AUTO-SELECT: a", sheet)
+
+    # ---- verdict-summary sidecar (--out-summary) ----
+
+    def read_summary(self, path=None):
+        with open(path or self.summary, encoding="utf-8") as f:
+            return json.load(f)
+
+    def test_summary_not_written_unless_requested(self):
+        # additive-only: a plain pick never creates the sidecar
+        self.cand_file("a"); self.gate_yes("a")
+        r, sheet = self.pick("a")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertFalse(os.path.exists(self.summary))
+
+    def test_summary_records_decision_and_evidence(self):
+        for a in ("a", "b"):
+            self.cand_file(a); self.gate_yes(a)
+        self.unanimous("a", "b")
+        r, sheet = self.pick("a", "b", out_summary=self.summary)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        s = self.read_summary()
+        self.assertEqual(s["schema"], "verdict-summary-v1")
+        self.assertEqual(s["mode"], "panel")
+        self.assertEqual(s["decision"]["winner"], "a")
+        self.assertTrue(s["decision"]["reason"])
+        # ranking carries every candidate, leader first
+        self.assertEqual([r["alias"] for r in s["ranking"]], ["a", "b"])
+        # the reliability-floor inputs are recorded
+        self.assertEqual(s["agreement"]["order_consistency"], 1.0)
+        self.assertIn("reliability_floor", s["agreement"])
+        # pair verdicts are normalized to the winning alias
+        winners = {(p["x"], p["y"]): p["winner"] for p in s["pairs"]}
+        self.assertEqual(winners[("a", "b")], "a")
+        self.assertEqual(winners[("b", "a")], "a")
+        # per-judge gate verdicts are captured verbatim
+        self.assertEqual(s["candidates"]["a"]["status"], "PASS")
+        self.assertIn("mm", s["candidates"]["a"]["gate_verdicts"])
+        self.assertIn("mimo", s["candidates"]["a"]["gate_verdicts"])
+
+    def test_summary_records_gate_flips_and_reruns(self):
+        # mm's No on Q01 flips to Yes on the rerun: residual risk, and the sidecar
+        # must keep both runs so the flip stays auditable
+        for a in ("a", "b"):
+            self.cand_file(a); self.gate_yes(a)
+        tmpfile(self.gate, "a--mm.md", "Q01|No|first read worried\nQ02|Yes|\n")
+        tmpfile(self.gate, "a--mm-r2.md", "Q01|Yes|cleared on re-check\nQ02|Yes|\n")
+        self.unanimous("a", "b")
+        r, sheet = self.pick("a", "b", out_summary=self.summary)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        s = self.read_summary()
+        self.assertEqual(s["candidates"]["a"]["flips"], {"1": ["mm"]})
+        self.assertIn("mm", s["candidates"]["a"]["gate_verdicts"])
+        self.assertIn("mm-r2", s["candidates"]["a"]["gate_verdicts"])
+
+    def test_summary_single_mode_is_recorded(self):
+        self.cand_file("a"); self.gate_yes("a")
+        self.cand_file("b"); self.gate_yes("b")
+        self.unanimous("a", "b")
+        r, sheet = self.pick("a", "b", out_summary=self.summary, mode="single")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.read_summary()["mode"], "single")
+
+    def test_summary_is_deterministic_except_generated(self):
+        for a in ("a", "b"):
+            self.cand_file(a); self.gate_yes(a)
+        self.unanimous("a", "b")
+        s1 = os.path.join(self.d, "s1.json"); s2 = os.path.join(self.d, "s2.json")
+        self.pick("a", "b", out_summary=s1)
+        self.pick("a", "b", out_summary=s2)
+        a = self.read_summary(s1); b = self.read_summary(s2)
+        a.pop("generated"); b.pop("generated")
+        self.assertEqual(a, b)
+
+    def test_summary_written_on_need_pairs_path(self):
+        # consistent with the decision sheet: the sidecar is written even when
+        # pick stops asking for pairs (exit 3)
+        for a in ("a", "b"):
+            self.cand_file(a); self.gate_yes(a)
+        r, sheet = self.pick("a", "b", out_summary=self.summary)
+        self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
+        s = self.read_summary()
+        self.assertIsNone(s["decision"]["winner"])
+        self.assertEqual(sorted(s["decision"]["need_pairs"]), ["a", "b"])
+
+    def test_summary_no_clean_candidate_has_no_winner_and_empty_fallback(self):
+        # a confirmed majority FAIL is not shippable at any price: no winner, no
+        # fallback, but the FAIL status is still recorded
+        for a in ("a", "b"):
+            self.cand_file(a)
+            for j in ("mm", "mimo"):
+                tmpfile(self.gate, f"{a}--{j}.md", "Q01|No|dropped clause\nQ02|Yes|\n")
+        r, sheet = self.pick("a", "b", out_summary=self.summary)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        s = self.read_summary()
+        self.assertIsNone(s["decision"]["winner"])
+        self.assertEqual(s["decision"]["fallback"], [])
+        self.assertEqual(s["candidates"]["a"]["status"], "FAIL")
+
+    def test_summary_fallback_lists_least_faulted_contested(self):
+        # nothing passes the gate, but a contested candidate (already rerun, so no
+        # rerun is demanded) is shipped as the least-faulted fallback; the sidecar
+        # records the fault ledger that justifies it
+        self.cand_file("a")
+        tmpfile(self.gate, "a--mm-r2.md", "Q01|No|still no on recheck\nQ02|Yes|\n")
+        tmpfile(self.gate, "a--mimo.md", "Q01|Yes|\nQ02|Yes|\n")
+        r, sheet = self.pick("a", out_summary=self.summary)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        s = self.read_summary()
+        self.assertEqual(s["decision"]["winner"], "a")
+        self.assertEqual(len(s["decision"]["fallback"]), 1)
+        self.assertEqual(s["decision"]["fallback"][0]["alias"], "a")
 
 
 class TestFlagsSubprocess(unittest.TestCase):
