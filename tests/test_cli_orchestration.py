@@ -2189,11 +2189,15 @@ class TestOrchestration(unittest.TestCase):
         self.assertIn("stop: the -P is approved - the loop will not rework it "
                       "(non-negotiable 5)", report)
         # The -P is unchanged and the approval still matches its content.
-        p_text = (text / "05_pass2" / "ds-A-P.md").read_text(encoding="utf-8")
+        p_path = text / "05_pass2" / "ds-A-P.md"
+        p_text = p_path.read_text(encoding="utf-8")
         self.assertIn("the winner text was rewritten here", p_text)
         self.assertNotIn("reworked again", p_text)
         import hashlib
-        sha = hashlib.sha256(p_text.encode("utf-8")).hexdigest()
+        # Hash the raw bytes, as approvals.sha256_of() does: the -P is staged in
+        # text mode, so on Windows it carries CRLF endings and read_text() would
+        # normalise them to LF - a different hash that never matches the approval.
+        sha = hashlib.sha256(p_path.read_bytes()).hexdigest()
         rows = [line.split("\t") for line in
                 (text / "APPROVALS.tsv").read_text(encoding="utf-8").splitlines()
                 if line.startswith("05_pass2/ds-A-P.md")]
@@ -4721,9 +4725,13 @@ class TestRunPhase(unittest.TestCase):
                       "stop: clean re-critique)", report)
         # The auto-approval binds to the reworked -P (the loop's final text).
         import hashlib
-        p_text = (self.tx / "05_pass2" / "bp-A-P.md").read_text(encoding="utf-8")
+        p_path = self.tx / "05_pass2" / "bp-A-P.md"
+        p_text = p_path.read_text(encoding="utf-8")
         self.assertIn("variant polished text reworked", p_text)
-        sha = hashlib.sha256(p_text.encode("utf-8")).hexdigest()
+        # Hash the raw bytes, as approvals.sha256_of() does; read_text() would
+        # normalise Windows CRLF to LF and never match the approval (see the note
+        # in test_polish_loop_approved_p_not_reworked).
+        sha = hashlib.sha256(p_path.read_bytes()).hexdigest()
         rows = [line.split("\t") for line in
                 (self.tx / "APPROVALS.tsv").read_text(encoding="utf-8").splitlines()
                 if line.startswith("05_pass2/bp-A-P.md\t")]
