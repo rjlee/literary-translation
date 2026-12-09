@@ -23,6 +23,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from .. import approvals, checks, deps, helpers, call
+from .. import roster as roster_mod
 from ._registry import register
 
 RX_P_ENTRY = r"^P[0-9]+\|"
@@ -474,10 +475,13 @@ def _carried_sections_of(path):
     return _carried_sections(text)
 
 
-def _polish_report_text(ctx, alias, p, vout, repaired, advisory_ran, rc_adv, advisory, report_path):
+def _polish_report_text(ctx, alias, p, vout, repaired, advisory_ran, rc_adv, advisory, report_path,
+                        loop_info=None):
     """Build the polish-report text. ``report_path`` carries the previous report:
     any operator-written sections (hand-edits / final verification) are carried
-    forward verbatim."""
+    forward verbatim. ``loop_info`` (the refinement loop's per-round history)
+    replaces the single-cycle "cycles" wording when the loop ran; when it is
+    None the wording is byte-identical to the single-cycle report."""
     t = ctx.t
     cand = t / "05_pass2" / f"{alias}.md"
     p_file = t / "05_pass2" / f"{p}.md"
@@ -517,17 +521,41 @@ def _polish_report_text(ctx, alias, p, vout, repaired, advisory_ran, rc_adv, adv
                 buf.write(line + "\n")
     echo_out()
     echo_out("## cycles")
-    echo_out("cycles: 1 (single-cycle cap; -P is never auto-reworked a second time)")
-    new_file = t / "07_fixes" / f"{p}.recrit-new.md"
-    if not advisory_ran:
-        echo_out("advisory re-critique: skipped (regression unclean, --reuse, POLISH_ADVISORY=0, or --recheck)")
-    elif rc_adv == 0 and new_file.is_file() and any(re.match(RX_P_ENTRY, line) for line in new_file.read_text(encoding="utf-8").splitlines()):
-        echo_out(f"advisory re-critique: {_count_p_entries(new_file)} new, unsatisfied finding(s), NOT applied:")
-        buf.write(new_file.read_text(encoding="utf-8"))
-    elif rc_adv == 1:
-        echo_out("advisory re-critique: none (clean)")
+    if loop_info is None:
+        echo_out("cycles: 1 (single-cycle cap; -P is never auto-reworked a second time)")
+        new_file = t / "07_fixes" / f"{p}.recrit-new.md"
+        if not advisory_ran:
+            echo_out("advisory re-critique: skipped (regression unclean, --reuse, POLISH_ADVISORY=0, or --recheck)")
+        elif rc_adv == 0 and new_file.is_file() and any(re.match(RX_P_ENTRY, line) for line in new_file.read_text(encoding="utf-8").splitlines()):
+            echo_out(f"advisory re-critique: {_count_p_entries(new_file)} new, unsatisfied finding(s), NOT applied:")
+            buf.write(new_file.read_text(encoding="utf-8"))
+        elif rc_adv == 1:
+            echo_out("advisory re-critique: none (clean)")
+        else:
+            echo_out("advisory re-critique: incomplete (see stderr above) - not applied")
     else:
-        echo_out("advisory re-critique: incomplete (see stderr above) - not applied")
+        # Refinement loop (plan item 1): per-round history — findings and diff
+        # per round — so nothing is silently dropped. The stop reason is stated
+        # on the cycles line so the operator sees why the loop ended.
+        li = loop_info
+        echo_out(f"cycles: {len(li['history'])} (POLISH_MAX_ROUNDS={li['max_rounds']}; "
+                 f"{li['rounds_applied']} rework(s) applied; stop: {li['stop']})")
+        for e in li["history"]:
+            if e["rc_adv"] == 1:
+                echo_out(f"round {e['round']}: re-critique clean (no new findings)")
+            elif e["rc_adv"] == 2:
+                echo_out(f"round {e['round']}: re-critique incomplete - not treated as clean")
+            elif e["applied"]:
+                echo_out(f"round {e['round']}: {e['findings']} new, unsatisfied finding(s); "
+                         f"rework applied (regression rc {e['rc_reg']})")
+                if e["diff"]:
+                    echo_out(f"round {e['round']} diff (previous -P -> reworked -P):")
+                    echo_out(e["diff"])
+            elif e["rc_reg"] is not None:
+                echo_out(f"round {e['round']}: {e['findings']} new, unsatisfied finding(s); "
+                         f"rework regression unclean (rc {e['rc_reg']}) - kept last clean -P")
+            else:
+                echo_out(f"round {e['round']}: {e['findings']} new, unsatisfied finding(s); not reworked")
     echo_out()
     echo_out("## diff (unpolished -> polished)")
     buf.write(diff_text)
@@ -538,7 +566,12 @@ def _polish_report_text(ctx, alias, p, vout, repaired, advisory_ran, rc_adv, adv
         extra = " (one auto-repair pass ran)"
     if advisory > 0:
         extra = f"{extra} ({advisory} advisory finding(s), not applied)"
-    echo_out(f"changed hunks: {hunks}; polish-list entries: {n_ent}; cycles: 1 (single-cap){extra}")
+    if loop_info is None:
+        echo_out(f"changed hunks: {hunks}; polish-list entries: {n_ent}; cycles: 1 (single-cap){extra}")
+    else:
+        echo_out(f"changed hunks: {hunks}; polish-list entries: {n_ent}; "
+                 f"cycles: {len(loop_info['history'])} ({loop_info['rounds_applied']} reworked, "
+                 f"cap {loop_info['max_rounds']}){extra}")
     if report_path.is_file():
         carried = _carried_sections_of(report_path)
         if carried:
@@ -616,6 +649,181 @@ def _polish_recheck(ctx, alias, p, src, qfile, brief, glos):
     return rc
 
 
+# --------------------------------------------------------------------------
+# refinement loop (item 1 of docs/quality-improvements-plan.md)
+# --------------------------------------------------------------------------
+
+def _polish_loop_knobs():
+    """The refinement-loop knobs. POLISH_MAX_ROUNDS caps the re-critique/rework
+    cycles (default 1 = the single-cycle cap; 2-3 as an opt-in). POLISH_MAX_CALLS
+    caps the phase's model calls, mirroring RANK_MAX_CALLS (default 400). An
+    invalid value is refused loudly rather than silently ignored: a typo'd cost
+    knob must not turn into an unbounded loop or an unexpectedly cheap one."""
+    rounds = 1
+    raw = os.environ.get("POLISH_MAX_ROUNDS", "").strip()
+    if raw:
+        if not raw.isdigit() or int(raw) < 1:
+            _stderr(f"polish: POLISH_MAX_ROUNDS must be a whole number >= 1 (got {raw!r})")
+            raise SystemExit(1)
+        rounds = int(raw)
+    max_calls = roster_mod.RANK_MAX_CALLS_DEFAULT
+    raw = os.environ.get("POLISH_MAX_CALLS", "").strip()
+    if raw:
+        if not raw.isdigit():
+            _stderr(f"polish: POLISH_MAX_CALLS must be a whole number (got {raw!r})")
+            raise SystemExit(1)
+        max_calls = int(raw)
+    return rounds, max_calls
+
+
+def _polish_calls_since(ctx, start):
+    """Count the model calls (RUNLOG rows) made at or after ``start``. Mirrors
+    pick.py's rank_calls(): the RUNLOG timestamp is the first column and is
+    ISO-8601 UTC, so a lexicographic >= is chronological. In-process, so the
+    budget holds on Windows too (no external tool)."""
+    log = Path(ctx.root) / "RUNLOG.tsv"
+    n = 0
+    try:
+        for line in log.read_text(encoding="utf-8").splitlines():
+            cols = line.split("\t")
+            if cols and cols[0] >= start:
+                n += 1
+    except Exception:
+        return 0
+    return n
+
+
+def _bind_polish_stamp(ctx, t, p, cand, src, brief, glos):
+    """Bind the polish stamp to the current -P. A missing stamp makes publish
+    refuse, so a failure to record it is a hard refusal, not a warning."""
+    pdst = helpers.polish_dep_paths(ctx, p, str(cand), str(src), str(brief), str(glos))
+    try:
+        pd = deps.dep_paths(ctx, "polish", *pdst)
+    except OSError as e:
+        _stderr(f"polish: cannot record the polish stamp (roster file unwritable: {e}); publish will refuse")
+        raise SystemExit(1)
+    if checks.run_scores("dep-write", [str(t / ".deps" / "polish.json")] + pd) != 0:
+        _stderr("polish: could not record the polish stamp; publish will refuse")
+        raise SystemExit(1)
+
+
+def _diff_text_str(old_text, new_path):
+    """Unified diff of an in-memory previous -P against the on-disk new one.
+    Same shape as _diff_text, but the left side is a string (the -P as it stood
+    before the round's rework) so the per-round history shows what each round
+    changed without writing a temp file."""
+    try:
+        old = old_text.splitlines(keepends=True)
+        new = Path(new_path).read_text(encoding="utf-8", errors="replace").splitlines(keepends=True)
+    except OSError:
+        return ""
+    return "".join(difflib.unified_diff(old, new, fromfile="(previous -P)",
+                                        tofile=str(new_path), lineterm="\n"))
+
+
+def _polish_refine_loop(ctx, alias, p, src, qfile, brief, glos, cand, model,
+                        rounds, max_calls, polish_start, rc_init, vout_init):
+    """The bounded refinement loop. Re-critique the -P, and if the re-critique
+    finds new, unsatisfied findings and the round/call budget remains, run the
+    fixer on the -P (regression re-checked), then re-critique again; repeat.
+    Stop conditions: a clean re-critique (rc 1), the round cap (POLISH_MAX_ROUNDS),
+    the call budget (POLISH_MAX_CALLS), an unclean regression (keep the last
+    clean -P), a failed fixer (keep the last clean -P), or an incomplete
+    re-critique (never treated as clean). Returns (loop_info, rc, vout): the
+    per-round history for the report, plus the FINAL regression's exit code and
+    output (what the report's regression section and the stamp bind to).
+    ``rc_init``/``vout_init`` are the initial regression's code/output: when the
+    loop stops before any rework (clean re-critique, round cap, call budget),
+    those stay the reported regression, because no reworked -P ever existed."""
+    t = ctx.t
+    p_file = t / "05_pass2" / f"{p}.md"
+    recrit_new = t / "07_fixes" / f"{p}.recrit-new.md"
+    history = []
+    rounds_applied = 0
+    rounds_cap = rounds - 1  # the initial cycle is round 1; reworks are rounds 2+
+    stop = "clean re-critique"
+    rc = rc_init
+    vout = vout_init
+    while True:
+        # Re-critique the current -P (the advisory pass, now load-bearing).
+        rc_adv = helpers.polish_readvise(ctx, alias, p, str(src), str(qfile), str(brief), str(glos))
+        findings = _count_p_entries(recrit_new) if rc_adv == 0 else 0
+        entry = {"round": len(history) + 1, "rc_adv": rc_adv, "findings": findings,
+                 "applied": False, "rc_reg": None, "diff": None}
+        history.append(entry)
+        if rc_adv == 1:
+            stop = "clean re-critique"
+            break
+        if rc_adv == 2:
+            stop = "re-critique incomplete - not treated as clean"
+            break
+        # Non-negotiable 5: never rework an approved -P. A rework would lapse the
+        # approval (content-addressed) without the operator asking, so the loop
+        # stops and the -P stays as approved; the operator re-approves through the
+        # normal machinery after reviewing the re-critique.
+        if approvals.is_approved(ctx, f"05_pass2/{p}.md"):
+            stop = "the -P is approved - the loop will not rework it (non-negotiable 5)"
+            break
+        # Findings exist: check the round cap and the call budget before reworking.
+        if rounds_applied >= rounds_cap:
+            stop = f"round cap reached (POLISH_MAX_ROUNDS={rounds})"
+            break
+        n_calls = _polish_calls_since(ctx, polish_start)
+        if n_calls >= max_calls:
+            stop = f"call budget spent ({n_calls}/{max_calls})"
+            break
+        # Rework: the fixer re-solves this round's findings against the -P.
+        before = p_file.read_text(encoding="utf-8") if p_file.is_file() else None
+        out_round = t / "07_fixes" / f"{alias}.polished-round{entry['round']}.md"
+        try:
+            call.run(ctx, model, "fix-polish", str(out_round), str(src), str(p_file),
+                     str(recrit_new), str(brief), str(glos), str(qfile))
+        except SystemExit:
+            stop = "fixer output malformed - kept last clean -P"
+            break
+        rc_stage = helpers.stage_text(ctx, str(out_round), str(recrit_new), str(p_file),
+                                      require_log=True,
+                                      fixlog_out=str(t / "07_fixes" / f"{alias}.fixlog-round{entry['round']}.md"))
+        if rc_stage != 0:
+            if before is not None:
+                p_file.write_text(before, encoding="utf-8")
+            stop = "fixer output malformed - kept last clean -P"
+            break
+        # Regression re-check on the reworked -P.
+        helpers.clear_polished_verdicts(ctx, p)
+        buf = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(buf):
+                rc = helpers.polish_regression(ctx, p, str(cand), str(src), str(qfile), str(brief), str(glos))
+        except SystemExit as e:
+            rc = e.code if isinstance(e.code, int) else 1
+        vout = buf.getvalue().rstrip("\n")
+        if rc == 0 or rc == 3:
+            rounds_applied += 1
+            entry["applied"] = True
+            entry["rc_reg"] = rc
+            entry["diff"] = _diff_text_str(before, p_file) if before is not None else ""
+            continue
+        # Unclean round: record the rework's unclean regression first, then restore
+        # the last clean -P and re-run its regression so the verdicts, stamp and
+        # report all bind to the kept text.
+        entry["rc_reg"] = rc
+        if before is not None:
+            p_file.write_text(before, encoding="utf-8")
+        helpers.clear_polished_verdicts(ctx, p)
+        buf = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(buf):
+                rc = helpers.polish_regression(ctx, p, str(cand), str(src), str(qfile), str(brief), str(glos))
+        except SystemExit as e:
+            rc = e.code if isinstance(e.code, int) else 1
+        vout = buf.getvalue().rstrip("\n")
+        stop = "regression unclean - kept last clean -P"
+        break
+    return {"max_rounds": rounds, "rounds_applied": rounds_applied,
+            "stop": stop, "history": history}, rc, vout
+
+
 @register("polish")
 def polish(ctx, args):
     t = ctx.t
@@ -672,6 +880,9 @@ def polish(ctx, args):
             _stderr(f"polish --recheck: no {p_file} to re-verify")
             raise SystemExit(1)
         return _polish_recheck(ctx, alias, p, src, qfile, brief, glos)
+    # Refinement-loop knobs are read (and a malformed value refused) before any
+    # model call, so a typo'd cost knob cannot spend calls or stage a -P first.
+    rounds, max_calls = _polish_loop_knobs()
     # A seeded candidate has no engine prefix: fall back to the first producer.
     eng = alias.split("-", 1)[0]
     model = ctx.roster.model_by_name.get(eng, "")
@@ -682,6 +893,10 @@ def polish(ctx, args):
             _stderr(f"fix-gate: no engine slot for {alias} and no producer configured")
             raise SystemExit(1)
         _stderr(f"fix-gate: {alias} has no engine slot; repairing with producer {eng}")
+    # The refinement loop's call budget counts RUNLOG rows from here (the phase
+    # start), mirroring pick.py's RANK_MAX_CALLS; the initial fixer call is the
+    # first model call the budget sees.
+    polish_start = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     p = f"{alias}-P"
     out = t / "07_fixes" / f"{alias}.polished.md"
     if reuse:
@@ -744,25 +959,36 @@ def polish(ctx, args):
     # Bind the regression to this exact -P. A missing stamp makes publish refuse,
     # so this is not optional — refuse loudly rather than report a clean -P.
     if rc == 0 or rc == 3:
-        pdst = helpers.polish_dep_paths(ctx, p, str(cand), str(src), str(brief), str(glos))
-        try:
-            pd = deps.dep_paths(ctx, "polish", *pdst)
-        except OSError as e:
-            _stderr(f"polish: cannot record the polish stamp (roster file unwritable: {e}); publish will refuse")
-            raise SystemExit(1)
-        if checks.run_scores("dep-write", [str(t / ".deps" / "polish.json")] + pd) != 0:
-            _stderr("polish: could not record the polish stamp; publish will refuse")
-            raise SystemExit(1)
+        _bind_polish_stamp(ctx, t, p, cand, src, brief, glos)
     else:
         try:
             (t / ".deps" / "polish.json").unlink()
         except Exception:
             pass
-    # Advisory re-critique (single-cycle cap).
+    # Refinement loop (item 1 of docs/quality-improvements-plan.md): POLISH_MAX_ROUNDS
+    # >= 2 opts in; the default (1) keeps the single-cycle behaviour and wording.
+    # The loop re-critiques the -P and, while findings remain and the round/call
+    # budget holds, reworks the -P (regression re-checked each round). An unclean
+    # round keeps the last clean -P; the stamp is re-bound to whichever -P survives.
+    loop_info = None
+    if not reuse and rc in (0, 3) and rounds > 1:
+        loop_info, rc, vout = _polish_refine_loop(ctx, alias, p, str(src), str(qfile),
+                                                  str(brief), str(glos), str(cand), model,
+                                                  rounds, max_calls, polish_start, rc, vout)
+        if rc == 0 or rc == 3:
+            _bind_polish_stamp(ctx, t, p, cand, src, brief, glos)
+        else:
+            try:
+                (t / ".deps" / "polish.json").unlink()
+            except Exception:
+                pass
+    # Advisory re-critique (single-cycle cap). The refinement loop subsumes it:
+    # its re-critiques are load-bearing, so the advisory pass only runs when the
+    # loop did not.
     advisory = 0
     advisory_ran = False
     rc_adv = 0
-    if not reuse and (rc == 0 or rc == 3) and os.environ.get("POLISH_ADVISORY", "0") == "1":
+    if loop_info is None and not reuse and (rc == 0 or rc == 3) and os.environ.get("POLISH_ADVISORY", "0") == "1":
         advisory_ran = True
         rc_adv = helpers.polish_readvise(ctx, alias, p, str(src), str(qfile), str(brief), str(glos))
         if rc_adv == 0:
@@ -770,7 +996,7 @@ def polish(ctx, args):
     # Report (verify output + FIXLOG + repair + diff); -P is excluded from pick globs
     report_path = t / "09_final" / "polish-report.md"
     report_text = _polish_report_text(ctx, alias, p, vout, repaired, advisory_ran,
-                                     rc_adv, advisory, report_path)
+                                     rc_adv, advisory, report_path, loop_info)
     report_path.parent.mkdir(parents=True, exist_ok=True)
     report_path.write_text(report_text, encoding="utf-8")
     print(vout)

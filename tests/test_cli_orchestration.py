@@ -1962,6 +1962,232 @@ class TestOrchestration(unittest.TestCase):
         self.assertIn("advisory re-critique: skipped", report)
         self.assertEqual((PDG / "counter").read_text(encoding="utf-8"), "1", r.text)
 
+    # -- refinement loop (item 1 of docs/quality-improvements-plan.md) --------
+    # POLISH_MAX_ROUNDS >= 2 opts into the bounded refinement loop: re-critique
+    # the -P, and while new unsatisfied findings remain and the round/call budget
+    # holds, rework the -P (regression re-checked each round). The stop conditions
+    # are proved here; the run-wrapper e2e follows in TestRunPhase.
+
+    def test_polish_loop_rounds(self):
+        # Round 1 re-critique finds a new finding; the rework applies (regression
+        # clean); round 2 re-critique is clean -> the loop stops on the clean
+        # re-critique with the reworked -P and a per-round report history.
+        text = self._seed_polish_cycle("loopA")
+        CD = text / "crit"
+        CD.mkdir(parents=True, exist_ok=True)
+        # Round 1 re-critique: a new finding against the -P the fixer will stage
+        # ("the winner text was rewritten here"); "rewritten here" is present and
+        # the RHYTHM/"rewritten here" pair is not in the approved critique list.
+        for i in (1, 2):
+            (CD / f"run-{i}.txt").write_text(
+                'P1|RHYTHM|"rewritten here" vs « le texte » - stilted\n', encoding="utf-8")
+        # Round 2 re-critique: the original entry is already applied -> filtered
+        # -> clean, so the loop stops.
+        for i in (3, 4):
+            (CD / f"run-{i}.txt").write_text(
+                'P1|TOO LITERAL|"the winner text" vs « le texte » - flat\n', encoding="utf-8")
+        PD = text / "pol"
+        PD.mkdir(parents=True, exist_ok=True)
+        (PD / "fix-1.txt").write_text(
+            "the winner text was rewritten here\nFIXLOG\nP1 - re-translated\n", encoding="utf-8")
+        (PD / "fix-2.txt").write_text(
+            "the winner text reworked again\nFIXLOG\nP1 - re-translated\n", encoding="utf-8")
+        r = self.run_cli("loopA", "polish", "ds-A", env={
+            "POLISH_MAX_ROUNDS": "2", "FAKE_CRITIQUE_DIR": str(CD), "FAKE_POLISH_DIR": str(PD)})
+        self.assertEqual(r.rc, 0, r.text)
+        report = (text / "09_final" / "polish-report.md").read_text(encoding="utf-8")
+        self.assertIn("cycles: 2 (POLISH_MAX_ROUNDS=2; 1 rework(s) applied; "
+                      "stop: clean re-critique)", report)
+        self.assertIn("round 1: 1 new, unsatisfied finding(s); rework applied (regression rc 0)",
+                      report)
+        self.assertIn("round 1 diff (previous -P -> reworked -P):", report)
+        self.assertIn("round 2: re-critique clean (no new findings)", report)
+        self.assertIn("cycles: 2 (1 reworked, cap 2)", report)
+        # The -P is the round-1 rework; one fixer call per rework round.
+        p_text = (text / "05_pass2" / "ds-A-P.md").read_text(encoding="utf-8")
+        self.assertIn("the winner text reworked again", p_text)
+        self.assertNotIn("was rewritten here", p_text)
+        self.assertEqual((PD / "counter").read_text(encoding="utf-8"), "2", r.text)
+        self.assertEqual((CD / "counter").read_text(encoding="utf-8"), "4", r.text)
+        # The polish stamp is re-bound to the reworked -P.
+        self.assertTrue((text / ".deps" / "polish.json").is_file())
+
+    def test_polish_loop_round_cap(self):
+        # POLISH_MAX_ROUNDS=2: the round-1 rework applies, the round-2 re-critique
+        # finds a new finding, but the round cap stops the loop (no second rework).
+        text = self._seed_polish_cycle("loopB")
+        CD = text / "crit"
+        CD.mkdir(parents=True, exist_ok=True)
+        for i in (1, 2):
+            (CD / f"run-{i}.txt").write_text(
+                'P1|RHYTHM|"rewritten here" vs « le texte » - stilted\n', encoding="utf-8")
+        # Round 2 re-critique: a new finding against the round-1-reworked -P
+        # ("the winner text reworked again"); "reworked again" is present and new.
+        for i in (3, 4):
+            (CD / f"run-{i}.txt").write_text(
+                'P1|RHYTHM|"reworked again" vs « le texte » - stilted\n', encoding="utf-8")
+        PD = text / "pol"
+        PD.mkdir(parents=True, exist_ok=True)
+        (PD / "fix-1.txt").write_text(
+            "the winner text was rewritten here\nFIXLOG\nP1 - re-translated\n", encoding="utf-8")
+        (PD / "fix-2.txt").write_text(
+            "the winner text reworked again\nFIXLOG\nP1 - re-translated\n", encoding="utf-8")
+        r = self.run_cli("loopB", "polish", "ds-A", env={
+            "POLISH_MAX_ROUNDS": "2", "FAKE_CRITIQUE_DIR": str(CD), "FAKE_POLISH_DIR": str(PD)})
+        self.assertEqual(r.rc, 0, r.text)
+        report = (text / "09_final" / "polish-report.md").read_text(encoding="utf-8")
+        self.assertIn("cycles: 2 (POLISH_MAX_ROUNDS=2; 1 rework(s) applied; "
+                      "stop: round cap reached (POLISH_MAX_ROUNDS=2))", report)
+        self.assertIn("round 2: 1 new, unsatisfied finding(s); not reworked", report)
+        # Only one rework consumed a fixer file; the -P is the round-1 rework.
+        self.assertEqual((PD / "counter").read_text(encoding="utf-8"), "2", r.text)
+        p_text = (text / "05_pass2" / "ds-A-P.md").read_text(encoding="utf-8")
+        self.assertIn("the winner text reworked again", p_text)
+
+    def test_polish_loop_call_budget(self):
+        # POLISH_MAX_CALLS=2: the initial fixer + regression calls already exhaust
+        # the budget, so the loop stops after the round-1 re-critique with the -P
+        # unchanged (no rework).
+        text = self._seed_polish_cycle("loopC")
+        CD = text / "crit"
+        CD.mkdir(parents=True, exist_ok=True)
+        for i in (1, 2):
+            (CD / f"run-{i}.txt").write_text(
+                'P1|RHYTHM|"rewritten here" vs « le texte » - stilted\n', encoding="utf-8")
+        PD = text / "pol"
+        PD.mkdir(parents=True, exist_ok=True)
+        (PD / "fix-1.txt").write_text(
+            "the winner text was rewritten here\nFIXLOG\nP1 - re-translated\n", encoding="utf-8")
+        r = self.run_cli("loopC", "polish", "ds-A", env={
+            "POLISH_MAX_ROUNDS": "2", "POLISH_MAX_CALLS": "2",
+            "FAKE_CRITIQUE_DIR": str(CD), "FAKE_POLISH_DIR": str(PD)})
+        self.assertEqual(r.rc, 0, r.text)
+        report = (text / "09_final" / "polish-report.md").read_text(encoding="utf-8")
+        self.assertRegex(report, r"(?m)^cycles: 1 \(POLISH_MAX_ROUNDS=2; 0 rework\(s\) applied; "
+                                 r"stop: call budget spent \(\d+/2\)\)")
+        self.assertIn("round 1: 1 new, unsatisfied finding(s); not reworked", report)
+        # The -P is unchanged: no rework was ever staged.
+        p_text = (text / "05_pass2" / "ds-A-P.md").read_text(encoding="utf-8")
+        self.assertIn("the winner text was rewritten here", p_text)
+        self.assertNotIn("reworked again", p_text)
+        self.assertEqual((PD / "counter").read_text(encoding="utf-8"), "1", r.text)
+
+    def test_polish_loop_unclean_regression(self):
+        # The round-1 rework drops the required term "winner": the regression is
+        # unclean, the loop restores the last clean -P and stops. The -P and the
+        # stamp bind to the kept (clean) text, and the report records the unclean
+        # regression against the rework.
+        text = self._seed_polish_cycle("loopD")
+        CD = text / "crit"
+        CD.mkdir(parents=True, exist_ok=True)
+        for i in (1, 2):
+            (CD / f"run-{i}.txt").write_text(
+                'P1|RHYTHM|"rewritten here" vs « le texte » - stilted\n', encoding="utf-8")
+        PD = text / "pol"
+        PD.mkdir(parents=True, exist_ok=True)
+        (PD / "fix-1.txt").write_text(
+            "the winner text was rewritten here\nFIXLOG\nP1 - re-translated\n", encoding="utf-8")
+        # The rework drops "winner" (terms.txt requires it) -> the regression fails.
+        (PD / "fix-2.txt").write_text(
+            "the champion text rewritten\nFIXLOG\nP1 - re-translated\n", encoding="utf-8")
+        r = self.run_cli("loopD", "polish", "ds-A", env={
+            "POLISH_MAX_ROUNDS": "2", "FAKE_CRITIQUE_DIR": str(CD), "FAKE_POLISH_DIR": str(PD)})
+        self.assertEqual(r.rc, 0, r.text)
+        report = (text / "09_final" / "polish-report.md").read_text(encoding="utf-8")
+        self.assertIn("cycles: 1 (POLISH_MAX_ROUNDS=2; 0 rework(s) applied; "
+                      "stop: regression unclean - kept last clean -P)", report)
+        self.assertIn("round 1: 1 new, unsatisfied finding(s); rework regression "
+                      "unclean (rc 2) - kept last clean -P", report)
+        # The -P is the kept (clean) text; the unclean rework was rolled back.
+        p_text = (text / "05_pass2" / "ds-A-P.md").read_text(encoding="utf-8")
+        self.assertIn("the winner text was rewritten here", p_text)
+        self.assertNotIn("the champion text", p_text)
+        self.assertEqual((PD / "counter").read_text(encoding="utf-8"), "2", r.text)
+        self.assertTrue((text / ".deps" / "polish.json").is_file())
+
+    def test_polish_loop_fixer_malformed_keeps_clean_p(self):
+        # A rework whose fixer output is malformed (no FIXLOG) stops the loop and
+        # restores the last clean -P: a failed rework never leaves a broken -P
+        # behind, and the stamp still binds to the kept text.
+        text = self._seed_polish_cycle("loopF")
+        CD = text / "crit"
+        CD.mkdir(parents=True, exist_ok=True)
+        for i in (1, 2):
+            (CD / f"run-{i}.txt").write_text(
+                'P1|RHYTHM|"rewritten here" vs « le texte » - stilted\n', encoding="utf-8")
+        PD = text / "pol"
+        PD.mkdir(parents=True, exist_ok=True)
+        (PD / "fix-1.txt").write_text(
+            "the winner text was rewritten here\nFIXLOG\nP1 - re-translated\n", encoding="utf-8")
+        # The rework output has no FIXLOG header -> check-fixlog rejects it.
+        (PD / "fix-2.txt").write_text(
+            "the winner text was rewritten here\n", encoding="utf-8")
+        r = self.run_cli("loopF", "polish", "ds-A", env={
+            "POLISH_MAX_ROUNDS": "2", "FAKE_CRITIQUE_DIR": str(CD), "FAKE_POLISH_DIR": str(PD)})
+        self.assertEqual(r.rc, 0, r.text)
+        report = (text / "09_final" / "polish-report.md").read_text(encoding="utf-8")
+        self.assertIn("cycles: 1 (POLISH_MAX_ROUNDS=2; 0 rework(s) applied; "
+                      "stop: fixer output malformed - kept last clean -P)", report)
+        # The -P is the restored (clean) text; the malformed rework was not staged.
+        p_text = (text / "05_pass2" / "ds-A-P.md").read_text(encoding="utf-8")
+        self.assertIn("the winner text was rewritten here", p_text)
+        self.assertEqual((PD / "counter").read_text(encoding="utf-8"), "2", r.text)
+        self.assertTrue((text / ".deps" / "polish.json").is_file())
+
+    def test_polish_loop_invalid_knob_refused(self):
+        # A malformed cost knob is refused loudly before any model call or
+        # staging: a typo must not become an unbounded loop or an unexpectedly
+        # cheap one, and it must not spend calls or stage a -P first.
+        text = self._seed_polish_cycle("loopG")
+        PD = text / "pol"
+        PD.mkdir(parents=True, exist_ok=True)
+        (PD / "fix-1.txt").write_text(
+            "the winner text was rewritten here\nFIXLOG\nP1 - re-translated\n", encoding="utf-8")
+        r = self.run_cli("loopG", "polish", "ds-A", env={"POLISH_MAX_ROUNDS": "abc"})
+        self.assertEqual(r.rc, 1, r.text)
+        self.assertIn("POLISH_MAX_ROUNDS must be a whole number >= 1", r.text)
+        # Nothing was staged: no -P, and no fixer call was made (no counter).
+        self.assertFalse((text / "05_pass2" / "ds-A-P.md").exists())
+        self.assertFalse((PD / "counter").exists())
+
+    def test_polish_loop_approved_p_not_reworked(self):
+        # Non-negotiable 5: a -P that is already approved is never reworked. The
+        # loop stops, the -P is unchanged and the approval still stands.
+        text = self._seed_polish_cycle("loopE")
+        CD = text / "crit"
+        CD.mkdir(parents=True, exist_ok=True)
+        for i in (1, 2):
+            (CD / f"run-{i}.txt").write_text(
+                'P1|RHYTHM|"rewritten here" vs « le texte » - stilted\n', encoding="utf-8")
+        PD = text / "pol"
+        PD.mkdir(parents=True, exist_ok=True)
+        # Both runs stage the same -P, so the approval (content-addressed) stays
+        # valid across the re-run.
+        fix = "the winner text was rewritten here\nFIXLOG\nP1 - re-translated\n"
+        (PD / "fix-1.txt").write_text(fix, encoding="utf-8")
+        (PD / "fix-2.txt").write_text(fix, encoding="utf-8")
+        r = self.run_cli("loopE", "polish", "ds-A", env={
+            "FAKE_CRITIQUE_DIR": str(CD), "FAKE_POLISH_DIR": str(PD)})
+        self.assertEqual(r.rc, 0, r.text)
+        self.approve("loopE", "05_pass2/ds-A-P.md")
+        r = self.run_cli("loopE", "polish", "ds-A", env={
+            "POLISH_MAX_ROUNDS": "2", "FAKE_CRITIQUE_DIR": str(CD), "FAKE_POLISH_DIR": str(PD)})
+        self.assertEqual(r.rc, 0, r.text)
+        report = (text / "09_final" / "polish-report.md").read_text(encoding="utf-8")
+        self.assertIn("stop: the -P is approved - the loop will not rework it "
+                      "(non-negotiable 5)", report)
+        # The -P is unchanged and the approval still matches its content.
+        p_text = (text / "05_pass2" / "ds-A-P.md").read_text(encoding="utf-8")
+        self.assertIn("the winner text was rewritten here", p_text)
+        self.assertNotIn("reworked again", p_text)
+        import hashlib
+        sha = hashlib.sha256(p_text.encode("utf-8")).hexdigest()
+        rows = [line.split("\t") for line in
+                (text / "APPROVALS.tsv").read_text(encoding="utf-8").splitlines()
+                if line.startswith("05_pass2/ds-A-P.md")]
+        self.assertTrue(rows, "the -P approval row vanished")
+        self.assertEqual(rows[-1][1], sha, "the -P approval lapsed after the loop run")
+
     def test_58b_seed_replaces_report_and_copies_evidence(self):
         text = self.text("seed1")
         for d in ("00_source", "02_brief", "03_glossary", "06_qa/factqa",
@@ -4384,6 +4610,113 @@ class TestRunPhase(unittest.TestCase):
         self.assertIn("polish is contested for bp-A", r.text)
         self.assertFalse((self.tx / "09_final" / "target.md").exists())
         self.assertNotIn("05_pass2/bp-A-P.md", self._auto_approvals())
+
+    def test_run_loop_refines_p_gated(self):
+        # The refinement loop inside the run wrapper: POLISH_MAX_ROUNDS=2 opts
+        # in. The round-1 re-critique finds a new finding against the -P the
+        # initial fixer staged; the rework applies (regression clean); the round-2
+        # re-critique is clean, so the loop stops with the reworked -P and a
+        # per-round report history. The run then continues as gated (stops before
+        # publish).
+        CD = self.tx / "crit"
+        CD.mkdir(parents=True, exist_ok=True)
+        (CD / "run-1.txt").write_text(
+            'P1|TOO LITERAL|"variant one" vs « le texte » - flat; direction: re-solve\n',
+            encoding="utf-8")
+        (CD / "run-2.txt").write_text(
+            'P1|TOO LITERAL|"variant one" vs « le texte » - flat; direction: re-solve\n'
+            'P2|RHYTHM / REGISTER|"variant two" vs « le texte » - stilted\n',
+            encoding="utf-8")
+        # Round-1 re-critique (two critic calls): a new finding against the -P the
+        # initial fixer staged.
+        for i in (3, 4):
+            (CD / f"run-{i}.txt").write_text(
+                'P1|RHYTHM|"variant polished text" vs « le texte » - stilted; direction: re-solve\n',
+                encoding="utf-8")
+        # Round-2 re-critique: only already-applied entries -> clean -> stop.
+        for i in (5, 6):
+            (CD / f"run-{i}.txt").write_text(
+                'P1|TOO LITERAL|"variant one" vs « le texte » - flat; direction: re-solve\n'
+                'P2|RHYTHM / REGISTER|"variant two" vs « le texte » - stilted\n',
+                encoding="utf-8")
+        PD = self.tx / "polish"
+        PD.mkdir(parents=True, exist_ok=True)
+        (PD / "fix-1.txt").write_text(
+            "variant polished text\nFIXLOG\nP1 - re-translated\nP2 - re-translated\n",
+            encoding="utf-8")
+        (PD / "fix-2.txt").write_text(
+            "variant polished text reworked\nFIXLOG\nP1 - re-translated\n",
+            encoding="utf-8")
+        env = self._base_env(FAKE_CRITIQUE_DIR=str(CD), FAKE_POLISH_DIR=str(PD),
+                             POLISH_MAX_ROUNDS="2")
+        r = self._run("--gated", "--winner", "bp-A", env=env)
+        self.assertEqual(r.rc, 0, r.text)
+        report = (self.tx / "09_final" / "polish-report.md").read_text(encoding="utf-8")
+        self.assertIn("cycles: 2 (POLISH_MAX_ROUNDS=2; 1 rework(s) applied; "
+                      "stop: clean re-critique)", report)
+        self.assertIn("round 1: 1 new, unsatisfied finding(s); rework applied "
+                      "(regression rc 0)", report)
+        self.assertIn("round 2: re-critique clean (no new findings)", report)
+        p_text = (self.tx / "05_pass2" / "bp-A-P.md").read_text(encoding="utf-8")
+        self.assertIn("variant polished text reworked", p_text)
+        # 2 critic calls for the critique phase + 2 per re-critique round = 6;
+        # 2 fixer calls (initial + rework).
+        self.assertEqual((CD / "counter").read_text(encoding="utf-8"), "6")
+        self.assertEqual((PD / "counter").read_text(encoding="utf-8"), "2")
+        # gated: the run still stops before publish and hands off to the operator
+        self.assertIn("next: literary-translation run-t publish bp-A", r.text)
+
+    def test_run_loop_full_auto_approves_reworked_p(self):
+        # Full-auto: the loop reworks the -P inside polish, then the run's
+        # auto-approval binds to the REWORKED content (content-addressed: the
+        # approval row's sha is the reworked -P's sha, not the initial one).
+        CD = self.tx / "crit"
+        CD.mkdir(parents=True, exist_ok=True)
+        (CD / "run-1.txt").write_text(
+            'P1|TOO LITERAL|"variant one" vs « le texte » - flat; direction: re-solve\n',
+            encoding="utf-8")
+        (CD / "run-2.txt").write_text(
+            'P1|TOO LITERAL|"variant one" vs « le texte » - flat; direction: re-solve\n'
+            'P2|RHYTHM / REGISTER|"variant two" vs « le texte » - stilted\n',
+            encoding="utf-8")
+        for i in (3, 4):
+            (CD / f"run-{i}.txt").write_text(
+                'P1|RHYTHM|"variant polished text" vs « le texte » - stilted; direction: re-solve\n',
+                encoding="utf-8")
+        for i in (5, 6):
+            (CD / f"run-{i}.txt").write_text(
+                'P1|TOO LITERAL|"variant one" vs « le texte » - flat; direction: re-solve\n'
+                'P2|RHYTHM / REGISTER|"variant two" vs « le texte » - stilted\n',
+                encoding="utf-8")
+        PD = self.tx / "polish"
+        PD.mkdir(parents=True, exist_ok=True)
+        (PD / "fix-1.txt").write_text(
+            "variant polished text\nFIXLOG\nP1 - re-translated\nP2 - re-translated\n",
+            encoding="utf-8")
+        (PD / "fix-2.txt").write_text(
+            "variant polished text reworked\nFIXLOG\nP1 - re-translated\n",
+            encoding="utf-8")
+        env = self._base_env(
+            FAKE_CRITIQUE_DIR=str(CD), FAKE_POLISH_DIR=str(PD), POLISH_MAX_ROUNDS="2",
+            FAKE_READER_QUESTIONS="RQ1|Q: what colour?|MUST SAY: red|KEY: red",
+            FAKE_READER_ANSWERS="RQ1|ANSWER: red|BASIS: red",
+            READ_REGEN="1")
+        r = self._run("--winner", "bp-A", env=env)
+        self.assertEqual(r.rc, 0, r.text)
+        self.assertIn("published polished bp-A", r.text)
+        report = (self.tx / "09_final" / "polish-report.md").read_text(encoding="utf-8")
+        self.assertIn("cycles: 2 (POLISH_MAX_ROUNDS=2; 1 rework(s) applied; "
+                      "stop: clean re-critique)", report)
+        # The auto-approval binds to the reworked -P (the loop's final text).
+        import hashlib
+        p_text = (self.tx / "05_pass2" / "bp-A-P.md").read_text(encoding="utf-8")
+        self.assertIn("variant polished text reworked", p_text)
+        sha = hashlib.sha256(p_text.encode("utf-8")).hexdigest()
+        rows = [line.split("\t") for line in
+                (self.tx / "APPROVALS.tsv").read_text(encoding="utf-8").splitlines()
+                if line.startswith("05_pass2/bp-A-P.md\t")]
+        self.assertTrue(rows, "the -P approval row vanished")
+        self.assertEqual(rows[-1][1], sha, "the approval must bind to the reworked -P")
 
     # -- stop-on-failure ──────────────────────────────────────────────────────
 

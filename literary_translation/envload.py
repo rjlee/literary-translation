@@ -27,6 +27,12 @@ ENV_ALLOWLIST = {
     "LT_TIMEOUT_JUDGE", "LT_TIMEOUT_JUDGE_HEAVY", "LT_TIMEOUT_JUDGE_HEAVY_S",
     "LT_TIMEOUT_JUDGE_THINKING", "LT_TIMEOUT_QA", "LT_TIMEOUT_PING",
     "JUDGE_RETRY_SLEEP",
+    # polish refinement-loop knobs (item 1 of docs/quality-improvements-plan.md):
+    # POLISH_MAX_ROUNDS caps the re-critique/rework cycles (default 1 = the
+    # single-cycle cap); POLISH_MAX_CALLS caps the phase's model calls (default
+    # 400, mirroring RANK_MAX_CALLS). Both are runtime cost controls read from
+    # the environment; allowlisting them lets a per-text roster file set them.
+    "POLISH_MAX_ROUNDS", "POLISH_MAX_CALLS",
 }
 
 

@@ -219,6 +219,25 @@ derived from [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Bounded refinement loop: polish can rework the -P across rounds, within a
+  budget.** Polish was deliberately single-cycle — the advisory re-critique
+  detected residual findings and reported them, but the fix was withheld, so
+  they never got addressed. The refinement loop closes that gap: it re-critiques
+  the `-P`, and while new, unsatisfied findings remain and the budget holds,
+  reworks the `-P` (regression re-checked each round) and re-critiques again.
+  `POLISH_MAX_ROUNDS` (default 1 = today's single-cycle behaviour; 2-3 as an
+  opt-in) caps the rework rounds and `POLISH_MAX_CALLS` (default 400, mirroring
+  `RANK_MAX_CALLS`) caps the phase's model calls; both are refused loudly if
+  malformed, so a typo'd cost knob cannot become an unbounded or unexpectedly
+  cheap loop. The loop stops on a clean re-critique, the round cap, the call
+  budget, an unclean regression (keeps the last clean `-P`), a failed or
+  malformed fixer (keeps the last clean `-P`), or an incomplete re-critique
+  (never treated as clean). An already-approved `-P` is never reworked
+  (non-negotiable 5): the loop stops and the `-P` stays as approved, so any
+  rework re-approves through the normal machinery. The report keeps per-round
+  history (findings + diff per round), so nothing is silently dropped. The
+  default stays single-cycle until real-run evidence justifies more.
+
 - **A ranking computed from position noise is refused: judges below a
   reliability floor cannot decide.** `decide()` never consumed the agreement
   stats the sheet already printed, so a judge that flipped its verdict when
