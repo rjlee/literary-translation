@@ -219,6 +219,18 @@ derived from [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **A pre-registered plan for measuring translation quality on a real run.**
+  `docs/real-run-evidence-plan.md` defines what "better" means before any
+  real text runs: five rubric dimensions derived from approved artefacts
+  (voice-card rules, term-consistency flags, idiom-audit findings, fidelity
+  spot-checks over pre-registered spans, blind A-B preference), a two-variant
+  run design that measures the polish refinement loop's value instead of
+  assuming it, decision rules that map each outcome to the next lever
+  (quality-plan items 2b and 4, or prompt/model work), and recording
+  conventions — eval records committed under `docs/`, run artefacts
+  (`texts/`, `RUNLOG.tsv`) never. No code changes; the plan is committed
+  before the run so the rubric cannot drift mid-run.
+
 - **Bounded refinement loop: polish can rework the -P across rounds, within a
   budget.** Polish was deliberately single-cycle — the advisory re-critique
   detected residual findings and reported them, but the fix was withheld, so

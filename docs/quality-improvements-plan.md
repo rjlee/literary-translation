@@ -201,6 +201,9 @@ it becomes noise.
 5. **Items 4 and 5** — spikes; run them on a real text (not the frozen
    Verne target) before committing to phases.
 
+Items 3, 2a and 1 shipped 2026-12-09 (`8a4258a`, `f1bf0e7`, `f82af1b`). For
+how a real run is executed and measured, see `docs/real-run-evidence-plan.md`.
+
 ## What this plan deliberately does not touch
 
 - The deterministic gates and their refusals (non-negotiables 1–3).
