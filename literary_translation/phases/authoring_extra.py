@@ -230,6 +230,26 @@ def baseline(ctx, args):
     print(f"zero-shot baselines in {t}/05_pass2/*-Z.md")
 
 
+def _produce_inputs(ctx, src, brief, glos, inv, lean):
+    """Everything a candidate is a function of: the source, the approved brief and
+    binding, the inventions attachment, and the three prompts that shape the draft."""
+    prompts = ["pass1.md", "passtwo.md"] + ([] if lean else ["baseline.md"])
+    return ([str(src), str(brief), str(glos)] + list(inv)
+            + [str(ctx.root / "prompts" / p) for p in prompts])
+
+
+def _produce_outputs(ctx, lean):
+    """The files one produce run leaves behind, per producer."""
+    out = []
+    for en in _producer_names(ctx):
+        out.append(ctx.t / "04_pass1" / f"draft-{en}.md")
+        out.append(ctx.t / "05_pass2" / f"{en}-A.md")
+        out.append(ctx.t / "05_pass2" / f"{en}-B.md")
+        if not lean:
+            out.append(ctx.t / "05_pass2" / f"{en}-Z.md")
+    return out
+
+
 @register("produce")
 def produce(ctx, args):
     t = ctx.t
@@ -240,6 +260,18 @@ def produce(ctx, args):
     inv = _inventions(ctx)
     n_producers = len(_producer_names(ctx))
     lean = getattr(ctx.roster, "single_profile", "full") == "lean"
+    # Resume, don't re-sample: a candidate is expensive, and re-producing it on every
+    # restart silently rewrites the text (anchors included), which invalidates every
+    # align/gate/pair verdict bought so far. Same inputs and all outputs present
+    # therefore means "already produced"; --force buys a fresh sample deliberately.
+    ins = _produce_inputs(ctx, src, brief, glos, inv, lean)
+    stamp = t / ".deps" / "produce.json"
+    outs = _produce_outputs(ctx, lean)
+    if ("--force" not in args and stamp.is_file()
+            and all(p.is_file() for p in outs) and not deps.dep_stale(ctx, "produce", *ins)):
+        print(f"produce: candidates are current against the source, brief, binding, "
+              f"inventions and prompts - skipping (--force re-produces)")
+        return 0
     for en in _producer_names(ctx):
         model = ctx.roster.engine_model(en)
         draft = t / "04_pass1" / f"draft-{en}.md"
@@ -265,6 +297,7 @@ def produce(ctx, args):
         print(f"produced pass1 x{n_producers}, pass2 A/B x{n_producers}, zero-shot baseline skipped (lean) in {t}/04_pass1/ + {t}/05_pass2/")
     else:
         print(f"produced pass1 x{n_producers}, pass2 A/B x{n_producers}, zero-shot baselines x{n_producers} in {t}/04_pass1/ + {t}/05_pass2/")
+    deps.dep_record_required(ctx, "produce", *ins)
 
 
 # ---------------------------------------------------------------------- seed

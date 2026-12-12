@@ -1149,6 +1149,53 @@ class TestOrchestration(unittest.TestCase):
             self.assertTrue((text / "05_pass2" / f"{e}-B.md").is_file())
             self.assertTrue((text / "05_pass2" / f"{e}-Z.md").is_file())
 
+    def test_50a_produce_resumes_instead_of_resampling(self):
+        """A second produce on unchanged inputs must not rewrite the candidates.
+
+        Re-sampling on every restart silently changes the text and invalidates the
+        align/gate/pair verdicts already bought; --force is the deliberate re-roll.
+        """
+        text = self.text("prod4b")
+        for d in ("00_source", "02_brief", "03_glossary", "06_qa"):
+            (text / d).mkdir(parents=True, exist_ok=True)
+        (text / "00_source" / "source.txt").write_text("Source francais.\n", encoding="utf-8")
+        (text / "03_glossary" / "binding.md").write_text("# binding\n", encoding="utf-8")
+        (text / "02_brief" / "brief.md").write_text("# brief\n", encoding="utf-8")
+        self.approve("prod4b", "02_brief/brief.md")
+        self.approve("prod4b", "03_glossary/binding.md")
+
+        r = self.run_cli("prod4b", "produce")
+        self.assertEqual(r.rc, 0, r.text)
+        self.assertNotIn("skipping", r.text)
+        draft = text / "05_pass2" / "ds-A.md"
+        before = draft.read_text(encoding="utf-8")
+
+        r = self.run_cli("prod4b", "produce")
+        self.assertEqual(r.rc, 0, r.text)
+        self.assertIn("candidates are current", r.text)
+        self.assertEqual(draft.read_text(encoding="utf-8"), before)
+
+        r = self.run_cli("prod4b", "produce", "--force")
+        self.assertEqual(r.rc, 0, r.text)
+        self.assertNotIn("candidates are current", r.text)
+
+    def test_50b_produce_rebuilds_when_an_output_is_missing(self):
+        text = self.text("prod4c")
+        for d in ("00_source", "02_brief", "03_glossary", "06_qa"):
+            (text / d).mkdir(parents=True, exist_ok=True)
+        (text / "00_source" / "source.txt").write_text("Source francais.\n", encoding="utf-8")
+        (text / "03_glossary" / "binding.md").write_text("# binding\n", encoding="utf-8")
+        (text / "02_brief" / "brief.md").write_text("# brief\n", encoding="utf-8")
+        self.approve("prod4c", "02_brief/brief.md")
+        self.approve("prod4c", "03_glossary/binding.md")
+        self.assertEqual(self.run_cli("prod4c", "produce").rc, 0)
+
+        (text / "05_pass2" / "ds-A.md").unlink()
+        r = self.run_cli("prod4c", "produce")
+        self.assertEqual(r.rc, 0, r.text)
+        self.assertNotIn("candidates are current", r.text)
+        self.assertTrue((text / "05_pass2" / "ds-A.md").is_file())
+
     def test_51_mutate_calib_chain(self):
         text = self.text("prod4")
         (text / "05_pass2" / "_jury" / "calib").mkdir(parents=True, exist_ok=True)

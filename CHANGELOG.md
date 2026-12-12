@@ -7,6 +7,16 @@ derived from [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **`produce` resumes instead of re-sampling when nothing changed.** It ran the
+  producer unconditionally, so any restart of `run` rewrote `draft-*`, `-A`, `-B`
+  and `-Z` with a fresh sample. New bytes then invalidated every align, gate and
+  pair verdict already bought, and a quota-limited run could spend a whole window
+  re-buying the front of the pipeline — observed live on the Verne evidence run,
+  where one restart re-produced four candidates and forced the fifteen align
+  verdicts to be re-judged. It now records a `produce` dep stamp over the source,
+  brief, binding, inventions and the pass1/passtwo/baseline prompts, and skips
+  when that stamp is current and all outputs exist. `--force` re-rolls on purpose.
+  Tests cover the skip, the `--force` re-roll and a missing-output rebuild.
 - **A glossary line that forbids invention is no longer read as an invent mark.**
   `invented_sources` and `helpers.glossary_marks_invent` matched any line
   containing "invent" plus a bold name, so a gloss like
