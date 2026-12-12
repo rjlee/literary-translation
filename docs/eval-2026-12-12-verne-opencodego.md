@@ -1,0 +1,63 @@
+# Eval record — 2026-12-12, Verne (opencode-go pair)
+
+First measurement under `docs/real-run-evidence-plan.md`. The rubric and
+decision rules are registered in that plan (committed 2026-12-09, commit
+`e98ff49`); this record fixes the per-run parameters **before** any output was
+scored, then carries the scores.
+
+## Run parameters (registered before scoring)
+
+| | Variant A | Variant B |
+|---|---|---|
+| Slug | `verne-michel-strogoff-opencodego-v1` | `verne-michel-strogoff-opencodego-v1-loop2` |
+| Kind | fresh run | fresh run |
+| Knob | defaults (single-cycle polish) | `POLISH_MAX_ROUNDS=2` |
+| Roster | `.env.opencode-go` | `.env.opencode-go` |
+| Mode | `run` full-auto | `run` full-auto |
+
+- **Source**: Jules Verne, *Michel Strogoff*, chapter V of Part II, first three
+  pages (1,100 words). Public domain (Verne, 1876). Byte-identical to the
+  frozen Verne sources (md5 `485ca8ae26d978acdd6d19a75f3e56c7`); the frozen
+  targets were not modified.
+- **Panel**: producer `opencode-go/deepseek-v4.1-flash` (DeepSeek V4.1 Flash
+  1017); judges GLM 5.3 Flash, Qwen3.8 Flash, Grok 4.7; critic Grok 4.7;
+  fact-QA Qwen3.8 Flash; shadow MiniMax M3.
+- **Caveat, stated up front**: the pair ran `run` full-auto, so the judgment
+  stops (contested polish, pending `tokens-allow.txt`) were machine-waived
+  and the run published unattended. The evidence plan recommends gated
+  approvals; that preference was not followed here (user decision). Scores
+  below are therefore post-hoc human review of an unattended run, not a
+  gated certification.
+
+## Span sampling (fixed rule, no discretion)
+
+The source has 30 paragraphs. Ten spans are sampled as: every 3rd paragraph
+starting at the first prose paragraph — i.e. 1-based paragraphs 3, 6, 9, 12,
+15, 18, 21, 24, 27, 30. No span may be swapped after seeing the output.
+
+## Blind preference (dimension 5)
+
+The two `09_final/target.md` files are labelled by a fixed rule: sort the two
+files by `sha256` of their bytes; the lexicographically smaller digest is
+**Text 1**, the other **Text 2**. The mapping is recorded only after both
+scores are entered.
+
+## Rubric (0 = absent or wrong, 1 = partial, 2 = honoured)
+
+| # | Dimension | Scored against | A | B |
+|---|---|---|---|---|
+| 1 | Voice / register | `03_glossary/voice-card.md` rules, per rule | | |
+| 2 | Term consistency | decision-sheet term table, human adjudication of each flag | | |
+| 3 | Idiomaticity | `07_fixes/idiom/audit.md` findings, addressed + good | | |
+| 4 | Fidelity | 10 fixed spans, meaning preserved / nothing added or dropped | | |
+| 5 | Blind preference | Text 1 vs Text 2 preference (no knob shown) | | |
+
+Free-text notes per item go in the section below the table.
+
+## Scores
+
+_(filled after both runs complete)_
+
+## Decision
+
+_(per the plan's pre-registered decision rules)_
