@@ -7,6 +7,20 @@ derived from [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **`check-brief` accepts the Appendix C table form the digest prompt invites.**
+  The digest prompt gives each idiom row as
+  `FR: <snippet> | LITERAL: ... | TRAP: ... | KIND: ...`, which reads as a
+  table — and both models tested on a real run (DeepSeek V4.1 Flash, GLM 5.3
+  Flash) rendered Appendix C as a markdown table with a
+  `| FR | LITERAL | TRAP | KIND |` header. `parse_idiom_inventory` accepted
+  only the inline prefix row, so `check-brief` refused a complete digest with
+  "Appendix C is present but has no parseable ... row" and stopped the run at
+  the brief checkpoint. The parser now accepts a table whose header names the
+  four columns in any order, and still refuses a bullet-list appendix, a
+  header with no rows, an unrelated table (Appendix A's `FR | ITEM | PERIOD`
+  is not an inventory), and any row with no PIN/FREE/LICENSE decision in the
+  brief — the gate itself is unchanged.
+
 - **The two polish-loop `-P` approval tests hash the file's raw bytes.**
   `test_polish_loop_approved_p_not_reworked` and
   `test_run_loop_full_auto_approves_reworked_p` hashed the `-P` with

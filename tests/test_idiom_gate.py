@@ -190,6 +190,79 @@ class TestCheckBriefIdioms(unittest.TestCase):
         self.assertEqual(r.returncode, 2)
         self.assertIn("Appendix C is present but has no parseable", r.stdout + r.stderr)
 
+    # --- the table form the prompt's own row example invites ---------------
+    # Both models tested on a real run rendered the row grammar as a markdown
+    # table with a FR|LITERAL|TRAP|KIND header. That is the same inventory and
+    # must parse as one; refusing it blocked every run at the brief checkpoint.
+
+    def test_table_form_inventory_passes(self):
+        table = (
+            "# Digest\n\n## Appendix C - Idiom inventory\n\n"
+            "| FR | LITERAL | TRAP | KIND |\n|---|---|---|---|\n"
+            "| « il faisait un froid de canard » | it made a cold of duck "
+            "| made a cold of duck | idiom |\n"
+            "| « battre la semelle » | beat the sole | beat the sole | idiom |\n"
+            "| « continuer de plus belle » | continue more beautifully "
+            "| continued more beautifully | idiom |\n")
+        r = run_scores("check-brief", self.brief(BRIEF),
+                       "--idiom-inventory", self.digest(table))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("3 idiom row(s): 1 PIN, 1 FREE, 1 LICENSE", r.stdout)
+
+    def test_table_columns_may_come_in_any_order(self):
+        table = (
+            "## Appendix C\n\n"
+            "| KIND | TRAP | FR | LITERAL |\n|---|---|---|---|\n"
+            "| idiom | made a cold of duck | « il faisait un froid de canard » "
+            "| it made a cold of duck |\n"
+            "| idiom | beat the sole | « battre la semelle » | beat the sole |\n"
+            "| idiom | continued more beautifully | « continuer de plus belle » "
+            "| continue more beautifully |\n")
+        r = run_scores("check-brief", self.brief(BRIEF),
+                       "--idiom-inventory", self.digest(table))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_table_row_is_still_checked_against_the_brief(self):
+        table = (
+            "## Appendix C\n\n| FR | LITERAL | TRAP | KIND |\n|---|---|---|---|\n"
+            "| « battre la semelle » | beat the sole | beat the sole | idiom |\n"
+            "| « une invention » | an invention | an invention | idiom |\n")
+        r = run_scores("check-brief", self.brief(BRIEF),
+                       "--idiom-inventory", self.digest(table))
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("not decided", r.stdout + r.stderr)
+        self.assertIn("une invention", r.stdout + r.stderr)
+
+    def test_table_header_with_no_rows_is_refused(self):
+        table = "## Appendix C\n\n| FR | LITERAL | TRAP | KIND |\n|---|---|---|---|\n"
+        r = run_scores("check-brief", self.brief(BRIEF),
+                       "--idiom-inventory", self.digest(table))
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("Appendix C is present but has no parseable", r.stdout + r.stderr)
+
+    def test_bullet_list_appendix_is_still_refused(self):
+        # The observed failure mode: a bullet list with the facts but not the
+        # row grammar. It is a fault, not silence.
+        bullets = ("## Appendix C - Idiom inventory\n\n"
+                   "- « il faisait un froid de canard » - it made a cold of duck "
+                   "(trap: made a cold of duck)\n")
+        r = run_scores("check-brief", self.brief(BRIEF),
+                       "--idiom-inventory", self.digest(bullets))
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("Appendix C is present but has no parseable", r.stdout + r.stderr)
+
+    def test_appendix_a_table_is_not_an_inventory(self):
+        # Appendix A carries an FR column but not LITERAL/TRAP/KIND: it must
+        # not be read as the idiom inventory.
+        appendix_a = (
+            "# Digest\n\nAppendix A - Reader-gap inventory.\n\n"
+            "| FR | ITEM | PERIOD | READER WOULD GUESS |\n|---|---|---|---|\n"
+            "| « troïka » | a three-horse sled | period transport | a car |\n")
+        r = run_scores("check-brief", self.brief("- [R1] a decision\n"),
+                       "--idiom-inventory", self.digest(appendix_a))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("idiom decisions skipped", r.stdout)
+
 
 class TestTermsAddPins(unittest.TestCase):
     def setUp(self):

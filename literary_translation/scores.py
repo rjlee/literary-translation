@@ -3535,14 +3535,55 @@ def _idiom_match(a, b):
     return False
 
 
+_IDIOM_TABLE_COLS = ("FR", "LITERAL", "TRAP", "KIND")
+_TABLE_SEP_RE = re.compile(r"^:?-{2,}:?$")
+
+
+def _table_cells(line):
+    """Cells of a markdown table row, or None when the line is not one."""
+    t = line.strip()
+    if len(t) < 3 or not (t.startswith("|") and t.endswith("|")):
+        return None
+    return [c.strip() for c in t[1:-1].split("|")]
+
+
 def parse_idiom_inventory(path):
-    """Appendix C rows from a digest: [(fr, literal, trap, kind)]."""
+    """Appendix C rows from a digest: [(fr, literal, trap, kind)].
+
+    Two grammars are accepted. The prompt gives the row as
+    'FR: <snippet> | LITERAL: ... | TRAP: ... | KIND: ...', which reads as a
+    table and is rendered as one by every model tested (DeepSeek, GLM); so a
+    markdown table whose header names the four columns (in any order) parses
+    the same rows. The gate is unchanged: each row still needs exactly one
+    PIN/FREE/LICENSE decision in the brief. A table without those headers
+    (Appendix A's FR|ITEM|PERIOD|READER WOULD GUESS, say) is not an inventory.
+    """
     rows = []
+    cols = None
     for line in read(path).splitlines():
         m = IDIOM_INVENTORY_RE.match(line.strip())
         if m:
             rows.append((m.group("fr").strip(), m.group("literal").strip(),
                          m.group("trap").strip(), m.group("kind").strip()))
+            continue
+        cells = _table_cells(line)
+        if cells is None:
+            cols = None
+            continue
+        if cols is None:
+            names = [c.strip("*_ ").upper() for c in cells]
+            if all(k in names for k in _IDIOM_TABLE_COLS):
+                cols = {k: names.index(k) for k in _IDIOM_TABLE_COLS}
+            continue
+        if all(_TABLE_SEP_RE.match(c) for c in cells):
+            continue
+        if len(cells) != len(_IDIOM_TABLE_COLS):
+            # A row that does not line up is not silently re-split: it is
+            # left unparsed, and a digest with no parseable row still fails.
+            cols = None
+            continue
+        rows.append((cells[cols["FR"]], cells[cols["LITERAL"]],
+                     cells[cols["TRAP"]], cells[cols["KIND"]]))
     return rows
 
 
