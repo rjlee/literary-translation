@@ -8,7 +8,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from . import checks, deps, approvals, call
+from . import checks, deps, approvals, call, scores
 
 _INVENT_MARK_RE = re.compile(r"\*\*([^*]+)\*\*")
 
@@ -16,12 +16,13 @@ _INVENT_MARK_RE = re.compile(r"\*\*([^*]+)\*\*")
 def glossary_marks_invent(glossary_text):
     """True iff the glossary marks a bold item as invent-worthy.
 
-    Mirrors scores.py's invented_sources(): a line mentioning "invent" and
-    carrying a bold name. A bare "invent" token — including the "do not invent"
-    negative — is not a mark.
+    The mark is scores.line_marks_invent (the verb, un-negated) plus a bold
+    name; importing the rule keeps this hint and the inventions check in step.
+    A line that forbids invention ("keep as is; no invented address forms")
+    is not a mark, so a run does not chase a table the glossary has ruled out.
     """
     for line in glossary_text.splitlines():
-        if "invent" in line.lower() and _INVENT_MARK_RE.search(line):
+        if scores.line_marks_invent(line) and _INVENT_MARK_RE.search(line):
             return True
     return False
 

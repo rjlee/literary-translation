@@ -1809,6 +1809,33 @@ class TestInventions(unittest.TestCase):
         self.assertEqual(scores.invented_sources(g),
                          ["Ted Deulars", "Plume-dans-le-prose"])
 
+    def test_negated_invent_is_not_a_source(self):
+        # A bold line that forbids invention is not a mark: "no invented address
+        # forms" and "do not invent" both sent the run chasing a table the
+        # glossary had already ruled out.
+        g = tmpfile(self.d, "gneg.md",
+                    "# Binding\n"
+                    "5. **Harry Blount** \u2014 keep as is; no invented address forms.\n"
+                    "6. **Ivan Ogareff** \u2014 do not invent a pun name for him.\n"
+                    "7. **Simon** \u2014 keep as is.\n")
+        self.assertEqual(scores.invented_sources(g), [])
+
+    def test_line_marks_invent_accepts_the_positive_imperative(self):
+        self.assertTrue(scores.line_marks_invent(
+            "6. **Plume-dans-le-prose** \u2014 invent an irreverent pun name."))
+        self.assertFalse(scores.line_marks_invent(
+            "5. **Harry Blount** \u2014 no invented address forms."))
+        self.assertFalse(scores.line_marks_invent(
+            "6. **Ivan Ogareff** \u2014 do not invent a pun name."))
+
+    def test_the_invent_hint_mirrors_the_check(self):
+        sys.path.insert(0, str(REPO))
+        from literary_translation import helpers
+        self.assertFalse(helpers.glossary_marks_invent(
+            "5. **Harry Blount** \u2014 keep as is; no invented address forms.\n"))
+        self.assertTrue(helpers.glossary_marks_invent(
+            "6. **Ted Deulars** \u2014 invent an English pun name.\n"))
+
     def test_homophone_without_hearing_evidence_fails(self):
         # a gap: a row could declare a joke phrase and skip the blind test
         g = self.g1()

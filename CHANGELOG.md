@@ -7,6 +7,19 @@ derived from [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **A glossary line that forbids invention is no longer read as an invent mark.**
+  `invented_sources` and `helpers.glossary_marks_invent` matched any line
+  containing "invent" plus a bold name, so a gloss like
+  "**Harry Blount** — keep as is; … no invented address forms" counted as a
+  request to invent. On a real run that sent `invent` down two model calls, it
+  correctly produced no rows (the glossary says no licensed invention exists),
+  and prep hard-failed with "no complete candidate set after two attempts". The
+  mark is now the positive imperative: the verb `invent` (word-bounded, so
+  "invented"/"invention" do not count) with no negation immediately before it.
+  The hint and the check share one rule, so they cannot drift. Tests pin
+  "no invented …", "do not invent", and the positive "invent an English pun
+  name".
+
 - **`check-brief` accepts the Appendix C table form the digest prompt invites.**
   The digest prompt gives each idiom row as
   `FR: <snippet> | LITERAL: ... | TRAP: ... | KIND: ...`, which reads as a

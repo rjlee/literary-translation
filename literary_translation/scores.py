@@ -2104,6 +2104,13 @@ def missing_binding_names(text, names):
 
 
 INVENT_SOURCE_RE = re.compile(r"\*\*([^*]+)\*\*")
+# The verb, not the family: "invented" and "invention" are description, not
+# instruction. A negation immediately before it ("do not invent", "no ...
+# invent") forbids the invention rather than marking it.
+INVENT_VERB_RE = re.compile(r"\binvent\b", re.I)
+INVENT_NEG_BEFORE_RE = re.compile(
+    r"\b(?:no|not|never|without|don'?t|do\s+not|cannot|can'?t|avoid)\b"
+    r"[^.;!?]{0,40}$", re.I)
 # An honest "there is no good match" is not a pin. The whole point of the table is
 # to stop a meaning pun being blessed as a sound pun, so this fails closed.
 WEAK_SOUND_RE = re.compile(
@@ -2111,11 +2118,27 @@ WEAK_SOUND_RE = re.compile(
     r"not fully carr|does not carry|cannot carry", re.I)
 
 
+def line_marks_invent(line):
+    """True when a glossary line positively instructs an invention.
+
+    A glossary decides "invent an English pun name" for a bold name, but uses
+    the same vocabulary to forbid one ("**X** - do not invent...") and to say
+    what it did not do ("keep as is; no invented address forms"). Only the
+    positive imperative is a mark, so a bold line that rules invention out
+    cannot send the pipeline chasing an invention the glossary has already
+    refused. `helpers.glossary_marks_invent` imports this same rule.
+    """
+    for m in INVENT_VERB_RE.finditer(line):
+        if not INVENT_NEG_BEFORE_RE.search(line[:m.start()]):
+            return True
+    return False
+
+
 def invented_sources(glossary_path):
     """Bold glossary terms whose entry says to invent an English rendering."""
     out = []
     for line in read(glossary_path).splitlines():
-        if "invent" not in line.lower():
+        if not line_marks_invent(line):
             continue
         mm = INVENT_SOURCE_RE.search(line)
         if mm:
