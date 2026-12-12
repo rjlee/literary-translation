@@ -28,6 +28,27 @@ scored, then carries the scores.
   approvals; that preference was not followed here (user decision). Scores
   below are therefore post-hoc human review of an unattended run, not a
   gated certification.
+- **Second deviation, recorded at registration**: the evidence plan argues the
+  first real run should use a text other than the frozen Verne pair, to keep
+  the frozen comparison clean. The user asked for Verne here (as a new,
+  independent version of the same excerpt), so this run does not exercise the
+  "different text" axis. The frozen sources and targets were not modified, and
+  both variants start from the identical source bytes, so the A/B comparison
+  itself is unaffected.
+
+## Evidence artefacts (where each score comes from)
+
+| Score | Artefact the pipeline writes |
+|---|---|
+| 1 Voice | `03_glossary/voice-card.md` (rules) vs `09_final/target.md` |
+| 2 Term consistency | `05_pass2/decision-sheet.md` term table; `05_pass2/_jury/summary.json` for agreement |
+| 3 Idiomaticity | `07_fixes/idiom/audit.md` findings plus the final text |
+| 4 Fidelity | the ten sampled spans, source vs `09_final/target.md` |
+| 5 Blind preference | the two `09_final/target.md` files, labelled by the sha256 rule above |
+
+The panel that produced and judged the run is recorded per phase in
+`RUNLOG.tsv` and printed as `roster <file>` at each phase start; it is quoted
+below once both runs finish.
 
 ## Span sampling (fixed rule, no discretion)
 
