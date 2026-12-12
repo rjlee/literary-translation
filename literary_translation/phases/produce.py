@@ -945,6 +945,13 @@ def gate(ctx, args):
                 if not helpers.align_cache_ok(ctx, str(k), str(sent)):
                     ok = False
             if ok:
+                # No per-candidate record: the verdicts predate byte tracking (a
+                # pre-stamp run) or their record was removed by hand. Adopting them
+                # is the documented fail-open for old runs, but it must be visible:
+                # the stamp written below says "judged against these bytes" and
+                # nothing in the files can prove that claim.
+                print(f"align: adopting {len(seen)} verdict(s) for {a} with no "
+                      f"per-candidate record - they predate byte tracking", file=sys.stderr)
                 deps.cand_stamp(ctx, str(a_stamp), *shared, *(str(k) for k in seen))
                 continue
         if record_stale:

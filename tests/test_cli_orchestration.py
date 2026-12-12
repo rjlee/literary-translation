@@ -640,6 +640,9 @@ class TestOrchestration(unittest.TestCase):
         (gd / "ds-A--gem.md").write_text("Q01|Yes|ok\nQ02|No|dropped a number\n", encoding="utf-8")
         r = self.run_cli("fixg3", "gate")
         self.assertEqual(r.rc, 0, r.text)
+        # fable-A's align verdicts were written by hand with no per-candidate
+        # record: adopting them is the documented fail-open, but it must say so.
+        self.assertIn("no per-candidate record", r.text)
         self.assertTrue((text / "07_fixes" / "_hot" / "ds-A.fixed.sha").is_file())
         self.assertTrue((text / "07_fixes" / "_hot" / "ds-A.fixed-text.sha").is_file())
         (gd / "ds-A-F--mm.md").write_text("Q01|Yes|ok\nQ02|No|lone repair dissent\n", encoding="utf-8")

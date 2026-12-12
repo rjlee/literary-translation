@@ -7,6 +7,12 @@ derived from [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Coverage evidence adopted without a per-candidate record now says so.** A
+  `-F` candidate rebuilt by `fix-gate` has its align verdicts dropped and
+  re-judged, and `pick` refuses per-candidate stamps whose bytes changed. The
+  one gap was the legacy fail-open: verdicts present, no record — adopted and
+  stamped as if judged against the current bytes, silently. It prints now.
+
 - **`produce` resumes instead of re-sampling when nothing changed.** It ran the
   producer unconditionally, so any restart of `run` rewrote `draft-*`, `-A`, `-B`
   and `-Z` with a fresh sample. New bytes then invalidated every align, gate and
