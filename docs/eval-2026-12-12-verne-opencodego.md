@@ -75,6 +75,31 @@ scores are entered.
 
 Free-text notes per item go in the section below the table.
 
+## Execution constraints (recorded 2026-12-12)
+
+The first attempt stopped, not on a gate but on an environmental limit: the
+OpenCode Go five-hour window was exhausted mid-`align` (HTTP 402, "limit is
+used up"). The judge call then retried against the exhausted quota for 30
+minutes before failing, and the run stopped with `the gate could not judge`.
+
+- Measured: ~55 model calls exhausted one five-hour window. The subscription
+  itself is healthy (5-hour window at 100% after the rollover, week 60%, month
+  80%) - the constraint is how many calls one window buys, at this producer's
+  token size.
+- Root cause of the size: the producer's long calls (a 1,100-word digest ran
+  ~9 minutes with `LT_TIMEOUT=1800`; the 600 s default killed it mid-call).
+- Decision (user, 2026-12-12): continue across windows rather than shrink the
+  text or move the producer off DeepSeek. The supervisor
+  (`/tmp/opencode/lt-supervise.sh`, repo-external) restarts the run when it dies
+  on quota, waits for the five-hour reset (HH:24:47 UTC), and **stops on any
+  non-quota failure** - a refusal is never retried as if it were transient.
+- Consequence for the record: the pair spans several windows, so wall-clock
+  time is not a measurement here. Call counts and phases come from `RUNLOG.tsv`,
+  which is the honest unit.
+- Also recorded: the supervisor kill after a quota hit loses the call in flight
+  (the verdict is written only on success), so a window boundary can cost one
+  call of progress. No artefact is left half-written.
+
 ## Scores
 
 _(filled after both runs complete)_
