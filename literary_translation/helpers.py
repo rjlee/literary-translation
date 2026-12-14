@@ -918,6 +918,20 @@ def polish_dep_paths(ctx, alias_p, candidate, src, brief, glos):
     return paths
 
 
+def factqa_candidates(t):
+    """The candidate pool whose fact-QA chains a round consumes.
+
+    Under SKIP_BASELINES the reference-only -Z baseline is not judged and buys
+    no chain, so it must be excluded from every factqa stamp and evidence check
+    too; otherwise the stamp written without Z looks unstamped the moment a
+    consumer passes the whole pool.
+    """
+    files = sorted(f for f in Path(t).glob("05_pass2/*-[ABFZ].md") if f.is_file())
+    if os.environ.get("SKIP_BASELINES") == "1":
+        files = [f for f in files if not f.name.endswith("-Z.md")]
+    return files
+
+
 def factqa_evidence(ctx, *candidates):
     out = []
     t = ctx.t

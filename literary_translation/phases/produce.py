@@ -600,12 +600,10 @@ def factqa_all(ctx, args):
         candidates = []
         print("factqa-all: --shared-only - building the shared chain only (no per-candidate chains)", file=sys.stderr)
     else:
-        candidates = [f for f in sorted(t.glob("05_pass2/*-[ABFZ].md")) if f.is_file()]
         # A zero-shot baseline can never be selected (pick refuses it as a
         # leader), so a full fact-QA chain for it is evidence nobody consumes.
         # rank sets SKIP_BASELINES; the gate already honours the same flag.
-        if os.environ.get("SKIP_BASELINES") == "1":
-            candidates = [f for f in candidates if not f.name.endswith("-Z.md")]
+        candidates = helpers.factqa_candidates(t)
     shared_stamped = (t / ".deps" / "factqa.json").is_file()
     for f in candidates:
         a = f.name[:-3]
@@ -719,7 +717,7 @@ def factqa_all(ctx, args):
         str(ctx.root / "prompts" / "factqa-compare.md"),
         str(ctx.root / "prompts" / "backtranslate.md"),
         str(ctx.root / "prompts" / "factqa-source-agree.md"),
-        *_fd_paths(t, "05_pass2/*-[ABFZ].md"), *fqev)
+        *[str(f) for f in candidates], *fqev)
     return 0
 
 
@@ -800,7 +798,7 @@ def factqa_adjudicate(ctx, args):
             str(ctx.root / "prompts" / "judge-fidelity.md"), str(brief), str(glos))
     # Adjudication adds verdict files under _jury/factqa; refresh the evidence stamp
     # so pick does not see its own new evidence as unstamped.
-    candidates = [f for f in sorted(t.glob("05_pass2/*-[ABFZ].md")) if f.is_file()]
+    candidates = helpers.factqa_candidates(t)
     fqev = helpers.factqa_evidence(ctx, *candidates)
     deps.dep_record_required(
         ctx, "factqa-evidence", str(src), str(brief),
@@ -809,7 +807,7 @@ def factqa_adjudicate(ctx, args):
         str(ctx.root / "prompts" / "factqa-compare.md"),
         str(ctx.root / "prompts" / "backtranslate.md"),
         str(ctx.root / "prompts" / "factqa-source-agree.md"),
-        *_fd_paths(t, "05_pass2/*-[ABFZ].md"), *fqev)
+        *[str(f) for f in candidates], *fqev)
     return 0
 
 

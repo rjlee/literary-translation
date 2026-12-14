@@ -3156,6 +3156,30 @@ class TestOrchestration(unittest.TestCase):
         self.assertTrue((fq / "ds-Z.bt.md").is_file())
         self.assertTrue((fq / "ds-Z.ans.md").is_file())
 
+    # 72bb -- SKIP_BASELINES: an old -Z fact-QA chain must not read as unstamped
+
+    def test_72bb_skip_baselines_factqa_evidence_excludes_old_z_chain(self):
+        text = self.text("skipbase72bb")
+        for d in ("00_source", "02_brief", "03_glossary", "06_qa", "05_pass2"):
+            (text / d).mkdir(parents=True, exist_ok=True)
+        (text / "00_source" / "source.txt").write_text("Source francais.\n", encoding="utf-8")
+        (text / "02_brief" / "brief.md").write_text("# brief\n", encoding="utf-8")
+        (text / "03_glossary" / "binding.md").write_text("# binding\n", encoding="utf-8")
+        (text / "06_qa" / "questions-quality.md").write_text("Q01|QG|names kept.\n", encoding="utf-8")
+        (text / "06_qa" / "terms.txt").write_text("Name\tName\n", encoding="utf-8")
+        (text / "05_pass2" / "ds-A.md").write_text("candidate A\n", encoding="utf-8")
+        (text / "05_pass2" / "ds-Z.md").write_text("baseline Z\n", encoding="utf-8")
+        r = self.run_cli("skipbase72bb", "factqa-all")
+        self.assertEqual(r.rc, 0, r.text)
+        self.assertTrue((text / "06_qa" / "factqa" / "ds-Z.cmp.md").is_file())
+        r = self.run_cli("skipbase72bb", "factqa-all", env={"SKIP_BASELINES": "1"})
+        self.assertEqual(r.rc, 0, r.text)
+        stamp = json.loads((text / ".deps" / "factqa-evidence.json").read_text(encoding="utf-8"))
+        self.assertFalse(any("ds-Z" in k for k in stamp),
+                         "the skip-baselines evidence stamp recorded the baseline")
+        r = self.run_cli("skipbase72bb", "pick", env={"SKIP_BASELINES": "1"})
+        self.assertNotIn("fact-QA evidence does not match its stamp", r.text)
+
     # 72c -- SKIP_BASELINES: no gate/align verdicts for a reference-only -Z ───
 
     def test_72c_skip_baselines_skips_gate_and_align(self):

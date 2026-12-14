@@ -7,6 +7,13 @@ derived from [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **`SKIP_BASELINES` fact-QA evidence stays consistent.** `factqa-all` skipped
+  the reference-only `-Z` baseline when the flag was set, but its evidence
+  stamp and `pick`'s check still included an older baseline chain, so `pick`
+  refused the run with `fact-QA evidence does not match its stamp`. Both phases
+  now use one shared `factqa_candidates` pool (baseline excluded under the
+  flag) for the guard, the stamp and the check.
+
 - **Gate judges check required quoted renderings literally.** Calibration on the
   Verne run exposed a majority miss (glm and qwen passed Q21 while the required
   `finger-cymbals` help-in had been stripped from the candidate; argon caught

@@ -90,9 +90,10 @@ def pick(ctx, args):
         raise SystemExit(1)
     candidates = sorted(m for m in globmod.glob(str(t / "05_pass2" / "*-[ABFZ].md"))
                        if Path(m).is_file())
-    if helpers.factqa_guard(ctx, src, brief, *candidates) != 0:
+    factqa_candidates = [str(f) for f in helpers.factqa_candidates(t)]
+    if helpers.factqa_guard(ctx, src, brief, *factqa_candidates) != 0:
         raise SystemExit(1)
-    fqev = helpers.factqa_evidence(ctx, *candidates)
+    fqev = helpers.factqa_evidence(ctx, *factqa_candidates)
     if fqev:
         _require_shared_stamp(ctx, t, "factqa-evidence", "fact-QA evidence", "factqa-all")
     if deps.evidence_current(ctx, "factqa-evidence", "fact-QA", src, brief,
@@ -101,7 +102,7 @@ def pick(ctx, args):
                             ctx.root / "prompts" / "factqa-compare.md",
                             ctx.root / "prompts" / "backtranslate.md",
                             ctx.root / "prompts" / "factqa-source-agree.md",
-                            *candidates, *fqev) != 0:
+                            *factqa_candidates, *fqev) != 0:
         raise SystemExit(1)
     aliases = [Path(f).name[:-3] for f in candidates]
     if not aliases:
