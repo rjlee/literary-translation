@@ -51,7 +51,7 @@ FRENCH_PROMPT_SHA256 = {
     "idiom-check.md": "8ca4cf18513508023e3181bf6672562c2e19ecf47fff41500ce04f84cff297c0",
     "invent.md": "1857218599168afb32a0308155b229b7ab8cda36906261a2b22e9aee1bbe54dd",
     "judge-core.md": "4d8a1ca18013562a618ec52927eb46215389a131ded6f8045606a66e17c4bfc7",
-    "judge-fidelity.md": "db8a209c1872b2f029b0b42736908c916990366725101f4c4053f1f0b42ee9ea",
+    "judge-fidelity.md": "4c448fea48852d8f670d1597555aea48eba5091c74a4b3bd8d00a9845afb0bb3",
     "judge-pair.md": "569ec43f1027c2fed5fb15f7a8845dd461c455d126052f305e8bc8a3043e73f9",
     "mutate.md": "1f9ad9f3a6abe69eaa7b492d81d81838daea7d7267f03d34cbbfafb07461b0d9",
     "pass1.md": "eaeaacff716fdb2744612c4c4bf789b03082fb95a2c8b3cb1aaf66886a9a2f5f",

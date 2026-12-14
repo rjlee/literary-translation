@@ -17,6 +17,8 @@ Where the brief licenses a joke, a pun, or a comic substitution because the effe
 
 Universal questions fail on a SINGLE violation. When a question asks that every X is preserved, that no Y is changed, or that something holds across the text, check EVERY occurrence of the thing asked about - not just the first one you find. Answer No if any one occurrence is omitted, altered, shifted, or inverted, even when other occurrences of the same thing are correct. A candidate that preserves one instance while breaking another still fails. Quote the specific broken occurrence, not a passing one.
 
+Required renderings are checked literally. When a question marks quoted English strings as required renderings - exact phrases that must appear, such as a listed item in a universal question - verify that each required quotation appears in the candidate with the required count and scope (ignoring markdown emphasis such as *italics* around a word). An omitted or reworded required quotation is a No even if the surrounding sentence still reads naturally. Strings a question marks as prohibited ("not ...") are faults only if they appear. In the justification, name the required quotation that is missing or altered.
+
 Output format - strict, exactly one line per QG question, numbered as in the question list:
 
 Q01|Yes|short justification

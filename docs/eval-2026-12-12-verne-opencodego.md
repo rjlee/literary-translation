@@ -322,6 +322,32 @@ recorded model outputs in the opencode session database (verified against the
 old stamp hashes with no model calls) and the phase resumed to rebuild only
 the two changed candidates.
 
+### 10. Calibration caught a majority miss on a required quoted rendering (fixed)
+
+After the scoped fact-QA rebuild the run resumed at the top (19:16Z). Because
+gate had repaired A into A-F, mutation re-sampled 8 mutants on the A-F parent
+and calibration re-ran (27 judge calls); this re-buy was necessary (the parent
+changed). Calibration failed at 19:57Z: 6/8 mutants were caught by the gate,
+m5 (a dropped sentence) by coverage, and **m8 was missed by every channel**.
+m8 strips only `— her finger-cymbals` after `the clatter of her *crotales*`;
+Q21 explicitly requires one `"finger-cymbals"` help-in. Argon flagged Q21|No;
+glm and qwen both voted Yes and quoted the crotales clause without noticing
+the missing gloss. Majority is 2/3, so the gate passed; target-side gloss
+removal is invisible to source alignment, so coverage had nothing to catch
+(a lone qwen S10 MISSING was dissent). The supervisor left the run stopped
+(377 calls total).
+
+The output is a genuine certification failure, not a harness defect: the
+panel did not apply a literal requirement that was already in Q21. Fix:
+`prompts/judge-fidelity.md` now instructs the judge to check every quoted
+English string a question presents as a required rendering literally
+(ignoring markdown emphasis), fail on an omitted or reworded one even when the
+sentence reads naturally, and name the missing/altered quotation in the
+justification. Cost of the fix: the judge-fidelity prompt hash changes, so
+current gate/calib/factqa-adjudication verdicts are stale and will be
+re-bought on resume (estimated 40-45 judge calls); shared fact-QA answers and
+per-candidate candidate chains are untouched by this prompt and stay cached.
+
 ## Scores
 
 _(filled after both runs complete)_

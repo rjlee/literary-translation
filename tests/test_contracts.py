@@ -120,6 +120,16 @@ class TestJudgePromptContracts(unittest.TestCase):
         self.assertIn("SINGLE violation", text)
         self.assertIn("EVERY occurrence", text)
 
+    def test_fidelity_prompt_requires_literal_quoted_renderings(self):
+        """calibration: glm and qwen passed Q21 while the required
+        'finger-cymbals' help-in was stripped from the candidate. A question that
+        marks quoted English strings as required renderings must have each one
+        checked literally, and an omitted one must fail."""
+        text = read_prompt("judge-fidelity.md")
+        self.assertIn("Required renderings are checked literally", text)
+        self.assertIn("required quotation", text)
+        self.assertIn("omitted or reworded", text)
+
     def test_pair_prompt_is_source_hidden_and_parseable(self):
         from common import read_prompt
         text = read_prompt("judge-pair")

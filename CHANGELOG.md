@@ -7,6 +7,15 @@ derived from [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Gate judges check required quoted renderings literally.** Calibration on the
+  Verne run exposed a majority miss (glm and qwen passed Q21 while the required
+  `finger-cymbals` help-in had been stripped from the candidate; argon caught
+  it). `prompts/judge-fidelity.md` now tells a judge to verify every quoted
+  English string that a question presents as a required rendering, ignoring
+  markdown emphasis, and to name the missing or altered quotation in its
+  justification. A universal question's omission still fails on one missing
+  quoted item.
+
 - **Fact-QA source agreement is cached.** `factqa-all` re-called the
   `factqa-source-agree` judge on every invocation even when the question list,
   both source-answer passes and the roster were unchanged (measured on the
