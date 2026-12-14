@@ -15,9 +15,10 @@ derived from [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   Verne evidence run that pattern cost three quarantined attempts and then a
   give-up, with the actual cause invisible until the process exited. The budget
   loop now spends its time in 15 s slices and watches the engine's event stream
-  for `provider.quota`; a refusal exits 75 at once. `model_call` never re-buys a
-  refused call, and `run` says "the provider quota is exhausted; this is not a
-  phase failure; no finished work was lost" before its phase message.
+  for `provider.quota`; a refusal exits 75 at once. `model_call` and
+  `judge_call` never re-buy a refused call, and `run` says "the provider quota is
+  exhausted; this is not a phase failure; no finished work was lost" before its
+  phase message.
 
 - **`mutate` resumes instead of re-sampling the mutant set.** The same defect as
   `produce`, in the phase that runs just before `rank`: every restart re-bought

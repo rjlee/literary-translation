@@ -89,6 +89,11 @@ def judge_call(ctx, judge, prompt, outfile, *attachments, reasoning_effort=None)
                 # same broken launch twice (review 2026-12-08, finding 6).
                 print(f"judge_call: {judge} could not launch the engine (rc=127) - not retrying a broken toolchain", file=sys.stderr)
                 return rc
+            if rc == call.QUOTA_EXIT:
+                # A quota refusal is a stop: the second attempt meets the same
+                # wall and only delays the phase's honest exit.
+                print(f"judge_call: {judge} was refused on '{prompt}' - the provider quota is exhausted; not retrying", file=sys.stderr)
+                return rc
             print(f"judge_call: {judge} attempt {try_} failed", file=sys.stderr)
             if try_ < 2:
                 import time

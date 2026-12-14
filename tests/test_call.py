@@ -440,6 +440,15 @@ class TestRetryPolicy(unittest.TestCase):
         self.assertEqual(m.call_count, 1)
         slp.assert_not_called()
 
+    def test_judge_call_does_not_retry_a_quota_refusal(self):
+        """A refused judge call is a stop, not a transient failure (exit 75)."""
+        rc, m, slp, err = self._call(helpers.judge_call, "j1", "prompt", "out.md",
+                                      exit_code=call.QUOTA_EXIT)
+        self.assertEqual(rc, call.QUOTA_EXIT)
+        self.assertEqual(m.call_count, 1, "a refused call must not be re-bought")
+        slp.assert_not_called()
+        self.assertIn("quota is exhausted", err)
+
     def test_model_call_does_not_retry_a_launch_failure(self):
         rc, m, slp, err = self._call(helpers.model_call, "example/model", "prompt",
                                       "out.md", exit_code=127)
