@@ -7,6 +7,36 @@ derived from [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Token totals are recorded instead of always 0.** `_jq_totals` read
+  `tokens.total` from opencode's `step_finish` event, but the engine emits
+  `{input, output, reasoning, cache: {read, write}}` with no `total` key, so
+  `RUNLOG.tsv` showed `tokens=0` for every opencode-go and commandcode call and
+  no token-cost question could be answered from the log. It now prefers an
+  explicit numeric total (older builds and the fake engine) and otherwise sums
+  input + output + reasoning + cache read/write. A live probe then recorded
+  `tokens=1833 cost=0.007364` where it used to record 0.
+
+- **Headless calls no longer carry the repository `AGENTS.md`.** opencode
+  injects the project's `AGENTS.md` (14.7 KB, ~3.9k input tokens) into every
+  session whose working directory is inside the repo; a headless call is
+  tool-denied and reads only its attachments, so those instructions were pure
+  per-call cost on ~155 judge/align calls. Measured with one identical one-word
+  prompt: 5,742 input tokens from the repo root, 1,785 from an empty directory,
+  5,733 from the empty directory with `AGENTS.md` copied in. `call.run` now
+  launches the engine from a stable per-repo neutral directory that carries
+  only `.opencode/agents/*.md` (refreshed each call so a changed runner agent
+  still applies) and resolves relative attachment paths against the repo root.
+  A live `literary-translation call ... ping` probe recorded 1,833 tokens /
+  $0.007364 against 5,7xx / $0.0267 before.
+
+- **Fidelity judges no longer receive the QQ lines they are told to ignore.**
+  `judge-fidelity` says "Ignore QQ lines entirely", yet the full question list
+  was attached: on the Verne text 8 QQ lines were 1.7 KB of the 6.9 KB list,
+  ~4% of every judge call. `judge_fidelity_checked` now attaches a stable
+  QG-only copy (`qg_only_questions`, keyed by content hash so identical content
+  keeps one path); the original list stays the authority for validation, retry
+  subsets and abstention.
+
 - **A provider quota refusal stops the call instead of looking like a slow
   model.** opencode answers a 402 by holding the request and scheduling its own
   retry hours later, so the pipeline saw only silence: the phase spent its whole

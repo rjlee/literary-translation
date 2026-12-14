@@ -613,13 +613,46 @@ def review_cache_ok(ctx, verdict_file, changes):
     return checks.run_scores("check-ids", [verdict_file, f"change:{changes}", "--status"]) == 0
 
 
+def qg_only_questions(qfile):
+    """A QG-only copy of the question list for judge-fidelity calls.
+
+    The fidelity prompt says "Ignore QQ lines entirely", yet the full list was
+    attached: on the Verne text the 8 QQ lines were 1.7 KB of the 6.9 KB list,
+    ~4% of every judge call and pure ignored payload. Return a stable copy
+    carrying only the QG lines; the original stays the authority for
+    validation, retry subsets and abstention.
+    """
+    p = Path(qfile)
+    try:
+        text = p.read_text(encoding="utf-8")
+    except OSError:
+        return str(qfile)
+    lines = text.splitlines(keepends=True)
+    kept = [line for line in lines if "|QQ|" not in line]
+    if len(kept) == len(lines) or not kept:
+        return str(qfile)
+    import hashlib
+    digest = hashlib.sha1(text.encode("utf-8")).hexdigest()[:16]
+    uid = getattr(os, "getuid", lambda: 0)()
+    d = Path(tempfile.gettempdir()) / f"lt-qg-{uid}"
+    try:
+        d.mkdir(parents=True, exist_ok=True)
+        out = d / f"questions-{digest}.md"
+        if not out.is_file():
+            out.write_text("".join(kept), encoding="utf-8")
+    except OSError:
+        return str(qfile)
+    return str(out)
+
+
 def judge_fidelity_checked(ctx, judge, outfile, candidate, src, qfile, brief, glos, reasoning_effort=None):
     """A fidelity judge with a self-contradiction guard."""
     # An empty QG question set would pass this gate vacuously (min_lines=0
     # matches no verdicts): refuse loudly, exactly as produce/pick do.
     n = qg_count_or_exit(ctx, str(qfile))
+    qg_file = qg_only_questions(qfile)
     judge_verdict(ctx, judge, "judge-fidelity", outfile, RX_FID, n,
-                  src, candidate, qfile, brief, glos, abstain_q=qfile, reasoning_effort=reasoning_effort)
+                  src, candidate, qg_file, brief, glos, abstain_q=qfile, reasoning_effort=reasoning_effort)
     if checks.run_scores("check-verdicts", [outfile, qfile]) != 0:
         print(f"judge {judge}: verdict self-contradictory or repeated for {Path(candidate).name} - re-asking once", file=sys.stderr)
         try:
@@ -627,7 +660,7 @@ def judge_fidelity_checked(ctx, judge, outfile, candidate, src, qfile, brief, gl
         except Exception:
             pass
         judge_verdict(ctx, judge, "judge-fidelity", outfile, RX_FID, n,
-                      src, candidate, qfile, brief, glos, abstain_q=qfile, reasoning_effort=reasoning_effort)
+                      src, candidate, qg_file, brief, glos, abstain_q=qfile, reasoning_effort=reasoning_effort)
         if checks.run_scores("check-verdicts", [outfile, qfile]) != 0:
             # Verbose judges echo every answer and then append "repeat not permitted"
             # lines. The verdicts are complete; the echoes are not new votes. Keep

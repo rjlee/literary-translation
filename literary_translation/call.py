@@ -145,7 +145,45 @@ def _quota_refusal(out_fh):
     return "provider quota exhausted"
 
 
-def _run_engine(argv_list, out_fh, call_env, timeout):
+def _neutral_cwd(root):
+    """A project-less working directory for headless calls, carrying only agents.
+
+    opencode injects the project's AGENTS.md into every session whose working
+    directory sits inside the repository - 14.7 KB (~3.9k input tokens) on this
+    repo, measured per call: the same one-word prompt costs 5,742 input tokens
+    from the repo root and 1,785 from an empty directory, and copying AGENTS.md
+    into the empty directory brings it back to 5,733. A headless call is
+    tool-denied and reads only its attachments, so the developer instructions
+    are pure per-call cost.
+
+    Run the engine from a neutral directory that carries just the runner agent
+    definitions (opencode still has to resolve `--agent`). Stable per repository
+    so the engine's background service and caches are reused across calls.
+    """
+    import hashlib
+    tag = hashlib.sha1(str(Path(root).resolve()).encode("utf-8")).hexdigest()[:12]
+    uid = getattr(os, "getuid", lambda: 0)()
+    base = Path(tempfile.gettempdir()) / f"lt-headless-{uid}-{tag}"
+    agents = base / ".opencode" / "agents"
+    try:
+        agents.mkdir(parents=True, exist_ok=True)
+        src_dir = Path(root) / ".opencode" / "agents"
+        if not src_dir.is_dir():
+            return None
+        for src_agent in sorted(src_dir.glob("*.md")):
+            dst = agents / src_agent.name
+            try:
+                data = src_agent.read_bytes()
+                if not dst.is_file() or dst.read_bytes() != data:
+                    dst.write_bytes(data)
+            except OSError:
+                continue
+    except OSError:
+        return None
+    return base
+
+
+def _run_engine(argv_list, out_fh, call_env, timeout, cwd=None):
     """Launch the engine and return its exit code.
 
     Enforces the budget in-process instead of via the `timeout` binary:
@@ -159,7 +197,7 @@ def _run_engine(argv_list, out_fh, call_env, timeout):
     """
     proc = subprocess.Popen(argv_list, stdout=out_fh, stderr=subprocess.PIPE,
                             text=True, encoding="utf-8", errors="replace",
-                            env=call_env)
+                            env=call_env, cwd=str(cwd) if cwd else None)
     deadline = time.monotonic() + max(1, timeout)
     while True:
         remaining = deadline - time.monotonic()
@@ -373,6 +411,31 @@ def _jq_errors(events):
     return msgs
 
 
+def _step_tokens(tokens_obj):
+    """One step's token count from opencode's step_finish payload.
+
+    opencode reports {input, output, reasoning, cache:{read,write}} with no
+    "total" key (older builds and the fake engine do emit "total"). Prefer a
+    numeric total; otherwise sum the parts - prompt + completion + reasoning +
+    cache reads/writes - which is every token the model saw or produced. A
+    payload with no usable number returns None, never 0-by-accident.
+    """
+    if not isinstance(tokens_obj, dict):
+        return None
+    total = tokens_obj.get("total")
+    if isinstance(total, (int, float)) and not isinstance(total, bool):
+        return total
+    parts = [tokens_obj.get(k) for k in ("input", "output", "reasoning")]
+    cache = tokens_obj.get("cache")
+    if isinstance(cache, dict):
+        parts += [cache.get("read"), cache.get("write")]
+    nums = [p for p in parts
+            if isinstance(p, (int, float)) and not isinstance(p, bool)]
+    if not nums:
+        return None
+    return sum(nums)
+
+
 def _jq_totals(events):
     tokens = []
     costs = []
@@ -382,9 +445,8 @@ def _jq_totals(events):
         part = ev.get("part")
         if not isinstance(part, dict):
             part = {}
-        tokens_obj = part.get("tokens")
-        total = tokens_obj.get("total") if isinstance(tokens_obj, dict) else None
-        tokens.append(total if isinstance(total, (int, float)) and not isinstance(total, bool) else 0)
+        total = _step_tokens(part.get("tokens"))
+        tokens.append(total if total is not None else 0)
         cost = part.get("cost")
         costs.append(cost if isinstance(cost, (int, float)) and not isinstance(cost, bool) else 0)
     if not tokens and not costs:
@@ -494,13 +556,17 @@ def run(ctx, model, prompt, out, *attachments, timeout=None, reasoning_effort=No
         argv_list = engine_argv_prefix() + [
             "run", "--agent", agent, "-m", model,
             "--format", "json", prompt_text]
+        cwd = _neutral_cwd(root)
         for f in attachments:
-            argv_list += ["-f", f]
+            fp = Path(str(f))
+            if not fp.is_absolute():
+                fp = Path(root) / fp
+            argv_list += ["-f", str(fp)]
         rc = 127
         stderr_text = ""
         try:
             with open(tmp_out, "w", encoding="utf-8") as out_fh:
-                rc, stderr_text = _run_engine(argv_list, out_fh, call_env, timeout)
+                rc, stderr_text = _run_engine(argv_list, out_fh, call_env, timeout, cwd=cwd)
         except Exception as e:
             # The toolchain itself failed (missing opencode, unwritable tmp
             # file, undecodable stderr, ...). Report the real cause, not a

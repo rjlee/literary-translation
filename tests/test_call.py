@@ -53,7 +53,7 @@ class TestPerCallEnv(unittest.TestCase):
         """Spy the engine launch. Replaces _run_engine (the subprocess seam):
         captures (argv, env), writes the events to the stdout file and returns
         the process exit code — the same contract the real _run_engine has."""
-        def fake_launch(argv, out_fh, call_env, timeout):
+        def fake_launch(argv, out_fh, call_env, timeout, cwd=None):
             if raise_exc is not None:
                 raise raise_exc
             captured.append((argv, call_env))
@@ -304,6 +304,27 @@ class TestMalformedOutput(unittest.TestCase):
         self.assertEqual(tokens, "0")
         self.assertEqual(cost, "0")
 
+    def test_totals_sum_the_input_output_reasoning_cache_shape(self):
+        """opencode emits {input, output, reasoning, cache:{read,write}} with no
+        "total" key (measured live). RUNLOG recorded tokens=0 for every call
+        until this was summed."""
+        events = [
+            {"type": "step_finish", "part": {
+                "tokens": {"input": 2057, "output": 5, "reasoning": 10,
+                           "cache": {"read": 3676, "write": 100}},
+                "cost": 0.001}},
+        ]
+        tokens, cost = call._jq_totals(events)
+        self.assertEqual(tokens, str(2057 + 5 + 10 + 3676 + 100))
+        self.assertEqual(cost, "0.001")
+
+    def test_totals_prefer_an_explicit_numeric_total(self):
+        events = [{"type": "step_finish", "part": {
+            "tokens": {"total": 100, "input": 90, "output": 10, "reasoning": 0,
+                       "cache": {"write": 0, "read": 0}}}}]
+        tokens, _ = call._jq_totals(events)
+        self.assertEqual(tokens, "100")
+
     def test_fmt_num_handles_nan_and_inf(self):
         self.assertEqual(call._fmt_num(float("nan")), "")
         self.assertEqual(call._fmt_num(float("inf")), "")
@@ -472,6 +493,50 @@ class TestRetryPolicy(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertEqual(m.call_count, 3)
         self.assertEqual(slp.call_count, 2)
+
+
+class TestTokenCostLevers(unittest.TestCase):
+    """The three measured per-call costs: AGENTS.md injection, token totals, QQ lines."""
+
+    def test_neutral_cwd_carries_agents_and_no_agents_md(self):
+        tmp = Path(tempfile.mkdtemp(prefix="neutral-root."))
+        try:
+            (tmp / ".opencode" / "agents").mkdir(parents=True)
+            (tmp / ".opencode" / "agents" / "headless-strict.md").write_text("agent\n", encoding="utf-8")
+            (tmp / "AGENTS.md").write_text("repo instructions\n", encoding="utf-8")
+            base = call._neutral_cwd(tmp)
+            self.assertIsNotNone(base)
+            self.assertNotEqual(base.resolve(), tmp.resolve())
+            self.assertTrue((base / ".opencode" / "agents" / "headless-strict.md").is_file())
+            self.assertFalse((base / "AGENTS.md").exists(),
+                             "the neutral cwd must not carry the repo AGENTS.md")
+            # a changed agent definition is refreshed
+            (tmp / ".opencode" / "agents" / "headless-strict.md").write_text("agent v2\n", encoding="utf-8")
+            call._neutral_cwd(tmp)
+            self.assertEqual((base / ".opencode" / "agents" / "headless-strict.md").read_text(encoding="utf-8"),
+                             "agent v2\n")
+        finally:
+            import shutil
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_qg_only_questions_strips_qq_lines_and_keeps_qg(self):
+        q = Path(tempfile.mkdtemp(prefix="qg.")) / "questions-quality.md"
+        q.write_text("Q01|QG|names kept\nQ10|QQ|register kept\nQ02|QG|numbers kept\n",
+                     encoding="utf-8")
+        out = helpers.qg_only_questions(q)
+        self.assertNotEqual(out, str(q))
+        text = Path(out).read_text(encoding="utf-8")
+        self.assertIn("Q01|QG|names kept", text)
+        self.assertIn("Q02|QG|numbers kept", text)
+        self.assertNotIn("|QQ|", text)
+        self.assertEqual(text.count("\n"), 2)
+        # stable path for identical content (keeps prompt prefixes cacheable)
+        self.assertEqual(helpers.qg_only_questions(q), out)
+
+    def test_qg_only_questions_returns_the_original_when_nothing_to_filter(self):
+        q = Path(tempfile.mkdtemp(prefix="qg.")) / "questions-quality.md"
+        q.write_text("Q01|QG|names kept\n", encoding="utf-8")
+        self.assertEqual(helpers.qg_only_questions(q), str(q))
 
 
 if __name__ == "__main__":
