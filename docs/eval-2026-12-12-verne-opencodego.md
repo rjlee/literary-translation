@@ -172,7 +172,9 @@ coverage to be re-judged; that is the price of not reusing stale evidence.
 
 ### 5. Why the earlier Verne runs appear to have succeeded
 
-They were single-model runs, and calibration is waived in single-model mode.
+The three runs inside this repo were single-model runs, and calibration is waived
+in single-model mode. (The Verne translation that *did* publish came from the
+older bash pipeline - see 6.)
 
 | run | date | roster | calibration verdicts | `09_final/target.md` |
 |---|---|---|---|---|
@@ -189,10 +191,40 @@ pass a gate this one failed - they never took it.
 
 Worth recording, because it inverts the expected ranking: the oneshot run planted
 the **same two fault classes** this run's panel missed, and its one local model
-answered both correctly - `m3--local_model.md` says `Q04|No|"I should also add to
+answered both correctly (for example `m3--local_model.md` says `Q04|No|"I should also add to
 these the chords…" - impersonal shifted to first person`, and it cites the pinned
 help-in wording under `Q09|Yes`. A single small local model was sharper on
 these classes than the three hosted judges were, at least on that sample.
+
+### 6. The Verne translation that *was* published (bash pipeline, 2026-12-08)
+
+There is one, in `~/code/translation-challenge/texts/verne-michel-strogoff-v1/`
+(59 lines, published 2026-12-08T11:36:48Z with polish, foreword, reader probe and
+shadow consensus). Its roster and its cost are the whole story:
+
+| | published run (08 Dec) | this run (12-14 Dec) |
+|---|---|---|
+| producer | `deepseek-v4.1-flash` | `deepseek-v4.1-flash` (same) |
+| judges | glm-5.3-flash, Qwen3.8-Flash, **gemini-4-argon** | glm-5.3-flash, qwen3.8-flash, **grok-4.7** |
+| critic / factqa | xai/grok-4.7, MiniMax-M3 | grok-4.7 / qwen3.8-flash |
+| billing | per call (commandcode), ~$11 | subscription call cap |
+| calibration | 4 attempts: 4 + 31 + 36 + 32 calls, panel changed mid-way (grok → MiniMax → gemini) | 2 attempts: 27 + 3 calls, refused twice |
+| total | 296+ calls | 189 calls (month 7% left) |
+
+Two facts follow, and they are not the ones I expected:
+
+- The producing model is identical. The difference is the **third judge**:
+  `gemini-4-argon` certifies this text, `grok-4.7` did not (and grok is the most
+  expensive judge on the bill either way: $2.62 for nine verdicts).
+- Even the successful run needed **four** calibration rounds - 103 calibration
+  calls and three re-samples - before every mutant was caught. This run has
+  bought two rounds and the month has ~20-25 calls left in it.
+
+So the failure is budget and panel composition, not the text, the questions, or
+the producer. `gemini-4-argon` and `minimax-m3` are both available on
+opencode-go; the published panel is a `.env` line away, but changing `JUDGES`
+invalidates every model-dependent stamp already bought (gate 18 + align 18 +
+calib 27 + coverage 6 ≈ 69 calls), which the current month cannot pay.
 
 ## Scores
 
