@@ -264,6 +264,46 @@ directly against the engine.
   `reasoning: 0` (12,241 input / 604 output) and a small reasoning probe also
   reported 0, so no reasoning pin was added.
 
+### 8. The argon panel certifies the questions; a guard bug had hidden it (2026-12-14)
+
+The run resumed at 16:01Z on the published panel
+(`glm-5.3-flash`, `qwen3.8-flash`, `gemini-4-argon`; critic `grok-4.7`), with
+all three quota windows reset to 100%. Gate (candidate A), align (all five
+candidates including the reference baseline Z) and calibration were re-bought
+on the new roster.
+
+**The panel's verdict on the questions is yes.** Calibration passed 8/8 after
+the fix below: every planted fault was caught by a majority (m8 by argon and
+qwen, 2/3; the rest 3/3), and the parent passed (contested on Q02/Q04/Q06, no
+fail). The new judge also shows the strictness the old panel lacked: argon
+flagged the real Q02 plural-cords / Q04 impersonal-`on` faults on candidate A
+at gate (glm and qwen passed them, so the gate still passed).
+
+**A bug in the guard failed the first calibration pass.** `check-verdicts`
+flags a No/Maybe verdict whose reason "reads as a pass" and re-asks the judge.
+The regex matched bare `pass(?:es|ed)?` anywhere in the reason. On m3 the
+honest fault reason quoted the mutant translation `"and I would have said that
+a cloud of gauze passed"`; `passed` matched. glm and argon were re-asked
+(+20,606 and +12,831 tokens, one argon re-ask also misfired on m4's chatter),
+failed the same check again, and `abstain-verdict` overwrote their verdicts
+with Maybe on all 18 QG questions - turning a 3/3 catch of the planted
+first-person shift into a 0/3 miss and failing calibration. Fix
+(`374b247`): strip quoted source/target spans before the conclusion test. The
+two lost verdicts were restored from the recorded judge responses in
+opencode's session database (no re-buy; both pass `check-ids` and
+`check-verdicts` under the fixed guard), and `calib` passed with 0 calls. The
+only unrecovered spend is the two re-asks (~33k tokens; argon $0.021).
+
+**Cost of this run's new-panel re-buy so far** (RUNLOG, 16:00-17:10):
+gate A 3 calls (glm 19.6k, qwen 24.4k, argon 12.8k tokens), align 15 calls
+(all four candidates + Z: glm ~13k each except a 38.6k outlier on Z, qwen
+14-24k, argon ~11.2k each at ~$0.051), calib 27 calls (glm 16-28k, qwen
+17-36k, argon ~12.8k at ~$0.060), calib-align 6 calls, total 51 calls /
+~$1.01 est. recorded. Argon is the only judge with a non-zero recorded price
+on this account; the per-call token totals confirm the neutral-cwd and
+QG-only fixes kept the judge prompt well below the pre-fix 5.7k-token system
+floor per call (input+reasoning combined 11-36k).
+
 ## Scores
 
 _(filled after both runs complete)_
