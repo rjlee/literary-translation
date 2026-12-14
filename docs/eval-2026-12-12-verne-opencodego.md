@@ -100,6 +100,76 @@ minutes before failing, and the run stopped with `the gate could not judge`.
   (the verdict is written only on success), so a window boundary can cost one
   call of progress. No artefact is left half-written.
 
+## Interim findings (recorded 2026-12-14, before any score)
+
+These are observations from the run, not scores. The Scores section stays empty
+until both variants produce a publishable pair.
+
+### 1. The binding limit is the month, not the five-hour window
+
+The 2026-12-12 note above assumed a five-hour window was the constraint. It is
+not, on this subscription:
+
+| window | 2026-12-14 07:27 | 2026-12-14 13:33 |
+|---|---|---|
+| five-hour | 91% left | 84% left |
+| week | 57% left | 14% left |
+| month | 29% left | 7% left |
+
+Hours are not the unit; calls are. From a full five-hour window the run got 37
+calls on 2026-12-12 and 34 on 2026-12-14, but the week and the month drain with
+them, and the month has dropped 22 points in six hours of this work. At 7% left,
+a second full variant (the plan's B) is not affordable this month without
+changing something.
+
+### 2. A quota refusal used to be invisible (fixed)
+
+The 402 answer from the provider is held by the engine with its own retry hours
+later, so the pipeline saw silence: the phase spent its whole budget, `run`
+blamed the phase, and three supervised attempts were spent waiting on the wrong
+reset. Fixed in this run: the budget loop watches the engine's event stream and
+exits 75 at once, `model_call`/`judge_call` do not re-buy a refused call, and
+`run` says the quota is exhausted rather than blaming calibration. Also fixed:
+`produce` and `mutate` now resume instead of re-sampling (a restart was
+re-buying candidates and mutants and invalidating the verdicts bought for them),
+and a re-sample clears the calibration it supersedes.
+
+### 3. Calibration failed twice, on two independent mutant samples
+
+The panel is `glm_5_3_flash`, `qwen3_8_flash`, `grok_4_7`; a mutant counts as
+caught at a 2/3 majority on its pinned question, or by coverage, or by names.
+`calib` requires **every** mutant caught.
+
+| sample | drawn | caught by gate | missed | class of the miss | coverage |
+|---|---|---|---|---|---|
+| 1 | 2026-12-12 21:59 | 7/8 | m3 (0/3) | impersonal `on eût dit` → "I would have said" | asked, caught 0 |
+| 2 | 2026-12-14 07:35 | 7/8 | m8 (1/3, grok only) | dropped the brief-pinned appositive "— her finger-cymbals" | asked, caught 0 |
+
+Two things are worth separating:
+
+- The first-person shift was caught 2/3 in sample 2 (`m3: FAIL fails=[4]
+  flagged-by=grok,qwen`), so sample 1's 0/3 was borderline judgement, not a
+  systematic blindness to that class.
+- The dropped appositive was seen by one judge in three and by none of the
+  coverage pass. A single-clause omission of a brief-pinned help-in is exactly
+  the fault class the panel is supposed to catch.
+
+In both samples the coverage pass was asked (it is not skipped for a mutant the
+gate missed) and caught nothing, so the miss is a judgement result, not an
+unasked question.
+
+### 4. What the refusal means
+
+`calib` refused, twice, and `rank` refuses a run whose calibration did not pass.
+That is the pipeline working as designed: it is telling us the panel cannot
+certify this text at this length today. No gate was bypassed, no verdict was
+hand-written, and the failing mutants remain on disk with their KEY rows.
+
+Cost so far: **189 calls** - `judge-fidelity` 98, `align` 57, `fix-gate` 8,
+`mutate` 3, producers 10, authoring 13. The align count is high because a
+`fix-gate` rebuild of `-A-F` and `-B-F` correctly forced both candidates'
+coverage to be re-judged; that is the price of not reusing stale evidence.
+
 ## Scores
 
 _(filled after both runs complete)_
