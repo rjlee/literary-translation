@@ -485,26 +485,31 @@ def factqa_all(ctx, args):
             raise SystemExit(1)
     if helpers.factqa_agree_guard(ctx):
         raise SystemExit(1)
-    # Never reuse a fact-QA chain whose inputs have changed: the question set, the
-    # source answers, every per-candidate backtranslation/comparison and the
-    # adjudication verdicts all hang off the source, the brief, the fact-QA prompts
-    # and the candidate pool. A stale chain cost a full adjudication cycle in an earlier run
-    # (its questions predated the licensed-facts rule and kept asking licensed facts).
-    # The fact-QA evidence files under 06_qa/factqa are OUTPUTS of this phase. If
-    # they are listed as inputs, every run that creates one makes the next run
-    # look stale and the chain clears itself in a loop. Their integrity is covered
-    # by pick/verify, which stamp the evidence they actually consume.
+    # Never reuse a fact-QA chain whose inputs have changed. The shared chain
+    # (questions, source answers, agreement filter) hangs off the source, the
+    # brief, the fact-QA prompts and the roster; a candidate's own chain hangs
+    # off that candidate's text. Clearing the whole directory on any candidate
+    # change re-bought the shared source chain and every untouched candidate's
+    # chain on each gate repair (a measured waste in the Verne run), while the
+    # per-candidate inputs are tracked separately below and the adjudication
+    # verdicts by factqa-adjudicate. The fact-QA evidence files under
+    # 06_qa/factqa are OUTPUTS of this phase. If they are listed as inputs, every
+    # run that creates one makes the next run look stale and the chain clears
+    # itself in a loop. Their integrity is covered by pick/verify, which stamp
+    # the evidence they actually consume.
     if deps.dep_stale(
         ctx, "factqa", str(src), str(brief),
         str(ctx.root / "prompts" / "factqa-questions.md"),
         str(ctx.root / "prompts" / "factqa-answer.md"),
         str(ctx.root / "prompts" / "factqa-compare.md"),
         str(ctx.root / "prompts" / "backtranslate.md"),
-        str(ctx.root / "prompts" / "factqa-source-agree.md"),
-        *_fd_paths(t, "05_pass2/*-[ABFZ].md")):
+        str(ctx.root / "prompts" / "factqa-source-agree.md")):
         print(f"guard: fact-QA inputs changed - clearing {fq} and the adjudication verdicts", file=sys.stderr)
         shutil.rmtree(str(fq), ignore_errors=True)
         shutil.rmtree(str(t / "05_pass2" / "_jury" / "factqa"), ignore_errors=True)
+        # Per-candidate stamps belong to the shared chain they were built on.
+        for st in (t / ".deps").glob("factqa-cand-*.json"):
+            st.unlink(missing_ok=True)
     fq.mkdir(parents=True, exist_ok=True)
     # QA evidence calls: pinned to the documented effort when the knob is set
     qa = helpers.qa_reasoning_effort()
@@ -594,8 +599,26 @@ def factqa_all(ctx, args):
         # rank sets SKIP_BASELINES; the gate already honours the same flag.
         if os.environ.get("SKIP_BASELINES") == "1":
             candidates = [f for f in candidates if not f.name.endswith("-Z.md")]
+    shared_stamped = (t / ".deps" / "factqa.json").is_file()
     for f in candidates:
         a = f.name[:-3]
+        cst_name = f"factqa-cand-{a}"
+        cst = t / ".deps" / f"{cst_name}.json"
+        # A candidate's backtranslation, answers and comparisons describe THAT
+        # candidate text. When its text changes (a gate repair), clear only its
+        # chain and leave the shared source chain and untouched candidates alone.
+        # A missing per-candidate stamp on a legacy/unstamped chain stays
+        # fail-open, matching the shared chain's own old-run policy.
+        if ((shared_stamped and not cst.is_file())
+                or deps.dep_stale(ctx, cst_name, str(f), str(q_path), str(ans1))):
+            had = any(True for _ in fq.glob(f"{a}.*.md")) or bool(
+                list((t / "05_pass2" / "_jury" / "factqa").glob(f"{a}--*.md")))
+            if had:
+                print(f"factqa-all: inputs changed for {a} - clearing its chain", file=sys.stderr)
+            for stale in fq.glob(f"{a}.*.md"):
+                stale.unlink(missing_ok=True)
+            for stale in (t / "05_pass2" / "_jury" / "factqa").glob(f"{a}--*.md"):
+                stale.unlink(missing_ok=True)
         bt = fq / f"{a}.bt.md"
         if not (bt.is_file() and bt.stat().st_size > 0):
             rc = helpers.model_call(ctx, ctx.roster.factqa_model, "backtranslate", str(bt), str(f), reasoning_effort=qa)
@@ -658,16 +681,18 @@ def factqa_all(ctx, args):
                 if rc:
                     print(f"factqa-all: {a} recheck comparison incomplete; nothing scored", file=sys.stderr)
                     raise SystemExit(1)
+        deps.dep_record_required(ctx, cst_name, str(f), str(q_path), str(ans1))
     print(f"fact-QA in {fq}/ (a question counts as a miss only if DIFF in both runs)")
     fqev = helpers.factqa_evidence(ctx, *candidates)
+    # Shared-input stamp only: candidate changes are tracked per candidate above
+    # and adjudication by factqa-adjudicate, matching helpers.factqa_guard.
     deps.dep_record_required(
         ctx, "factqa", str(src), str(brief),
         str(ctx.root / "prompts" / "factqa-questions.md"),
         str(ctx.root / "prompts" / "factqa-answer.md"),
         str(ctx.root / "prompts" / "factqa-compare.md"),
         str(ctx.root / "prompts" / "backtranslate.md"),
-        str(ctx.root / "prompts" / "factqa-source-agree.md"),
-        *_fd_paths(t, "05_pass2/*-[ABFZ].md"))
+        str(ctx.root / "prompts" / "factqa-source-agree.md"))
     # Consumers (pick/verify) additionally need the evidence itself stamped, so a
     # hand-edited comparison is refused. That is a separate stamp from the one used
     # to decide whether the chain predates its inputs.
@@ -708,14 +733,17 @@ def factqa_adjudicate(ctx, args):
     targets = args[1:] if len(args) >= 2 else []
     suf = "" if run == "1" else f"-r{run}"
     # Adjudication verdicts are judge-fidelity verdicts: clear them when the judge
-    # prompt, the brief/glossary, or the adjudication question files change. Without
-    # this, a judge-prompt fix silently reused verdicts judged under the old prompt.
+    # prompt, brief or glossary changes (a judge-prompt fix must not reuse old
+    # verdicts). Per-alias question/candidate changes clear only that alias's
+    # verdicts below, so repairing one candidate does not re-buy the whole panel.
     # Run 2 must not clear - it adds a second sample on top of the first.
-    if run == "1":
-        deps.dep_clear_if_stale(
-            ctx, "factqa-adj", str(ad),
-            str(ctx.root / "prompts" / "judge-fidelity.md"), str(brief), str(glos),
-            *_glob_paths(str(t / "06_qa" / "factqa" / "*.adj.md")))
+    if run == "1" and deps.dep_stale(
+            ctx, "factqa-adj",
+            str(ctx.root / "prompts" / "judge-fidelity.md"), str(brief), str(glos)):
+        print(f"guard: inputs changed since the factqa-adj verdicts were judged - clearing {ad}", file=sys.stderr)
+        shutil.rmtree(str(ad), ignore_errors=True)
+        for st in (t / ".deps").glob("factqa-adj-*.json"):
+            st.unlink(missing_ok=True)
     ad.mkdir(parents=True, exist_ok=True)
     qfile = t / "06_qa" / "questions-quality.md"
     n = 0
@@ -725,9 +753,21 @@ def factqa_adjudicate(ctx, args):
         a = q.name[:-len(".adj.md")]
         if targets and a not in targets:
             continue
+        cand_f = t / "05_pass2" / f"{a}.md"
+        ast_name = f"factqa-adj-{a}"
+        ast = t / ".deps" / f"{ast_name}.json"
+        # Missing per-alias stamp: fail-open for legacy/unstamped verdicts;
+        # a stamp that no longer matches the candidate or its question file
+        # invalidates only this alias.
+        if run == "1" and ast.is_file() and deps.dep_stale(ctx, ast_name, str(cand_f), str(q)):
+            had = bool(list(ad.glob(f"{a}--*.md")))
+            if had:
+                print(f"factqa-adjudicate: inputs changed for {a} - clearing its verdicts", file=sys.stderr)
+            for stale in ad.glob(f"{a}--*.md"):
+                stale.unlink(missing_ok=True)
         # A gate-FAIL alias is out of the pool: pick cannot select it, so adjudicating
         # its fact-QA questions cannot change any decision.
-        if run == "1" and (t / "05_pass2" / f"{a}.md").is_file():
+        if run == "1" and cand_f.is_file():
             status_out = _capture_out("gate-status",
                                        [str(t / "05_pass2" / "_jury" / "gate"), str(qfile), a],
                                        silence_stderr=True)
@@ -741,15 +781,16 @@ def factqa_adjudicate(ctx, args):
             if out.is_file():
                 print(f"factqa-adjudicate: cached verdict {out} is incomplete or malformed - re-judging", file=sys.stderr)
                 out.unlink()
-            helpers.judge_fidelity_checked(ctx, j, str(out), str(t / "05_pass2" / f"{a}.md"), str(q), str(q), str(brief), str(glos),
+            helpers.judge_fidelity_checked(ctx, j, str(out), str(cand_f), str(q), str(q), str(brief), str(glos),
                                           reasoning_effort=helpers.qa_reasoning_effort())
             n += 1
+        if run == "1":
+            deps.dep_record_required(ctx, ast_name, str(cand_f), str(q))
     print(f"adjudicated {n} verdicts in {ad}/ (run pick to see them)")
     if run == "1":
         deps.dep_record_required(
             ctx, "factqa-adj",
-            str(ctx.root / "prompts" / "judge-fidelity.md"), str(brief), str(glos),
-            *_glob_paths(str(t / "06_qa" / "factqa" / "*.adj.md")))
+            str(ctx.root / "prompts" / "judge-fidelity.md"), str(brief), str(glos))
     # Adjudication adds verdict files under _jury/factqa; refresh the evidence stamp
     # so pick does not see its own new evidence as unstamped.
     candidates = [f for f in sorted(t.glob("05_pass2/*-[ABFZ].md")) if f.is_file()]

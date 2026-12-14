@@ -304,6 +304,24 @@ on this account; the per-call token totals confirm the neutral-cwd and
 QG-only fixes kept the judge prompt well below the pre-fix 5.7k-token system
 floor per call (input+reasoning combined 11-36k).
 
+### 9. Pool-wide fact-QA invalidation re-bought the chain on repair (fixed)
+
+Rank round 1's fact-QA adjudication confirmed misses on the gate-repaired
+`-F` candidates; the contested-repair pass rewrote `A-F` (18:28Z) and `B-F`
+(18:36Z). The next `factqa-all` saw those candidate hashes differ from the
+pool-wide `factqa.json` stamp and cleared `06_qa/factqa` and `_jury/factqa`
+wholesale, starting to re-buy the shared question list and every answer chain
+(~200k tokens avoidable: shared ~127k + untouched A/B chains ~80k, plus the
+12-call adjudication re-run the next pick would trigger). The run was stopped
+at this point (320 calls) and the invalidation was made per-candidate:
+`factqa.json` now records shared inputs only (the shape `factqa_guard` already
+documented), `factqa-cand-<alias>.json` tracks each candidate's own text +
+question/answer inputs, and `factqa-adj-<alias>.json` tracks each alias's
+candidate + `.adj.md` file. The wiped files were restored byte-exact from the
+recorded model outputs in the opencode session database (verified against the
+old stamp hashes with no model calls) and the phase resumed to rebuild only
+the two changed candidates.
+
 ## Scores
 
 _(filled after both runs complete)_

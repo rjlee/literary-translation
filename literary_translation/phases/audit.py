@@ -322,16 +322,14 @@ def doctor(ctx, args):
                      t / "06_qa" / "mutants" / "parent.md", *_glob_literal(str(t / "06_qa" / "mutants" / "m*.md")),
                      t / "06_qa" / "mutants" / "KEY.md",
                      *_glob_literal(str(t / "05_pass2" / "_jury" / "calib-align" / "*.md")))
-    fqev = helpers.factqa_evidence(ctx, *list(t.glob("05_pass2/*-[ABFZ].md")))
     deps.stamp_state(ctx, "factqa", "06_qa/factqa", str(src) if src else "", brief,
                      ctx.root / "prompts" / "factqa-questions.md",
                      ctx.root / "prompts" / "factqa-answer.md",
                      ctx.root / "prompts" / "factqa-compare.md",
                      ctx.root / "prompts" / "backtranslate.md",
-                     ctx.root / "prompts" / "factqa-source-agree.md",
-                     *_glob_literal(str(t / "05_pass2" / "*-[ABFZ].md")), *fqev)
+                     ctx.root / "prompts" / "factqa-source-agree.md")
     deps.stamp_state(ctx, "factqa-adj", "factqa adjudication", ctx.root / "prompts" / "judge-fidelity.md",
-                     brief, glos, *_glob_literal(str(t / "06_qa" / "factqa" / "*.adj.md")))
+                     brief, glos)
     deps.stamp_state(ctx, "pairs", "05_pass2/_jury/pairs", brief, qfile, str(src) if src else "",
                      *_glob_literal(str(t / "05_pass2" / "*-[ABFZ].md")),
                      *_glob_literal(str(t / "05_pass2" / "_jury" / "pairs" / "*.md")))

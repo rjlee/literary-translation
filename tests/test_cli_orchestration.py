@@ -3042,6 +3042,85 @@ class TestOrchestration(unittest.TestCase):
         self.assertTrue((text / ".deps" / "factqa.json").is_file(),
                         "factqa-all did not record its dependency stamp")
 
+    # 72aa -- a candidate change clears only that candidate's fact-QA chain ───
+
+    def test_72aa_factqa_candidate_change_scoped(self):
+        text = self.text("factqacand")
+        for d in ("00_source", "02_brief", "05_pass2"):
+            (text / d).mkdir(parents=True, exist_ok=True)
+        (text / "00_source" / "source.txt").write_text("Source francais.\n", encoding="utf-8")
+        (text / "02_brief" / "brief.md").write_text("# brief\n", encoding="utf-8")
+        (text / "05_pass2" / "ds-A.md").write_text("candidate A\n", encoding="utf-8")
+        (text / "05_pass2" / "ds-B.md").write_text("candidate B\n", encoding="utf-8")
+        r = self.run_cli("factqacand", "factqa-all")
+        self.assertEqual(r.rc, 0, r.text)
+        fq = text / "06_qa" / "factqa"
+        q_before = (fq / "questions.md").read_bytes()
+        a1_before = (fq / "answers-source.md").read_bytes()
+        b_before = (fq / "ds-B.cmp.md").read_bytes()
+        runlog = self.h.sandbox / "RUNLOG.tsv"
+        before = len(runlog.read_text(encoding="utf-8").splitlines())
+        # Changing one candidate must not re-buy the shared chain or alias B.
+        (text / "05_pass2" / "ds-A.md").write_text("candidate A revised\n", encoding="utf-8")
+        r = self.run_cli("factqacand", "factqa-all")
+        self.assertEqual(r.rc, 0, r.text)
+        new_rows = runlog.read_text(encoding="utf-8").splitlines()[before:]
+        new_text = "\n".join(new_rows)
+        self.assertIn("ds-A.bt.md", new_text, "the changed candidate was not rebuilt")
+        self.assertNotIn("questions.md", new_text, "the shared question set was re-bought")
+        self.assertNotIn("answers-source.md", new_text, "the shared source answers were re-bought")
+        self.assertNotIn("ds-B.", new_text, "an untouched candidate's chain was re-bought")
+        self.assertEqual((fq / "questions.md").read_bytes(), q_before)
+        self.assertEqual((fq / "answers-source.md").read_bytes(), a1_before)
+        self.assertEqual((fq / "ds-B.cmp.md").read_bytes(), b_before)
+        stamp = json.loads((text / ".deps" / "factqa.json").read_text(encoding="utf-8"))
+        self.assertFalse(any("ds-A.md" in k or "ds-B.md" in k for k in stamp),
+                         "factqa.json must stamp shared inputs only")
+        # A shared-input change still clears the whole chain.
+        before = len(runlog.read_text(encoding="utf-8").splitlines())
+        (text / "02_brief" / "brief.md").write_text("# brief changed\n", encoding="utf-8")
+        r = self.run_cli("factqacand", "factqa-all")
+        self.assertEqual(r.rc, 0, r.text)
+        self.assertIn("clearing", r.text)
+        new_text = "\n".join(runlog.read_text(encoding="utf-8").splitlines()[before:])
+        self.assertIn("questions.md", new_text)
+        self.assertIn("ds-B.bt.md", new_text)
+
+    # 72ab -- adjudication clears only the stale alias's verdicts ─────────────
+
+    def test_72ab_factqa_adj_candidate_change_scoped(self):
+        text = self.text("factqaadjcand")
+        for d in ("00_source", "02_brief", "03_glossary", "06_qa/factqa",
+                  "05_pass2/_jury/gate", "05_pass2/_jury/factqa"):
+            (text / d).mkdir(parents=True, exist_ok=True)
+        (text / "00_source" / "source.txt").write_text("Source francais.\n", encoding="utf-8")
+        (text / "02_brief" / "brief.md").write_text("# brief\n", encoding="utf-8")
+        (text / "03_glossary" / "binding.md").write_text("# binding\n", encoding="utf-8")
+        (text / "06_qa" / "questions-quality.md").write_text("Q01|QG|Fact check.\n", encoding="utf-8")
+        for A in ("ds-A", "ds-B"):
+            (text / "05_pass2" / f"{A}.md").write_text(f"candidate {A}\n", encoding="utf-8")
+            (text / "06_qa" / "factqa" / f"{A}.adj.md").write_text(
+                "Q01|QG|Fact check (source Q1): x The source answer is: y.\n", encoding="utf-8")
+        r = self.run_cli("factqaadjcand", "factqa-adjudicate")
+        self.assertEqual(r.rc, 0, r.text)
+        ad = text / "05_pass2" / "_jury" / "factqa"
+        b_files = {p.name: p.read_bytes() for p in ad.glob("ds-B--*.md")}
+        self.assertTrue(b_files)
+        runlog = self.h.sandbox / "RUNLOG.tsv"
+        before = len(runlog.read_text(encoding="utf-8").splitlines())
+        (text / "06_qa" / "factqa" / "ds-A.adj.md").write_text(
+            "Q01|QG|Fact check (source Q1): x The source answer is: z.\n", encoding="utf-8")
+        r = self.run_cli("factqaadjcand", "factqa-adjudicate")
+        self.assertEqual(r.rc, 0, r.text)
+        new_text = "\n".join(runlog.read_text(encoding="utf-8").splitlines()[before:])
+        self.assertIn("ds-A--", new_text, "the stale alias was not re-judged")
+        self.assertNotIn("ds-B--", new_text, "an untouched alias's verdicts were re-bought")
+        for name, data in b_files.items():
+            self.assertEqual((ad / name).read_bytes(), data)
+        shared = json.loads((text / ".deps" / "factqa-adj.json").read_text(encoding="utf-8"))
+        self.assertFalse(any("ds-A.adj.md" in k or "ds-B.adj.md" in k for k in shared),
+                         "factqa-adj.json must stamp shared inputs only")
+
     # 72b -- SKIP_BASELINES: no fact-QA chain for a reference-only -Z ────────
 
     def test_72b_skip_baselines_skips_factqa_chain(self):

@@ -7,6 +7,23 @@ derived from [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Fact-QA and adjudication invalidate per candidate, not pool-wide.** The
+  `factqa` dependency stamp listed every candidate file, so one gate repair of
+  one candidate cleared `06_qa/factqa` and `_jury/factqa` wholesale: the next
+  round re-bought the source question list, both source-answer passes, the
+  agreement filter, every untouched candidate's chain and all adjudication
+  verdicts (measured on the Verne run: ~200k tokens of avoidable re-buy after a
+  single repair). The shared `factqa` stamp now records the shared inputs only
+  (source, brief, prompts, roster) - matching what `factqa_guard` already
+  documented - and each candidate gets its own `factqa-cand-<alias>` stamp
+  (candidate text + question list + source answers). A changed candidate clears
+  only its own files and verdicts. `factqa-adjudicate` likewise stamps the judge
+  prompt/brief/glossary globally (`factqa-adj`) and each alias's candidate +
+  `.adj.md` question file per alias (`factqa-adj-<alias>`), so one alias's
+  change re-judges only that alias; legacy unstamped verdicts keep the old
+  fail-open reuse and are stamped on first use. `audit` reports the new stamp
+  shapes.
+
 - **Quoted prose no longer trips the judge-contradiction guard.** The guard
   that flags a No/Maybe verdict whose reason "reads as a pass" matched bare
   `pass(?:es|ed)?` anywhere in the rationale. On the Verne calibration mutant
