@@ -26,7 +26,11 @@ derived from [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   records a `mutate` dep stamp over the source, parent, brief, questions,
   glossary and the mutate prompt, and skips when that stamp is current and the
   full set is present. `--force` re-samples; a `MUTANTS_MAX` canary set always
-  re-samples, because a trimmed set is not the set `rank` needs.
+  re-samples, because a trimmed set is not the set `rank` needs. A re-sample also
+  clears `_jury/calib` and `_jury/calib-align`, because those verdicts describe
+  the mutants just replaced. `calib` can only invalidate against its own stamp
+  and it stamps only at the end, so an interrupted calib left verdicts about the
+  previous set that a re-sample would otherwise have adopted.
 
 - **Coverage evidence adopted without a per-candidate record now says so.** A
   `-F` candidate rebuilt by `fix-gate` has its align verdicts dropped and

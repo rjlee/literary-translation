@@ -1214,8 +1214,12 @@ class TestOrchestration(unittest.TestCase):
         mutants = (
             "=== M1 ===\na\n=== M2 ===\na\n=== M3 ===\na\n=== M4 ===\na\n=== M5 ===\na\n"
             "=== KEY ===\nM1|negation")
+        # The seeded verdicts describe a mutant set that mutate is about to replace,
+        # so the chain re-derives calibration rather than adopting them: the mutants
+        # must carry a planted fault for the fresh judgement to catch.
         r = self.run_cli("prod4", "mutate", str(text / "05_pass2" / "ds-A.md"),
-                     env={"FAKE_VERDICT": mutants})
+                     env={"FAKE_VERDICT": mutants,
+                          "FAKE_FAULT_PATH": "/06_qa/mutants/m"})
         self.assertEqual(r.rc, 0, r.text)
         mut = text / "06_qa" / "mutants"
         self.assertTrue((mut / "KEY.md").is_file())
@@ -2637,13 +2641,27 @@ class TestOrchestration(unittest.TestCase):
         r = self.run_cli("mut16", "mutate", cand, env=env)
         self.assertEqual(r.rc, 0, r.text)
         self.assertEqual(mutate_calls(), 1)
+        calib = text / "05_pass2" / "_jury" / "calib"
+        judged = sorted(calib.glob("m1--*.md"))
+        self.assertTrue(judged, "the first mutate left no calibration verdicts")
+        before = {p.name: p.read_bytes() for p in judged}
         r = self.run_cli("mut16", "mutate", cand, env=env)
         self.assertEqual(r.rc, 0, r.text)
         self.assertIn("skipping the sampler", r.text)
         self.assertEqual(mutate_calls(), 1, "a restart re-sampled the mutant set")
+        self.assertEqual(before, {p.name: p.read_bytes() for p in judged},
+                         "a resume re-judged calibration it should have kept")
+        # An interrupted calib leaves verdicts but no stamp. Those verdicts
+        # describe the old m*.md, so a re-sample must clear them itself: calib
+        # can only invalidate against a stamp that was never written.
+        (text / ".deps" / "calib.json").unlink(missing_ok=True)
+        ghost = calib / "m9--mm.md"
+        ghost.write_text("Q01|Yes|ok\n", encoding="utf-8")
         r = self.run_cli("mut16", "mutate", cand, "--force", env=env)
         self.assertEqual(r.rc, 0, r.text)
         self.assertEqual(mutate_calls(), 2, "--force did not re-sample")
+        self.assertFalse(ghost.is_file(),
+                         "a re-sample kept calibration verdicts about the old mutant set")
 
     # 67 -- end-to-end pre-publish chain, mocked models -----------------------
 

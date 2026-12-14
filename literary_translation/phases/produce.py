@@ -240,6 +240,17 @@ def mutate(ctx, args):
         if rc:
             raise SystemExit(rc)
         shutil.copy(str(parent), str(mut_dir / "parent.md"))
+        # The mutants just changed, so every calibration verdict describes prose
+        # that no longer exists. Clear it here, where the rewrite happens: calib
+        # can only invalidate verdicts against its own stamp, and an interrupted
+        # calib has none yet - so a re-sample would adopt verdicts about the
+        # previous mutant set. Same ownership rule as fix-gate and a rebuilt -F.
+        for name in ("calib", "calib-align"):
+            d = t / "05_pass2" / "_jury" / name
+            if d.is_dir():
+                for stale in d.glob("*.md"):
+                    stale.unlink()
+            (t / ".deps" / f"{name}.json").unlink(missing_ok=True)
         deps.dep_record_required(ctx, "mutate", str(src), str(parent), str(brief),
                                  str(qfile), str(glos), str(prompt),
                                  str(mut_dir / "KEY.md"),
