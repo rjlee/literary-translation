@@ -89,7 +89,8 @@ CMP_RE = re.compile(r"^Q(\d+)\s*\|\s*(SAME|DIFF)\s*\|", re.I)
 BASELINE_SUFFIX = "-Z"
 PENTRY_RE = re.compile(r"^P(\d+)\s*\|")                     # a critique polish-list entry
 FIXLOG_RE = re.compile(r"^\s*[#>*_\s]*FIXLOG\b", re.I)      # tolerant FIXLOG header
-REVIEW_RE = re.compile(r"^C(\d+)\s*\|\s*(OK|ADDED|OVERCORRECTED|LOST)\s*(?:\|\s*(.*))?$", re.I)
+REVIEW_RE = re.compile(
+    r"^C(\d+)\s*\|\s*(OK|ADDED|OVERCORRECTED|LOST)\b\s*(?:[|—–-]\s*)?(.*)$", re.I)
 # A non-Yes verdict whose rationale concludes the text passes (the judge's label
 # and reason disagree) - a guard, not a gate; callers re-ask once.
 CONTRADICTION_RE = re.compile(

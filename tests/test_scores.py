@@ -4001,6 +4001,16 @@ class TestReviewStatus(unittest.TestCase):
                          {1: ("added", "colour not in source"), 2: ("ok", ""),
                           3: ("lost", "dropped 'even'")})
 
+    def test_parse_review_tolerates_a_non_pipe_separator(self):
+        # A judge that writes "C01|OK — reason" (em dash instead of the second
+        # pipe) still delivered a verdict; the validator accepted it, so the
+        # aggregator must parse it rather than score every span as unanswered.
+        d = tempfile.mkdtemp()
+        p = tmpfile(d, "r.md", "C01|OK — matches the source\nC02|ADDED - extra image\nC03|LOST\n")
+        self.assertEqual(scores.parse_review(p),
+                         {1: ("ok", "matches the source"),
+                          2: ("added", "extra image"), 3: ("lost", "")})
+
 
 class TestPolishReviewSubprocess(unittest.TestCase):
     def setUp(self):

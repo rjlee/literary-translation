@@ -7,7 +7,7 @@ derived from [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
-- **`SKIP_BASELINES` fact-QA evidence stays consistent.** `factqa-all` skipped
+- **Change-review parses a non-pipe separator after the verdict.** `judge_verdict`\n  accepts `C01|OK — reason` as a verdict line (the leading `C<n>|OK` prefix is\n  valid), but `parse_review` required either end-of-line or a second `|` after\n  the verdict. A judge that used an em dash instead of a second pipe therefore\n  delivered 13 real `OK` verdicts that the aggregator scored as `missing -\n  unanswered`, which marked every changed span CONTESTED (one missing vote out\n  of three). The parser now accepts `|`, an em/en dash, or a hyphen as the\n  verdict/reason separator, matching the validator.\n\n- **`SKIP_BASELINES` fact-QA evidence stays consistent.** `factqa-all` skipped
   the reference-only `-Z` baseline when the flag was set, but its evidence
   stamp and `pick`'s check still included an older baseline chain, so `pick`
   refused the run with `fact-QA evidence does not match its stamp`. Both phases

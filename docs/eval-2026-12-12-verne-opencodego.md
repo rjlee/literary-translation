@@ -348,6 +348,17 @@ current gate/calib/factqa-adjudication verdicts are stale and will be
 re-bought on resume (estimated 40-45 judge calls); shared fact-QA answers and
 per-candidate candidate chains are untouched by this prompt and stay cached.
 
+### 11. A formatting em-dash turned 13 OK change-review verdicts into CONTESTED
+
+On the first polish pass, qwen3.8-flash wrote every change-review line as
+`C01|OK — <reason>` (em dash, not the prompt's second pipe). The verdict
+validator (`RX_REVIEW` / `check-ids`) accepted the lines, so no re-ask fired,
+but `parse_review` required `|` or end-of-line after the status: it parsed zero
+lines and `review_status` recorded all 13 spans as `missing - unanswered`, one
+of three votes -> every span CONTESTED. The judge's actual verdict was OK on
+all 13. Fixed by making `REVIEW_RE` accept the same separators the validator
+accepts; existing verdict files now parse without re-buying any call.
+
 ## Scores
 
 _(filled after both runs complete)_
