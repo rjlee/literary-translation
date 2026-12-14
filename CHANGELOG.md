@@ -7,6 +7,19 @@ derived from [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **A fidelity judge's same-label echo repeats are deduped before re-asking.**
+  `judge_fidelity_checked` re-sent the whole 12k-token judge prompt whenever
+  `check-verdicts` failed, and only then tried `dedupe-verdict`; on the Verne
+  run that bought 5 extra calls for outputs that were already complete. When
+  the only defect is repeated verdict lines that all carry the same label
+  ("Q03|Yes|ok" echoed), dedupe now normalises the file in place and no call
+  is bought. A real revision (different labels for the same ID), a label/reason
+  contradiction or a missing line still gets the single re-ask, and a still
+  malformed file still abstains. Measured against the gateway: a repeat of a
+  byte-identical judge call is served from prompt cache (10,184 of 12,241 input
+  tokens), while a different candidate gets 0 cached tokens — so attachment
+  reordering would not have helped and was not changed.
+
 - **Token totals are recorded instead of always 0.** `_jq_totals` read
   `tokens.total` from opencode's `step_finish` event, but the engine emits
   `{input, output, reasoning, cache: {read, write}}` with no `total` key, so

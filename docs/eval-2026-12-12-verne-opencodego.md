@@ -231,6 +231,39 @@ panel after the month resets on 2027-01-12, or after the week resets on
 2026-12-21 for a single calibration probe (~27 calls) that would settle whether
 the new panel certifies this text before the rest is re-bought.
 
+### 7. Token cost: what was measured and what changed (2026-12-14)
+
+Everything below was measured, not assumed; the run's `RUNLOG` recorded
+`tokens=0` for every row until the accounting fix, so the probes were run
+directly against the engine.
+
+- **Per judge call (opencode-go, before the fixes):** `judge-fidelity` carried
+  43 KB of attachments (source 7.1 KB, candidate 6.4 KB, questions 6.9 KB,
+  brief 15.0 KB, glossary 4.1 KB, prompt 3.6 KB) plus opencode's fixed system
+  prompt: 5,742 input tokens for a one-word prompt from the repo root, 1,785
+  from an empty directory, and 5,733 with `AGENTS.md` copied in - the 14.7 KB
+  repository `AGENTS.md` was ~3.9k tokens on *every* call (~600k tokens across
+  the run's ~155 judge/align calls). Headless calls now run from a neutral cwd
+  carrying only the runner agents; a live `ping` recorded 1,833 tokens /
+  $0.0074 against 5,7xx / $0.0267.
+- **Token totals:** opencode emits `{input, output, reasoning, cache:{read,write}}`
+  with no `total` key; `_jq_totals` read `tokens.total` and recorded 0 for every
+  call. Fixed to sum the parts.
+- **Prompt caching:** a repeat of a byte-identical judge call was served from
+  cache (10,184 of 12,241 input tokens read; output still fresh), but a call
+  with a *different candidate* (attachments src, qg, brief, glos, candidate)
+  got `cache.read=0`. So attachment ordering / judge-outer loops would not help
+  and were not changed; identical retries do benefit.
+- **QQ lines:** the judge prompt says "Ignore QQ lines"; 8 QQ lines were 1.7 KB
+  of the 6.9 KB question list (~4% of every judge call). The judge now gets a
+  QG-only copy.
+- **Re-asks:** 5 `check-verdicts` re-asks (~85k tokens) were bought before
+  trying `dedupe-verdict`; same-label echo repeats are now deduped first, while
+  a revision (different labels) still gets the re-ask.
+- **Argon reasoning:** a judge-shaped call to `gemini-4-argon` reported
+  `reasoning: 0` (12,241 input / 604 output) and a small reasoning probe also
+  reported 0, so no reasoning pin was added.
+
 ## Scores
 
 _(filled after both runs complete)_

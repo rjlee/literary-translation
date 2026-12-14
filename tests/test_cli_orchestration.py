@@ -2501,6 +2501,32 @@ class TestOrchestration(unittest.TestCase):
         self.assertIn("Q01|Yes|ok",
                       (text / "05_pass2" / "_jury" / "gate" / "ds-A--mm.md").read_text(encoding="utf-8"))
 
+    # 62b -- gate: a same-label echo duplicate is deduped, not re-asked ---------
+
+    def test_62b_gate_echo_dedupe_without_reask(self):
+        text = self.text("gate12b")
+        for d in ("00_source", "02_brief", "03_glossary", "06_qa",
+                  "05_pass2/_jury/gate"):
+            (text / d).mkdir(parents=True, exist_ok=True)
+        (text / "00_source" / "source.txt").write_text("Source francais.\n", encoding="utf-8")
+        (text / "02_brief" / "brief.md").write_text("# brief\n", encoding="utf-8")
+        (text / "03_glossary" / "binding.md").write_text("# binding\n", encoding="utf-8")
+        (text / "06_qa" / "questions-quality.md").write_text("Q01|QG|names kept.\n",
+                                                            encoding="utf-8")
+        (text / "05_pass2" / "ds-A.md").write_text("candidate ds A\n", encoding="utf-8")
+        JD = self.h.sandbox / "judge-dir-echo"
+        JD.mkdir(parents=True, exist_ok=True)
+        (JD / "j-1.txt").write_text("Q01|Yes|ok\nQ01|Yes|echo repeat\n",
+                                    encoding="utf-8")
+        (JD / "counter").unlink(missing_ok=True)
+        r = self.run_cli("gate12b", "gate", env={"FAKE_JUDGE_DIR": str(JD)})
+        self.assertEqual(r.rc, 0, r.text)
+        # three judges, no re-ask: the echo was normalised by dedupe
+        self.assertEqual((JD / "counter").read_text(encoding="utf-8"), "3", r.text)
+        self.assertNotIn("re-asking once", r.text)
+        body = (text / "05_pass2" / "_jury" / "gate" / "ds-A--mm.md").read_text(encoding="utf-8")
+        self.assertEqual(body.count("Q01|"), 1, body)
+
     # 63 -- staleness guards: stale terms + stale gate verdicts ----------------
 
     def test_63_staleness_guards(self):

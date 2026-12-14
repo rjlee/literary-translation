@@ -645,6 +645,37 @@ def qg_only_questions(qfile):
     return str(out)
 
 
+def _duplicate_labels_agree(outfile):
+    """(has_duplicates, agree): repeated verdict lines carry the same label.
+
+    A verbose judge sometimes echoes its verdict lines after answering, or
+    revises one ("Q01|Yes|..." followed by "Q01|No|..."). An echo repeat is
+    noise that a dedupe normalises without buying a fresh full-prompt call; a
+    revision is a real contradiction and keeps the single re-ask.
+    """
+    from .scores import VERDICT_RE
+    seen = {}
+    has_dups = False
+    agree = True
+    try:
+        lines = Path(outfile).read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return False, False
+    for line in lines:
+        mm = VERDICT_RE.match(line.strip())
+        if not mm:
+            continue
+        n = int(mm.group(1))
+        label = mm.group(2).lower()
+        if n in seen:
+            has_dups = True
+            if seen[n] != label:
+                agree = False
+        else:
+            seen[n] = label
+    return has_dups, agree
+
+
 def judge_fidelity_checked(ctx, judge, outfile, candidate, src, qfile, brief, glos, reasoning_effort=None):
     """A fidelity judge with a self-contradiction guard."""
     # An empty QG question set would pass this gate vacuously (min_lines=0
@@ -653,6 +684,12 @@ def judge_fidelity_checked(ctx, judge, outfile, candidate, src, qfile, brief, gl
     qg_file = qg_only_questions(qfile)
     judge_verdict(ctx, judge, "judge-fidelity", outfile, RX_FID, n,
                   src, candidate, qg_file, brief, glos, abstain_q=qfile, reasoning_effort=reasoning_effort)
+    if checks.run_scores("check-verdicts", [outfile, qfile]) != 0:
+        # Same-label echo repeats: dedupe first; only a real revision (different
+        # labels), a contradiction or missing lines needs the re-ask.
+        has_dups, agree = _duplicate_labels_agree(outfile)
+        if has_dups and agree:
+            print(checks.run_scores_quiet("dedupe-verdict", [outfile, f"qg:{qfile}"]), file=sys.stderr)
     if checks.run_scores("check-verdicts", [outfile, qfile]) != 0:
         print(f"judge {judge}: verdict self-contradictory or repeated for {Path(candidate).name} - re-asking once", file=sys.stderr)
         try:
@@ -665,7 +702,9 @@ def judge_fidelity_checked(ctx, judge, outfile, candidate, src, qfile, brief, gl
             # Verbose judges echo every answer and then append "repeat not permitted"
             # lines. The verdicts are complete; the echoes are not new votes. Keep
             # the first line per ID, then re-check.
-            print(checks.run_scores_quiet("dedupe-verdict", [outfile, f"qg:{qfile}"]), file=sys.stderr)
+            has_dups, agree = _duplicate_labels_agree(outfile)
+            if has_dups and agree:
+                print(checks.run_scores_quiet("dedupe-verdict", [outfile, f"qg:{qfile}"]), file=sys.stderr)
             if checks.run_scores("check-verdicts", [outfile, qfile]) != 0:
                 print(f"judge {judge}: still self-contradictory or repeated for {Path(candidate).name} - abstaining (Maybe on every QG)", file=sys.stderr)
                 rc = checks.run_scores("abstain-verdict", [qfile, outfile, "judge output malformed after retry and dedupe; abstaining"])

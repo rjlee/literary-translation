@@ -538,6 +538,19 @@ class TestTokenCostLevers(unittest.TestCase):
         q.write_text("Q01|QG|names kept\n", encoding="utf-8")
         self.assertEqual(helpers.qg_only_questions(q), str(q))
 
+    def test_duplicate_labels_agree_distinguishes_echo_from_revision(self):
+        d = Path(tempfile.mkdtemp(prefix="dupl."))
+        echo = d / "echo.md"
+        echo.write_text("Q01|Yes|ok\nQ02|No|missing word\nQ01|Yes|repeat not permitted\n",
+                        encoding="utf-8")
+        self.assertEqual(helpers._duplicate_labels_agree(echo), (True, True))
+        rev = d / "rev.md"
+        rev.write_text("Q01|Yes|ok\nQ01|No|the line is omitted\n", encoding="utf-8")
+        self.assertEqual(helpers._duplicate_labels_agree(rev), (True, False))
+        clean = d / "clean.md"
+        clean.write_text("Q01|Yes|ok\nQ02|No|missing word\n", encoding="utf-8")
+        self.assertEqual(helpers._duplicate_labels_agree(clean), (False, True))
+
 
 if __name__ == "__main__":
     unittest.main()
