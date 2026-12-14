@@ -221,10 +221,15 @@ Two facts follow, and they are not the ones I expected:
   bought two rounds and the month has ~20-25 calls left in it.
 
 So the failure is budget and panel composition, not the text, the questions, or
-the producer. `gemini-4-argon` and `minimax-m3` are both available on
-opencode-go; the published panel is a `.env` line away, but changing `JUDGES`
-invalidates every model-dependent stamp already bought (gate 18 + align 18 +
-calib 27 + coverage 6 ≈ 69 calls), which the current month cannot pay.
+the producer. `.env.opencode-go` now carries the published panel
+(`glm-5.3-flash`, `qwen3.8-flash`, `gemini-4-argon` as the third judge, with
+`grok-4.7` moved to critic) and argon was verified with a live call on
+2026-12-14, not just found in the catalogue. That change invalidates every
+model-dependent stamp already bought (gate 18 + align 18 + calib 27 + coverage
+6 ≈ 69 calls), which the current month cannot pay; the run resumes on the new
+panel after the month resets on 2027-01-12, or after the week resets on
+2026-12-21 for a single calibration probe (~27 calls) that would settle whether
+the new panel certifies this text before the rest is re-bought.
 
 ## Scores
 

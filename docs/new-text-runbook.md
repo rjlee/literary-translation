@@ -149,14 +149,17 @@ is refused rather than guessed. The old table mapped `fable` to `grok-4.5`,
 read as one panel and bill another.
 
 The cast convention, unchanged: one producer (two samples A/B), three judges
-from three families, one critic from the judge panel, a shadow outside both the
+from three families, one critic (from the judge panel by default; a roster may
+place it outside, and `.env.opencode-go` does), a shadow outside both the
 producer and judge families, and fact-QA outside the producer family. The
 pipeline refuses a shadow or a fact-QA model that shares a family it must not.
 
-`.env.opencode-go` is the default panel, one model id per role. On 2026-12-01 the whole
-Gemini 4 family was refused on GOAT with `MODEL_NOT_IN_PLAN` (Pro and above);
-adding account credit enabled Argon as on-demand usage, so the shadow was
-`gemini-4-argon`. Argon is no longer available on either tier, so the shadow is
+`.env.opencode-go` is the default panel, one model id per role. The judges are
+glm, Qwen and `gemini-4-argon` — the panel that published the Verne translation
+on 2026-12-08 — with `grok-4.7` as the critic outside that panel. Argon was
+refused with `MODEL_NOT_IN_PLAN` on 2026-12-01 and unavailable on either tier on
+2026-12-06, which is why `grok-4.7` held the third judge slot until 2026-12-14;
+it answers again, verified with a live call. The shadow is
 `opencode-go/minimax-m3` — a family outside the whole panel. If the panel on this
 gateway refuses one of the listed models (a plan limit, a missing credit line,
 an unavailable id), pick the closest different family for that slot — never
