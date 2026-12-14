@@ -3802,6 +3802,17 @@ class TestContradictoryVerdicts(unittest.TestCase):
         f = self.seed("mm", "Q01|No|\"three chestnuts\" vs « deux châtaignes » - count changed\nQ02|Yes|ok\n")
         self.assertEqual(scores.contradictory_verdicts(self.QS, [f]), [])
 
+    def test_quoted_passed_is_not_a_pass_conclusion(self):
+        # A cited translation containing the word "passed" is evidence, not the
+        # judge saying the text passes: m3's first-person fault quotes "a cloud
+        # of gauze passed", which used to trip the guard, re-ask, then abstain.
+        f = self.seed("mm", "Q01|No|\"and I would have said that a cloud of gauze passed\" vs « on eût dit qu'un nuage de gaze passait » - first-person shift\nQ02|Yes|ok\n")
+        self.assertEqual(scores.contradictory_verdicts(self.QS, [f]), [])
+
+    def test_quoted_passed_curly_and_guillemets_not_flagged(self):
+        f = self.seed("mm", "Q01|No|“a cloud of gauze passed” vs « passé » - first-person shift\nQ02|Yes|ok\n")
+        self.assertEqual(scores.contradictory_verdicts(self.QS, [f]), [])
+
     def test_maybe_with_pass_reason_is_flagged(self):
         f = self.seed("gem", "Q01|Maybe|no violation, satisfies the question\n")
         self.assertEqual(len(scores.contradictory_verdicts(self.QS, [f])), 1)
@@ -3822,6 +3833,8 @@ class TestContradictoryVerdicts(unittest.TestCase):
         r = run_scores("check-verdicts", bad, q)
         self.assertEqual(r.returncode, 1)
         self.assertIn("reads as a pass", r.stdout)
+        quoted = tmpfile(self.d, "qp.md", "Q01|No|\"a cloud of gauze passed\" vs « on eût dit » - first-person shift\n")
+        self.assertEqual(run_scores("check-verdicts", quoted, q).returncode, 0)
 
     def test_duplicate_verdicts_helper(self):
         p = tmpfile(self.d, "dup.md", "Q01|Yes|a\nQ02|Yes|b\nQ01|No|c\n")

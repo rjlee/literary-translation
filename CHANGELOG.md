@@ -7,6 +7,20 @@ derived from [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Quoted prose no longer trips the judge-contradiction guard.** The guard
+  that flags a No/Maybe verdict whose reason "reads as a pass" matched bare
+  `pass(?:es|ed)?` anywhere in the rationale. On the Verne calibration mutant
+  m3 the honest fault reason quoted the translation `"and I would have said
+  that a cloud of gauze passed"`; `passed` matched, so glm and gemini-4-argon
+  were re-asked (2 extra calls), failed the same check again, and their verdict
+  was overwritten by `abstain-verdict` (all QG questions Maybe) - turning a
+  3/3 catch of the planted first-person fault into a 0/3 miss and failing
+  calibration. `reason_reads_as_pass` now strips quoted source/target spans
+  (straight/curly double quotes and guillemets) before testing the
+  conclusion; a genuine `nothing added or omitted - pass` is still flagged.
+  The two abstained verdicts were restored from the recorded judge responses
+  (no re-buy) and calibration passed 8/8 on the same panel.
+
 - **Pairwise judges get a QQ-only question list.** `judge-pair` says "only the
   QQ lines apply; ignore QG lines", yet the full 26-line list was attached on
   every pair call; 18 QG lines were 5.2 KB of the 6.9 KB list (~1.3k tokens per

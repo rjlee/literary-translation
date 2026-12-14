@@ -96,6 +96,16 @@ CONTRADICTION_RE = re.compile(
     r"\b(pass(?:es|ed)?|no (?:violation|omission|omissions|addition|additions|change|changes|"
     r"clause-level)|nothing (?:added|omitted|changed)|does not violate|not a violation|"
     r"fully satisfies)\b", re.I)
+# Quoted source/target prose is evidence, not the judge's conclusion. A cited
+# "a cloud of gauze passed" contains the word "passed" but says nothing about
+# whether the label and reason agree; stripping quotes before the conclusion
+# test keeps the guard from abstaining a judge over the translation's own words.
+QUOTED_SPAN_RE = re.compile(r'"[^"\n]*"|“[^”\n]*”|«[^»\n]*»')
+
+
+def reason_reads_as_pass(reason):
+    """True when a non-Yes rationale concludes the text passes (quotes ignored)."""
+    return bool(CONTRADICTION_RE.search(QUOTED_SPAN_RE.sub(" ", reason or "")))
 
 # The critique prompt's category list, verbatim. check-critique rejects an entry
 # whose CATEGORY is not one of these: a category the polisher does not know how to
@@ -423,7 +433,7 @@ def contradictory_verdicts(questions, files):
     out = []
     for judge, _run, path in files:
         for n, (verdict, reason) in parse_judge(path).items():
-            if n in qg and verdict in ("no", "maybe") and CONTRADICTION_RE.search(reason or ""):
+            if n in qg and verdict in ("no", "maybe") and reason_reads_as_pass(reason):
                 out.append((judge, n, verdict, reason))
     return out
 
@@ -5393,7 +5403,7 @@ def cmd_check_verdicts(argv):
     parsed = parse_judge(a.verdict)
     bad = []
     for n, (verdict, reason) in sorted(parsed.items()):
-        if n in qg and verdict in ("no", "maybe") and CONTRADICTION_RE.search(reason or ""):
+        if n in qg and verdict in ("no", "maybe") and reason_reads_as_pass(reason):
             bad.append((n, verdict, reason))
     dups = duplicate_verdicts(a.verdict, qg)
     # A QG question with no verdict line at all. The judge prompt permits only QG
