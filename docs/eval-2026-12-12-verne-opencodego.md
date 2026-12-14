@@ -170,6 +170,30 @@ Cost so far: **189 calls** - `judge-fidelity` 98, `align` 57, `fix-gate` 8,
 `fix-gate` rebuild of `-A-F` and `-B-F` correctly forced both candidates'
 coverage to be re-judged; that is the price of not reusing stale evidence.
 
+### 5. Why the earlier Verne runs appear to have succeeded
+
+They were single-model runs, and calibration is waived in single-model mode.
+
+| run | date | roster | calibration verdicts | `09_final/target.md` |
+|---|---|---|---|---|
+| `verne-michel-strogoff-v2` | Dec 3 | one local llama for every role | none | **no** - publish refused |
+| `verne-michel-strogoff-local-v1` | Dec 6 | one local llama | none | **no** |
+| `verne-michel-strogoff-oneshot-v1` | Dec 7 | one local llama | 9, one voice, `[SINGLE MODE]` | **no** |
+| `verne-michel-strogoff-opencodego-v1` | Dec 12-14 | DeepSeek producer, 3-judge panel | 27, three voices | not yet |
+
+In single-model mode `calib` prints "not a certification (single-model mode) -
+mechanical check only" and returns 0 **before** `checks.run_scores`
+(`produce.py:285-289`, `:372-375`); publish then refuses a single-voice
+translation, which is why none of them has a target. So the earlier runs did not
+pass a gate this one failed - they never took it.
+
+Worth recording, because it inverts the expected ranking: the oneshot run planted
+the **same two fault classes** this run's panel missed, and its one local model
+answered both correctly - `m3--local_model.md` says `Q04|No|"I should also add to
+these the chords…" - impersonal shifted to first person`, and it cites the pinned
+help-in wording under `Q09|Yes`. A single small local model was sharper on
+these classes than the three hosted judges were, at least on that sample.
+
 ## Scores
 
 _(filled after both runs complete)_
