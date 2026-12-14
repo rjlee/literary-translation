@@ -1083,8 +1083,10 @@ def pairs(ctx, args):
                         print(f"pairs: cached verdict {out} is malformed - re-judging", file=sys.stderr)
                         out.unlink()
                     # Pairwise comparison is the pick decision: full thinking.
+                    # judge-pair says "only the QQ lines apply; ignore QG lines",
+                    # so attach the QQ-only list rather than the full one.
                     helpers.judge_verdict(ctx, judge, "judge-pair", str(out), helpers.RX_PAIR, 1,
-                                          str(brief), str(qfile), str(in_file),
+                                          str(brief), helpers.qq_only_questions(qfile), str(in_file),
                                           reasoning_effort=False)
     print(f"pairwise verdicts in {pd}/")
     deps.dep_record_required(

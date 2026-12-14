@@ -7,6 +7,14 @@ derived from [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Pairwise judges get a QQ-only question list.** `judge-pair` says "only the
+  QQ lines apply; ignore QG lines", yet the full 26-line list was attached on
+  every pair call; 18 QG lines were 5.2 KB of the 6.9 KB list (~1.3k tokens per
+  call, 36 calls on a four-candidate panel). `pairs` now attaches a stable
+  QQ-only copy (`qq_only_questions`, same content-keyed helper as the QG copy
+  the fidelity judge gets). Pair verdicts are not validated against the question
+  file, so only the attachment changes.
+
 - **A fidelity judge's same-label echo repeats are deduped before re-asking.**
   `judge_fidelity_checked` re-sent the whole 12k-token judge prompt whenever
   `check-verdicts` failed, and only then tried `dedupe-verdict`; on the Verne

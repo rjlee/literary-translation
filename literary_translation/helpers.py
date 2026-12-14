@@ -613,14 +613,16 @@ def review_cache_ok(ctx, verdict_file, changes):
     return checks.run_scores("check-ids", [verdict_file, f"change:{changes}", "--status"]) == 0
 
 
-def qg_only_questions(qfile):
-    """A QG-only copy of the question list for judge-fidelity calls.
+def tier_only_questions(qfile, keep_tier):
+    """A stable copy of the question list carrying only the ``keep_tier`` lines.
 
-    The fidelity prompt says "Ignore QQ lines entirely", yet the full list was
-    attached: on the Verne text the 8 QQ lines were 1.7 KB of the 6.9 KB list,
-    ~4% of every judge call and pure ignored payload. Return a stable copy
-    carrying only the QG lines; the original stays the authority for
-    validation, retry subsets and abstention.
+    Both judge prompts tell the model to ignore one tier, yet the full list was
+    attached: judge-fidelity says "Ignore QQ lines entirely" (8 QQ lines = 1.7 KB
+    of the 6.9 KB list on the Verne text), judge-pair says "only the QQ lines
+    apply; ignore QG lines" (18 QG lines = 5.2 KB). Return a copy with the
+    ignored tier dropped; the original stays the authority for validation, retry
+    subsets and abstention. Keyed by content hash so identical content keeps one
+    path.
     """
     p = Path(qfile)
     try:
@@ -628,21 +630,30 @@ def qg_only_questions(qfile):
     except OSError:
         return str(qfile)
     lines = text.splitlines(keepends=True)
-    kept = [line for line in lines if "|QQ|" not in line]
+    drop = "|QQ|" if keep_tier == "QG" else "|QG|"
+    kept = [line for line in lines if drop not in line]
     if len(kept) == len(lines) or not kept:
         return str(qfile)
     import hashlib
-    digest = hashlib.sha1(text.encode("utf-8")).hexdigest()[:16]
+    digest = hashlib.sha1((keep_tier + text).encode("utf-8")).hexdigest()[:16]
     uid = getattr(os, "getuid", lambda: 0)()
-    d = Path(tempfile.gettempdir()) / f"lt-qg-{uid}"
+    d = Path(tempfile.gettempdir()) / f"lt-q-{uid}"
     try:
         d.mkdir(parents=True, exist_ok=True)
-        out = d / f"questions-{digest}.md"
+        out = d / f"questions-{keep_tier}-{digest}.md"
         if not out.is_file():
             out.write_text("".join(kept), encoding="utf-8")
     except OSError:
         return str(qfile)
     return str(out)
+
+
+def qg_only_questions(qfile):
+    return tier_only_questions(qfile, "QG")
+
+
+def qq_only_questions(qfile):
+    return tier_only_questions(qfile, "QQ")
 
 
 def _duplicate_labels_agree(outfile):

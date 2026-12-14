@@ -538,6 +538,17 @@ class TestTokenCostLevers(unittest.TestCase):
         q.write_text("Q01|QG|names kept\n", encoding="utf-8")
         self.assertEqual(helpers.qg_only_questions(q), str(q))
 
+    def test_qq_only_questions_keeps_qq_and_drops_qg(self):
+        q = Path(tempfile.mkdtemp(prefix="qq.")) / "questions-quality.md"
+        q.write_text("Q01|QG|names kept\nQ10|QQ|register kept\nQ02|QG|numbers kept\n",
+                     encoding="utf-8")
+        out = helpers.qq_only_questions(q)
+        self.assertNotEqual(out, str(q))
+        text = Path(out).read_text(encoding="utf-8")
+        self.assertIn("Q10|QQ|register kept", text)
+        self.assertNotIn("|QG|", text)
+        self.assertEqual(text.count("\n"), 1)
+
     def test_duplicate_labels_agree_distinguishes_echo_from_revision(self):
         d = Path(tempfile.mkdtemp(prefix="dupl."))
         echo = d / "echo.md"
