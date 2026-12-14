@@ -204,21 +204,46 @@ def mutate(ctx, args):
     mut_dir = t / "06_qa" / "mutants"
     mut_dir.mkdir(parents=True, exist_ok=True)
     raw = mut_dir / "_raw.md"
-    rc = helpers.model_call(ctx, ctx.roster.utility, "mutate", str(raw),
-                            str(src), str(parent), str(brief), str(qfile), str(glos))
+    prompt = ctx.root / "prompts" / "mutate.md"
+    # Resume, don't re-sample - the same reason `produce` resumes. A new sample
+    # rewrites every m*.md, which is the input `calib` stamps against, so a
+    # restart that re-ran mutate threw away every calibration verdict bought so
+    # far. MUTANTS_MAX is deliberately excluded: a trimmed canary set is not the
+    # full set the real rank needs, so that path always regenerates.
+    stamp = t / ".deps" / "mutate.json"
+    existing = sorted(f for f in mut_dir.glob("m*.md") if f.is_file())
+    sampled = False
+    if ("--force" not in args
+            and os.environ.get("MUTANTS_MAX") is None
+            and stamp.is_file() and len(existing) >= 5
+            and (mut_dir / "KEY.md").is_file() and (mut_dir / "parent.md").is_file()
+            and not deps.dep_stale(ctx, "mutate", str(src), str(parent), str(brief),
+                                   str(qfile), str(glos), str(prompt))):
+        print("mutate: the mutant set is current against the source, parent, brief, "
+              "questions and glossary - skipping the sampler (--force re-samples)")
+        rc = 0
+    else:
+        sampled = True
+        rc = helpers.model_call(ctx, ctx.roster.utility, "mutate", str(raw),
+                                str(src), str(parent), str(brief), str(qfile), str(glos))
     if rc:
         raise SystemExit(rc)
-    # MUTANTS_MAX trims the set for a cheap canary; the pre-rank mutate on the
-    # final candidate keeps the full set. The prompt still asks for 8, so the
-    # 5-8 validity check runs on what the model produced, not what is kept.
-    maxarg = []
-    mutants_max = os.environ.get("MUTANTS_MAX")
-    if mutants_max:
-        maxarg = ["--max", mutants_max]
-    rc = checks.run_scores("split-mutants", [str(raw), str(mut_dir), *maxarg])
-    if rc:
-        raise SystemExit(rc)
-    shutil.copy(str(parent), str(mut_dir / "parent.md"))
+    if sampled:
+        # MUTANTS_MAX trims the set for a cheap canary; the pre-rank mutate on the
+        # final candidate keeps the full set. The prompt still asks for 8, so the
+        # 5-8 validity check runs on what the model produced, not what is kept.
+        maxarg = []
+        mutants_max = os.environ.get("MUTANTS_MAX")
+        if mutants_max:
+            maxarg = ["--max", mutants_max]
+        rc = checks.run_scores("split-mutants", [str(raw), str(mut_dir), *maxarg])
+        if rc:
+            raise SystemExit(rc)
+        shutil.copy(str(parent), str(mut_dir / "parent.md"))
+        deps.dep_record_required(ctx, "mutate", str(src), str(parent), str(brief),
+                                 str(qfile), str(glos), str(prompt),
+                                 str(mut_dir / "KEY.md"),
+                                 *_glob_paths(str(mut_dir / "m*.md")))
     kept = sum(1 for f in mut_dir.glob("m*.md") if f.is_file())
     print(f"mutants in {mut_dir}/ ({kept} of the generated set, KEY.md cut to match) - KEY.md stays for the operator to eyeball")
     # Auto-chain calibration: judges run on parent + mutants and must catch every

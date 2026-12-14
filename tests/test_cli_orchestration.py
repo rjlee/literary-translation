@@ -2600,6 +2600,51 @@ class TestOrchestration(unittest.TestCase):
         r = self.run_cli("mut15", "mutate", str(text / "05_pass2" / "ds-A.md"))
         self.assertNotEqual(r.rc, 0, "mutate should refuse without the approved question list")
         self.assertIn("needs the approved brief, questions and glossary", r.text)
+    # 66b -- mutate resumes instead of re-sampling the mutant set ---------------
+
+    def test_66b_mutate_resumes_when_the_set_is_current(self):
+        """A restart must not re-buy the mutant set.
+
+        m*.md is what `calib` stamps against, so re-sampling on a restart
+        silently invalidates every calibration verdict bought so far - the
+        `produce` defect, in the phase that runs right before rank.
+        """
+        text = self.text("mut16")
+        for d in ("00_source", "02_brief", "03_glossary", "05_pass2"):
+            (text / d).mkdir(parents=True, exist_ok=True)
+        (text / "00_source" / "source.txt").write_text("Source.\n", encoding="utf-8")
+        (text / "02_brief" / "brief.md").write_text("# brief\n", encoding="utf-8")
+        (text / "03_glossary" / "binding.md").write_text("# binding\n", encoding="utf-8")
+        (text / "06_qa").mkdir(parents=True, exist_ok=True)
+        (text / "06_qa" / "questions-quality.md").write_text("Q01|QG|names kept.\n", encoding="utf-8")
+        (text / "05_pass2" / "ds-A.md").write_text("cand\n", encoding="utf-8")
+        mutants = (
+            "=== M1 ===\nvariant one\n=== M2 ===\nvariant two\n=== M3 ===\nvariant three\n"
+            "=== M4 ===\nvariant four\n=== M5 ===\nvariant five\n=== KEY ===\n"
+            "M1|negation inverted|expects: \"negation\"\nM2|count changed|expects: \"negation\"\n"
+            "M3|noun swapped|expects: \"negation\"\nM4|clause dropped|expects: \"negation\"\n"
+            "M5|polarity flipped|expects: \"negation\"\n")
+        env = {"FAKE_VERDICT": mutants, "FAKE_FAULT_PATH": "/06_qa/mutants/m"}
+        runlog = self.h.sandbox / "RUNLOG.tsv"
+
+        def mutate_calls():
+            if not runlog.is_file():
+                return 0
+            return sum(1 for line in runlog.read_text(encoding="utf-8").splitlines()
+                       if "/mut16/" in line and "\tmutate\t" in line)
+
+        cand = str(text / "05_pass2" / "ds-A.md")
+        r = self.run_cli("mut16", "mutate", cand, env=env)
+        self.assertEqual(r.rc, 0, r.text)
+        self.assertEqual(mutate_calls(), 1)
+        r = self.run_cli("mut16", "mutate", cand, env=env)
+        self.assertEqual(r.rc, 0, r.text)
+        self.assertIn("skipping the sampler", r.text)
+        self.assertEqual(mutate_calls(), 1, "a restart re-sampled the mutant set")
+        r = self.run_cli("mut16", "mutate", cand, "--force", env=env)
+        self.assertEqual(r.rc, 0, r.text)
+        self.assertEqual(mutate_calls(), 2, "--force did not re-sample")
+
     # 67 -- end-to-end pre-publish chain, mocked models -----------------------
 
     def test_67_e2e_full_chain(self):
