@@ -227,6 +227,52 @@ class TestPerCallEnv(unittest.TestCase):
                     call.run(ctx, "local/example-model", "brief", "out/slow.md")
         self.assertEqual(ctx_err.exception.code, 124)
 
+    def test_quota_refusal_stops_at_once_instead_of_waiting_out_the_budget(self):
+        """A 402 must not sit in the engine's retry loop until the budget dies.
+
+        opencode schedules the retry hours later, so a quota stop used to look
+        exactly like a slow model: the phase burned its whole budget and `run`
+        reported a phase failure. The event stream carries the refusal, so the
+        budget loop must stop within a slice.
+        """
+        import shlex
+        import time
+        ctx = SimpleNamespace(root=self.tmp)
+        script = ("import sys,time;"
+                  "sys.stdout.write('{\"type\":\"retry\",\"error\":{\"type\":"
+                  "\"provider.quota\",\"message\":\"Go limit is used up\"}}\\n');"
+                  "sys.stdout.flush();"
+                  "time.sleep(30)")
+        started = time.monotonic()
+        with mock.patch.dict(os.environ, {
+            "LT_OPENCODE_CMD": f"{shlex.quote(sys.executable)} -c {shlex.quote(script)}",
+            "LT_TIMEOUT": "60",
+        }):
+            with mock.patch.object(call, "_POLL_SLICE_S", 1):
+                with mock.patch.object(call, "KILL_GRACE_S", 1):
+                    with self.assertRaises(SystemExit) as ctx_err:
+                        call.run(ctx, "local/example-model", "brief", "out/quota.md")
+        self.assertEqual(ctx_err.exception.code, call.QUOTA_EXIT)
+        self.assertLess(time.monotonic() - started, 20,
+                        "the quota refusal was not detected until the whole budget expired")
+        self.assertFalse((self.tmp / "out" / "quota.md").exists())
+
+    def test_quota_refusal_on_an_immediate_exit_is_also_a_stop(self):
+        """An engine that exits non-zero with a 402 is a quota stop, not a failure."""
+        import shlex
+        ctx = SimpleNamespace(root=self.tmp)
+        script = ("import sys;"
+                  "sys.stdout.write('{\"type\":\"retry\",\"error\":{\"type\":"
+                  "\"provider.quota\",\"message\":\"Go limit is used up\"}}\\n');"
+                  "sys.exit(1)")
+        with mock.patch.dict(os.environ, {
+            "LT_OPENCODE_CMD": f"{shlex.quote(sys.executable)} -c {shlex.quote(script)}",
+            "LT_TIMEOUT": "10",
+        }):
+            with self.assertRaises(SystemExit) as ctx_err:
+                call.run(ctx, "local/example-model", "brief", "out/quota2.md")
+        self.assertEqual(ctx_err.exception.code, call.QUOTA_EXIT)
+
     def test_missing_prompt_fails_before_the_call(self):
         with mock.patch.object(call, "_run_engine", side_effect=self._spy([])) as m:
             with self.assertRaises(SystemExit) as ctx:
@@ -401,6 +447,15 @@ class TestRetryPolicy(unittest.TestCase):
         self.assertEqual(m.call_count, 1)
         slp.assert_not_called()
         self.assertIn("not retrying", err)
+
+    def test_model_call_does_not_retry_a_quota_refusal(self):
+        """A quota refusal is a stop, not a transient failure (exit 75)."""
+        rc, m, slp, err = self._call(helpers.model_call, "example/model", "prompt",
+                                      "out.md", exit_code=call.QUOTA_EXIT)
+        self.assertEqual(rc, call.QUOTA_EXIT)
+        self.assertEqual(m.call_count, 1, "a refused call must not be re-bought")
+        slp.assert_not_called()
+        self.assertIn("quota is exhausted", err)
 
     def test_model_call_still_retries_a_transient_failure(self):
         rc, m, slp, _ = self._call(helpers.model_call, "example/model", "prompt",

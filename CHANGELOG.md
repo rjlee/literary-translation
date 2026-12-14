@@ -7,6 +7,27 @@ derived from [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **A provider quota refusal stops the call instead of looking like a slow
+  model.** opencode answers a 402 by holding the request and scheduling its own
+  retry hours later, so the pipeline saw only silence: the phase spent its whole
+  budget (30 min at `LT_TIMEOUT=1800`), `model_call` reported "hit its timeout",
+  and `run` blamed the phase ("mutate failed — calibration did not pass"). On the
+  Verne evidence run that pattern cost three quarantined attempts and then a
+  give-up, with the actual cause invisible until the process exited. The budget
+  loop now spends its time in 15 s slices and watches the engine's event stream
+  for `provider.quota`; a refusal exits 75 at once. `model_call` never re-buys a
+  refused call, and `run` says "the provider quota is exhausted; this is not a
+  phase failure; no finished work was lost" before its phase message.
+
+- **`mutate` resumes instead of re-sampling the mutant set.** The same defect as
+  `produce`, in the phase that runs just before `rank`: every restart re-bought
+  the sampler, which rewrote every `m*.md` — the input `calib` stamps against —
+  and silently invalidated all calibration verdicts already bought. It now
+  records a `mutate` dep stamp over the source, parent, brief, questions,
+  glossary and the mutate prompt, and skips when that stamp is current and the
+  full set is present. `--force` re-samples; a `MUTANTS_MAX` canary set always
+  re-samples, because a trimmed set is not the set `rank` needs.
+
 - **Coverage evidence adopted without a per-candidate record now says so.** A
   `-F` candidate rebuilt by `fix-gate` has its align verdicts dropped and
   re-judged, and `pick` refuses per-candidate stamps whose bytes changed. The

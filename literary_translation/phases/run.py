@@ -26,7 +26,7 @@ import re
 import sys
 from pathlib import Path
 
-from .. import approvals
+from .. import approvals, call
 from ._registry import register
 
 
@@ -169,6 +169,10 @@ def run(ctx, args):
     print(f"run: {ctx.textslug}")
 
     def stop(msg, rc=1):
+        if rc == call.QUOTA_EXIT:
+            print("run: STOPPED - the provider quota is exhausted; this is not a phase "
+                  "failure and no finished work was lost. Resume when the window resets: "
+                  "the phases skip what is already current.", file=sys.stderr)
         print(f"run: STOPPED - {msg}", file=sys.stderr)
         raise SystemExit(rc)
 

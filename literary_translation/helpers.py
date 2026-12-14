@@ -159,6 +159,11 @@ def model_call(ctx, model, prompt, outfile, *attachments, reasoning_effort=None)
                 # one: retrying buys the same broken launch twice (finding 6).
                 print(f"model_call: {model} could not launch the engine (rc=127) - not retrying a broken toolchain", file=sys.stderr)
                 return rc
+            if rc == call.QUOTA_EXIT:
+                # A quota refusal is a stop, not a failure: retrying it spends
+                # the next window's budget on the same wall.
+                print(f"model_call: {model} was refused on '{prompt}' - the provider quota is exhausted; not retrying", file=sys.stderr)
+                return rc
             print(f"model_call: {model} attempt {try_} failed for {prompt}", file=sys.stderr)
             if try_ < 3:
                 import time

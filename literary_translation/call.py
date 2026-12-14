@@ -43,6 +43,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -88,6 +89,62 @@ def engine_argv_prefix():
     return ["opencode"]
 
 
+def _stop_engine(proc):
+    """TERM, then KILL after the grace period. -> the engine's stderr."""
+    try:
+        proc.send_signal(signal.SIGTERM)
+    except Exception:
+        try:
+            proc.kill()
+        except Exception:
+            pass
+    try:
+        _, err = proc.communicate(timeout=KILL_GRACE_S)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        _, err = proc.communicate()
+    return err or ""
+
+
+# A provider quota refusal (HTTP 402) is not a model failure. opencode holds the
+# request and schedules its own retry hours later, so waiting out the call budget
+# hides a condition only time (or a human) can resolve - and reports it as a
+# phase failure, which sends the operator to look at the wrong thing. The engine
+# writes the refusal into its event stream as it happens, so the budget loop
+# watches for it and stops at once with a distinguishable exit code.
+QUOTA_EXIT = 75
+_QUOTA_MARK = '"type":"provider.quota"'
+_POLL_SLICE_S = 15
+
+
+def _quota_refusal(out_fh):
+    """-> the provider's quota message if the engine has already reported one."""
+    try:
+        path = out_fh.name
+    except AttributeError:
+        return ""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            fh.seek(0, os.SEEK_END)
+            fh.seek(max(0, fh.tell() - 262144))
+            tail = fh.read()
+    except OSError:
+        return ""
+    if _QUOTA_MARK not in tail:
+        return ""
+    for line in tail.splitlines():
+        if _QUOTA_MARK not in line:
+            continue
+        try:
+            ev = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        msg = ((ev.get("error") or {}).get("message") or "").strip()
+        if msg:
+            return msg
+    return "provider quota exhausted"
+
+
 def _run_engine(argv_list, out_fh, call_env, timeout):
     """Launch the engine and return its exit code.
 
@@ -96,27 +153,27 @@ def _run_engine(argv_list, out_fh, call_env, timeout):
     still alive (the same TERM-then-KILL contract `timeout -k 15` applied).
     A budget expiry exits 124, exactly like `timeout` did — callers treat
     124/137 as the model's own budget verdict and never retry the same budget.
+
+    The budget is spent in short slices so a provider quota refusal in the
+    event stream is caught within seconds instead of after the whole budget.
     """
     proc = subprocess.Popen(argv_list, stdout=out_fh, stderr=subprocess.PIPE,
                             text=True, encoding="utf-8", errors="replace",
                             env=call_env)
-    try:
-        _, err = proc.communicate(timeout=timeout)
-        return proc.returncode if proc.returncode is not None else 0, err or ""
-    except subprocess.TimeoutExpired:
+    deadline = time.monotonic() + max(1, timeout)
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return 124, _stop_engine(proc)
         try:
-            proc.send_signal(signal.SIGTERM)
-        except Exception:
-            try:
-                proc.kill()
-            except Exception:
-                pass
-        try:
-            _, err = proc.communicate(timeout=KILL_GRACE_S)
+            _, err = proc.communicate(timeout=min(remaining, _POLL_SLICE_S))
+            return (proc.returncode if proc.returncode is not None else 0), (err or "")
         except subprocess.TimeoutExpired:
-            proc.kill()
-            _, err = proc.communicate()
-        return 124, err or ""
+            quota = _quota_refusal(out_fh)
+            if quota:
+                print(f"call: the provider quota is exhausted - stopping now instead of "
+                      f"waiting out the engine's own retry: {quota}", file=sys.stderr)
+                return QUOTA_EXIT, _stop_engine(proc)
 
 
 def engine_display_name():
@@ -451,15 +508,25 @@ def run(ctx, model, prompt, out, *attachments, timeout=None, reasoning_effort=No
             print(f"call: could not launch opencode ({e!r})", file=sys.stderr)
 
         if rc != 0:
+            try:
+                raw = tmp_out.read_text(encoding="utf-8", errors="replace")
+            except Exception:
+                raw = ""
+            if rc != QUOTA_EXIT and _QUOTA_MARK in raw:
+                # The engine refused the request outright instead of holding it.
+                rc = QUOTA_EXIT
+            if rc == QUOTA_EXIT:
+                # Exit 75 is a quota stop, never a phase verdict: say so where a
+                # log reader (human or supervisor) will see it, and keep the
+                # cause visible even when the budget never expired.
+                print(f"call: provider quota exhausted for prompt {prompt} - not a phase "
+                      f"failure and no work is lost; resume when the window resets",
+                      file=sys.stderr)
             print(f"opencode run failed (exit {rc}) for prompt {prompt} (timeout={timeout})", file=sys.stderr)
             if stderr_text:
                 print(stderr_text, end="", file=sys.stderr)
-            try:
-                raw = tmp_out.read_text(encoding="utf-8", errors="replace")
-                if raw:
-                    print(raw, end="", file=sys.stderr)
-            except Exception:
-                pass
+            if raw:
+                print(raw, end="", file=sys.stderr)
             # Propagate the timeout (124) / kill (137) exit codes exactly like the shell.
             raise SystemExit(rc if rc > 0 else 1)
 
