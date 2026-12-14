@@ -572,14 +572,21 @@ def factqa_all(ctx, args):
     # Agreement check: an independent judge compares the two answer sets
     # (paraphrase-aware); fall back to the token-overlap heuristic if the call fails
     # or returns nothing. The judge is not the model that authored either answer set.
-    ok = helpers.model_call(ctx, ctx.roster.factqa_agree_model, "factqa-source-agree", str(agree_agree),
-                            str(ans1), str(ans2), reasoning_effort=qa) == 0
-    if ok:
-        ok = checks.run_scores("factqa-source-agree-filter", [str(agree_agree), str(unverified),
-                                                              "--answers", str(ans1),
-                                                              "--answers2", str(ans2)]) == 0
-    if not ok:
-        checks.run_scores("factqa-source-check", [str(ans1), str(ans2), str(unverified)])
+    agree_inputs = (str(ans1), str(ans2), str(ctx.root / "prompts" / "factqa-source-agree.md"))
+    agree_stamp = t / ".deps" / "factqa-agree.json"
+    agree_current = (agree_agree.is_file() and unverified.is_file()
+                     and agree_stamp.is_file()
+                     and not deps.dep_stale(ctx, "factqa-agree", *agree_inputs))
+    if not agree_current:
+        ok = helpers.model_call(ctx, ctx.roster.factqa_agree_model, "factqa-source-agree", str(agree_agree),
+                                str(ans1), str(ans2), reasoning_effort=qa) == 0
+        if ok:
+            ok = checks.run_scores("factqa-source-agree-filter", [str(agree_agree), str(unverified),
+                                                                  "--answers", str(ans1),
+                                                                  "--answers2", str(ans2)]) == 0
+        if not ok:
+            checks.run_scores("factqa-source-check", [str(ans1), str(ans2), str(unverified)])
+        deps.dep_record_required(ctx, "factqa-agree", *agree_inputs)
     # The unverified list depends on the two answer runs AND on whichever judge
     # filtered it. Stamping it separately means a judge swap costs one call here,
     # not a rebuild of every candidate's answers. The unverified list is the

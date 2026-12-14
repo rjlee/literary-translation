@@ -3041,6 +3041,16 @@ class TestOrchestration(unittest.TestCase):
                          "factqa-all did not clear the adjudication verdicts")
         self.assertTrue((text / ".deps" / "factqa.json").is_file(),
                         "factqa-all did not record its dependency stamp")
+        # A second run with unchanged inputs must not re-buy the source-agree judge.
+        runlog = self.h.sandbox / "RUNLOG.tsv"
+        before = runlog.read_text(encoding="utf-8").count("\tfactqa-source-agree\t")
+        r2 = self.run_cli("factqa21", "factqa-all")
+        self.assertNotIn("Traceback", r2.text)
+        self.assertNotIn("incomplete", r2.text)
+        after = runlog.read_text(encoding="utf-8").count("\tfactqa-source-agree\t")
+        self.assertEqual(after, before, "factqa-all re-bought source agreement for unchanged inputs")
+        self.assertTrue((text / ".deps" / "factqa-agree.json").is_file(),
+                        "factqa-all did not record the source-agreement stamp")
 
     # 72aa -- a candidate change clears only that candidate's fact-QA chain ───
 

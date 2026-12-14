@@ -23,7 +23,7 @@ from pathlib import Path
 from . import checks
 
 # name -> whether its verdicts depend on which models judged
-_MODEL_DEPENDENT = {"gate", "align", "calib", "calib-align", "factqa", "factqa-evidence", "pairs", "polish", "reader-questions", "factqa-share"}
+_MODEL_DEPENDENT = {"gate", "align", "calib", "calib-align", "factqa", "factqa-evidence", "pairs", "polish", "reader-questions", "factqa-share", "factqa-agree"}
 
 
 def roster_slots(name: str):
@@ -32,7 +32,7 @@ def roster_slots(name: str):
         return ["producers", "judges"]
     if name in {"factqa", "factqa-adj", "factqa-evidence"}:
         return ["producers", "factqa", "factqa_q"]
-    if name == "factqa-share":
+    if name in {"factqa-share", "factqa-agree"}:
         return ["factqa_agree"]
     if name == "reader-questions":
         return ["reader_q"]

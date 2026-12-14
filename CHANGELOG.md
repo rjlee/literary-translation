@@ -7,6 +7,15 @@ derived from [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Fact-QA source agreement is cached.** `factqa-all` re-called the
+  `factqa-source-agree` judge on every invocation even when the question list,
+  both source-answer passes and the roster were unchanged (measured on the
+  Verne run: one avoidable 9.5k-token call per `factqa-all`). An unfiltered
+  `answers-source.agree.md` is now stamped as `factqa-agree` (keyed on the
+  agreement prompt, the two source answer files, their unverified lists and
+  the roster, like `factqa-share`); an existing verdict is reused and re-stamped
+  rather than re-bought.
+
 - **Fact-QA and adjudication invalidate per candidate, not pool-wide.** The
   `factqa` dependency stamp listed every candidate file, so one gate repair of
   one candidate cleared `06_qa/factqa` and `_jury/factqa` wholesale: the next
