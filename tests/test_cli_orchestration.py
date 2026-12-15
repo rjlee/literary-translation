@@ -2251,6 +2251,48 @@ class TestOrchestration(unittest.TestCase):
         self.assertEqual((PD / "counter").read_text(encoding="utf-8"), "2", r.text)
         self.assertTrue((text / ".deps" / "polish.json").is_file())
 
+    def test_polish_loop_change_review_fail_keeps_last_clean_p(self):
+        # A rework whose regression passes but whose change review FAILs is not
+        # clean: restore the previous -P (whose review passed) and stop, so the
+        # loop never keeps a -P that publish will later refuse.
+        text = self._seed_polish_cycle("loopI")
+        CD = text / "crit"
+        CD.mkdir(parents=True, exist_ok=True)
+        for i in (1, 2):
+            (CD / f"run-{i}.txt").write_text(
+                'P1|RHYTHM|"rewritten here" vs « le texte » - stilted\n', encoding="utf-8")
+        PD = text / "pol"
+        PD.mkdir(parents=True, exist_ok=True)
+        (PD / "fix-1.txt").write_text(
+            "the winner text was rewritten here\nFIXLOG\nP1 - re-translated\n", encoding="utf-8")
+        (PD / "fix-2.txt").write_text(
+            "the winner text reworked again\nFIXLOG\nP1 - re-translated\n", encoding="utf-8")
+        RD = text / "rev"
+        RD.mkdir(parents=True, exist_ok=True)
+        # Initial -P review OK (3 judge calls); rework review FAIL (3 calls);
+        # restored -P review OK again (3 calls).
+        for i in (1, 2, 3, 7, 8, 9):
+            (RD / f"review-{i}.txt").write_text("OK\n", encoding="utf-8")
+        for i in (4, 5, 6):
+            (RD / f"review-{i}.txt").write_text("FAIL\n", encoding="utf-8")
+        r = self.run_cli("loopI", "polish", "ds-A", env={
+            "POLISH_MAX_ROUNDS": "2", "FAKE_CRITIQUE_DIR": str(CD),
+            "FAKE_POLISH_DIR": str(PD), "FAKE_REVIEW_DIR": str(RD)})
+        self.assertEqual(r.rc, 0, r.text)
+        report = (text / "09_final" / "polish-report.md").read_text(encoding="utf-8")
+        self.assertIn("cycles: 1 (POLISH_MAX_ROUNDS=2; 0 rework(s) applied; "
+                      "stop: change review FAIL - kept last clean -P)", report)
+        self.assertIn("round 1: 1 new, unsatisfied finding(s); rework change "
+                      "review FAILED - kept last clean -P", report)
+        p_text = (text / "05_pass2" / "ds-A-P.md").read_text(encoding="utf-8")
+        self.assertIn("the winner text was rewritten here", p_text)
+        self.assertNotIn("reworked again", p_text)
+        flags = (text / "07_fixes" / "_hot" / "ds-A-P.review-flags.md").read_text(encoding="utf-8")
+        self.assertIn("(PASS)", flags.splitlines()[0])
+        self.assertEqual((PD / "counter").read_text(encoding="utf-8"), "2", r.text)
+        self.assertEqual((RD / "counter").read_text(encoding="utf-8"), "9", r.text)
+        self.assertTrue((text / ".deps" / "polish.json").is_file())
+
     def test_polish_loop_fixer_malformed_keeps_clean_p(self):
         # A rework whose fixer output is malformed (no FIXLOG) stops the loop and
         # restores the last clean -P: a failed rework never leaves a broken -P

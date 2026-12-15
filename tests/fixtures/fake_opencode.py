@@ -276,7 +276,28 @@ def main():
                 text = "S1|OK|\n"
 
     elif "strict bilingual revisor" in prompt_text:
-        if os.environ.get("FAKE_REVIEW_JUDGE"):
+        if os.environ.get("FAKE_REVIEW_DIR"):
+            n = _counter(os.path.join(os.environ["FAKE_REVIEW_DIR"], "counter"))
+            review_file = os.path.join(os.environ["FAKE_REVIEW_DIR"], f"review-{n}.txt")
+            raw = ""
+            if Path(review_file).is_file():
+                raw = Path(review_file).read_text(encoding="utf-8", errors="replace").strip()
+            if raw in ("OK", "FAIL"):
+                verdict = "OK" if raw == "OK" else "ADDED"
+                cf, ctext = _first_file_matching(files, r"^C[0-9]+\|")
+                text = ""
+                if cf:
+                    for line in ctext.splitlines():
+                        m = _sed_capture(line, r"^C([0-9]+)\|.*")
+                        if m:
+                            text += f"C{m}|{verdict}|fake\n"
+                if not text:
+                    text = f"C01|{verdict}|fake\n"
+            elif raw:
+                text = raw
+            else:
+                text = "C01|OK|fake\n"
+        elif os.environ.get("FAKE_REVIEW_JUDGE"):
             text = os.environ["FAKE_REVIEW_JUDGE"]
         elif os.environ.get("FAKE_JUDGE"):
             text = os.environ["FAKE_JUDGE"]

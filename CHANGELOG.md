@@ -7,6 +7,12 @@ derived from [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **The polish loop treats a change-review FAIL as unclean.** A reworked `-P`
+  that passes the regression but fails the change review is now rolled back to
+  the previous `-P` and the loop stops (`change review FAIL - kept last clean
+  -P`), instead of keeping a text publish will refuse. A no-change polish pass
+  also clears a stale review-flags file.
+
 - **RUNLOG now records invocation, purpose and token parts; cost report added.**
   New rows keep the first six columns and append `run=<invocation-id>`,
   canonical `phase=`, `purpose=` (`call|retry|repair|polish|rework`), separate

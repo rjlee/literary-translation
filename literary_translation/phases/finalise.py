@@ -648,6 +648,9 @@ def _polish_report_text(ctx, alias, p, vout, repaired, advisory_ran, rc_adv, adv
                 if e["diff"]:
                     echo_out(f"round {e['round']} diff (previous -P -> reworked -P):")
                     echo_out(e["diff"])
+            elif e.get("review_fail"):
+                echo_out(f"round {e['round']}: {e['findings']} new, unsatisfied finding(s); "
+                         f"rework change review FAILED - kept last clean -P")
             elif e["rc_reg"] is not None:
                 echo_out(f"round {e['round']}: {e['findings']} new, unsatisfied finding(s); "
                          f"rework regression unclean (rc {e['rc_reg']}) - kept last clean -P")
@@ -818,15 +821,29 @@ def _diff_text_str(old_text, new_path):
                                         tofile=str(new_path), lineterm="\n"))
 
 
+def _change_review_failed(t, p):
+    """True when the polish change review recorded a FAIL for this -P.
+
+    The review is advisory in the regression exit code (publish refuses a FAIL),
+    but the refinement loop must not keep a reworked -P the review failed: it
+    would become the "last clean -P" only to be refused at publish."""
+    flags = t / "07_fixes" / "_hot" / f"{p}.review-flags.md"
+    try:
+        first = flags.read_text(encoding="utf-8", errors="replace").splitlines()[0]
+    except Exception:
+        return False
+    return "(FAIL)" in first
+
+
 def _polish_refine_loop(ctx, alias, p, src, qfile, brief, glos, cand, model,
                         rounds, max_calls, polish_start, rc_init, vout_init):
     """The bounded refinement loop. Re-critique the -P, and if the re-critique
     finds new, unsatisfied findings and the round/call budget remains, run the
     fixer on the -P (regression re-checked), then re-critique again; repeat.
     Stop conditions: a clean re-critique (rc 1), the round cap (POLISH_MAX_ROUNDS),
-    the call budget (POLISH_MAX_CALLS), an unclean regression (keep the last
-    clean -P), a failed fixer (keep the last clean -P), or an incomplete
-    re-critique (never treated as clean). Returns (loop_info, rc, vout): the
+    the call budget (POLISH_MAX_CALLS), an unclean regression or change-review
+    FAIL (keep the last clean -P), a failed fixer (keep the last clean -P), or
+    an incomplete re-critique (never treated as clean). Returns (loop_info, rc, vout): the
     per-round history for the report, plus the FINAL regression's exit code and
     output (what the report's regression section and the stamp bind to).
     ``rc_init``/``vout_init`` are the initial regression's code/output: when the
@@ -846,7 +863,7 @@ def _polish_refine_loop(ctx, alias, p, src, qfile, brief, glos, cand, model,
         rc_adv = helpers.polish_readvise(ctx, alias, p, str(src), str(qfile), str(brief), str(glos))
         findings = _count_p_entries(recrit_new) if rc_adv == 0 else 0
         entry = {"round": len(history) + 1, "rc_adv": rc_adv, "findings": findings,
-                 "applied": False, "rc_reg": None, "diff": None}
+                 "applied": False, "rc_reg": None, "diff": None, "review_fail": False}
         history.append(entry)
         if rc_adv == 1:
             stop = "clean re-critique"
@@ -895,7 +912,8 @@ def _polish_refine_loop(ctx, alias, p, src, qfile, brief, glos, cand, model,
         except SystemExit as e:
             rc = e.code if isinstance(e.code, int) else 1
         vout = buf.getvalue().rstrip("\n")
-        if rc == 0 or rc == 3:
+        review_failed = rc in (0, 3) and _change_review_failed(t, p)
+        if (rc == 0 or rc == 3) and not review_failed:
             rounds_applied += 1
             entry["applied"] = True
             entry["rc_reg"] = rc
@@ -903,8 +921,10 @@ def _polish_refine_loop(ctx, alias, p, src, qfile, brief, glos, cand, model,
             continue
         # Unclean round: record the rework's unclean regression first, then restore
         # the last clean -P and re-run its regression so the verdicts, stamp and
-        # report all bind to the kept text.
+        # report all bind to the kept text. A change-review FAIL is unclean too:
+        # publish refuses such a -P, so it must not become the kept "clean" text.
         entry["rc_reg"] = rc
+        entry["review_fail"] = review_failed
         if before is not None:
             p_file.write_text(before, encoding="utf-8")
         helpers.clear_polished_verdicts(ctx, p)
@@ -915,7 +935,8 @@ def _polish_refine_loop(ctx, alias, p, src, qfile, brief, glos, cand, model,
         except SystemExit as e:
             rc = e.code if isinstance(e.code, int) else 1
         vout = buf.getvalue().rstrip("\n")
-        stop = "regression unclean - kept last clean -P"
+        stop = ("change review FAIL - kept last clean -P" if review_failed
+                else "regression unclean - kept last clean -P")
         break
     return {"max_rounds": rounds, "rounds_applied": rounds_applied,
             "stop": stop, "history": history}, rc, vout

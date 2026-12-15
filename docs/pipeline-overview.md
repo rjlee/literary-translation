@@ -514,7 +514,7 @@ approval), 2 failed (publish refuses).
 - `--reuse` re-stages the existing fixer output (regression only, no new prose).
 - `--recheck` verifies the -P exactly as it exists on disk — no fixer call, no re-staging, so a hand-edited -P is verified in place and its stamp re-bound.
 - The regression prints (and records) the verdict; the change review lists added/overcorrected/lost wording. A FAIL blocks publish (the -P must be fixed and `polish --recheck` run); `polish` itself still reports the finding without changing its exit code.
-- The refinement loop (`POLISH_MAX_ROUNDS`, default 1 = the single cycle above) re-critiques the -P and, while new findings remain and the `POLISH_MAX_CALLS` budget holds, reworks it (regression re-checked each round); an approved -P is never reworked. Per-round history (findings + diff) lands in the report's cycles section.
+- The refinement loop (`POLISH_MAX_ROUNDS`, default 1 = the single cycle above) re-critiques the -P and, while new findings remain and the `POLISH_MAX_CALLS` budget holds, reworks it (regression re-checked each round); an approved -P is never reworked. A reworked -P whose change review FAILs is not kept: the loop restores the previous -P and stops (`change review FAIL - kept last clean -P`), since publish would refuse it. Per-round history (findings + diff) lands in the report's cycles section.
 
 **`foreword`** — drafts `09_final/foreword.md`, the translator's note, published with the target. The check requires every quote in the foreword to be present in the published text.
 

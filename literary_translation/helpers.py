@@ -1044,6 +1044,7 @@ def polish_change_review(ctx, alias_p, candidate, src, qfile, brief, glos):
     ch = t / "07_fixes" / f"{alias_p}.changes.md"
     rd = t / "05_pass2" / "_jury" / "review"
     rd.mkdir(parents=True, exist_ok=True)
+    out_flags = t / "07_fixes" / "_hot" / f"{alias_p}.review-flags.md"
     checks.run_scores("changed-spans", [candidate, str(t / "05_pass2" / f"{alias_p}.md"), str(ch)])
     try:
         text = ch.read_text(encoding="utf-8")
@@ -1051,6 +1052,7 @@ def polish_change_review(ctx, alias_p, candidate, src, qfile, brief, glos):
         text = ""
     n_changes = len(re.findall(r"^C\d+", text, re.M))
     if n_changes == 0:
+        out_flags.unlink(missing_ok=True)
         print(f"{alias_p} change-review: no changed spans")
         return 0
     for j in ctx.roster.judges:
@@ -1066,7 +1068,6 @@ def polish_change_review(ctx, alias_p, candidate, src, qfile, brief, glos):
         judge_verdict(ctx, j, "polish-review", str(out), RX_REVIEW, n_changes,
                       src, candidate, str(t / "05_pass2" / f"{alias_p}.md"), str(ch), brief,
                       verdict_ids=f"change:{ch}", reasoning_effort=qa_reasoning_effort())
-    out_flags = t / "07_fixes" / "_hot" / f"{alias_p}.review-flags.md"
     out_flags.parent.mkdir(parents=True, exist_ok=True)
     rc = checks.run_scores("polish-review", ["--changes", str(ch), "--dir", str(rd), "--alias", alias_p, "--out-flags", str(out_flags)])
     return rc
