@@ -3607,6 +3607,129 @@ class TestVerifySubprocess(unittest.TestCase):
         self.assertIn("FAIL", r.stdout)
 
 
+class TestDropUnlocated(unittest.TestCase):
+    def setUp(self):
+        self.d = tempfile.mkdtemp()
+        self.cand = tmpfile(self.d, "cand.md", "The old miller ate baked chestnuts.")
+
+    def crit(self, name, text):
+        return tmpfile(self.d, name, text)
+
+    def run_it(self, crit_path):
+        return run_scores("drop-unlocated", crit_path, self.cand)
+
+    def test_phantom_dropped_with_reason_real_kept_and_renumbered(self):
+        p = self.crit("c1.md",
+                      'P1|TOO LITERAL|"The old miller ate" vs \u00ab le vieux \u00bb - x\n'
+                      'P2|FLAT IDIOM|"a phantom passage" vs \u00ab le vide \u00bb - y\n'
+                      'P3|RHYTHM|"baked chestnuts" vs \u00ab ch\u00e2taignes \u00bb - z\n')
+        r = self.run_it(p)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("dropped P2 (quoted English not found in the candidate: 'a phantom passage')",
+                      r.stdout)
+        self.assertIn("kept 2 of 3 entries", r.stdout)
+        kept = open(p, encoding="utf-8").read()
+        self.assertIn('P1|TOO LITERAL|"The old miller ate"', kept)
+        self.assertIn('P2|RHYTHM|"baked chestnuts"', kept)
+        self.assertNotIn("phantom", kept)
+
+    def test_entry_without_english_quote_is_dropped(self):
+        p = self.crit("c2.md", 'P1|TOO LITERAL|vs \u00ab le vieux \u00bb - x; direction: y\n')
+        r = self.run_it(p)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("dropped P1 (does not quote an English span in double quotes)", r.stdout)
+        self.assertIn("kept 0 of 1 entries", r.stdout)
+        self.assertEqual(open(p, encoding="utf-8").read().strip(), "")
+
+    def test_ellipsis_span_missing_segment_drops(self):
+        p = self.crit("c3.md",
+                      'P1|TOO LITERAL|"The old miller...ate chestnuts twice" vs \u00ab x \u00bb - y\n')
+        r = self.run_it(p)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("dropped P1", r.stdout)
+        # every segment locatable: kept untouched
+        p2 = self.crit("c3b.md",
+                       'P1|TOO LITERAL|"The old miller...baked chestnuts" vs \u00ab x \u00bb - y\n')
+        r2 = self.run_it(p2)
+        self.assertEqual(r2.returncode, 0, r2.stdout + r2.stderr)
+        self.assertIn("nothing to drop", r2.stdout)
+
+    def test_short_segments_are_not_required_to_match(self):
+        # check-critique skips quoted fragments under 4 normalized characters;
+        # the drop boundary must skip them identically.
+        p = self.crit("c4.md", 'P1|TOO LITERAL|"his...her" vs \u00ab x \u00bb - y\n')
+        r = self.run_it(p)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("nothing to drop", r.stdout)
+
+    def test_emphasis_folding_matches_check_critique(self):
+        cand = tmpfile(self.d, "cand-em.md",
+                       "stunning him with the clatter of her *crotales*, hand cymbals.")
+        p = self.crit("c5.md",
+                      'P1|RHYTHM / REGISTER|"her crotales, hand cymbals" vs \u00ab ses crotales \u00bb - x\n')
+        r = run_scores("drop-unlocated", p, cand)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("nothing to drop", r.stdout)
+
+    def test_non_entry_lines_pass_through_untouched(self):
+        p = self.crit("c6.md",
+                      "# Polish list\n\nspecificity scan: none\nRR<<1>>|ENTRY|\n"
+                      'P1|TOO LITERAL|"The old miller ate" vs \u00ab le vieux \u00bb - x\n'
+                      'P2|FLAT IDIOM|"ghost words" vs \u00ab rien \u00bb - y\n')
+        r = self.run_it(p)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        kept = open(p, encoding="utf-8").read()
+        self.assertIn("# Polish list", kept)
+        self.assertIn("RR<<1>>|ENTRY|", kept)
+        self.assertIn('P1|TOO LITERAL|"The old miller ate"', kept)
+        self.assertNotIn("ghost words", kept)
+
+    def test_missing_inputs_exit_2_without_touching_files(self):
+        p = self.crit("c7.md", 'P1|TOO LITERAL|"The old miller ate" vs \u00ab le vieux \u00bb - x\n')
+        before = open(p, encoding="utf-8").read()
+        r = run_scores("drop-unlocated", os.path.join(self.d, "nope.md"), self.cand)
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("cannot read", r.stderr)
+        r2 = run_scores("drop-unlocated", p, os.path.join(self.d, "nope2.md"))
+        self.assertEqual(r2.returncode, 2, r2.stdout + r2.stderr)
+        self.assertEqual(open(p, encoding="utf-8").read(), before)
+
+    def test_clean_list_is_left_byte_identical(self):
+        p = self.crit("c8.md", 'P1|TOO LITERAL|"The old miller ate" vs \u00ab le vieux \u00bb - x\n')
+        before = open(p, encoding="utf-8").read()
+        r = self.run_it(p)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("nothing to drop (1 entries)", r.stdout)
+        self.assertEqual(open(p, encoding="utf-8").read(), before)
+
+    def test_drop_boundary_agrees_with_check_critique(self):
+        """The invariant that makes the seam safe: an entry check-critique flags
+        for a quote problem is exactly the entry drop-unlocated drops - the
+        shared helper (_quote_presence_problems) is what guarantees it."""
+        cases = [
+            ('P1|TOO LITERAL|"The old miller ate" vs \u00ab le vieux \u00bb - x', False),
+            ('P1|FLAT IDIOM|"ghost words" vs \u00ab rien \u00bb - y', True),
+            ('P1|TOO LITERAL|vs \u00ab le vieux \u00bb - x', True),
+            ('P1|TOO LITERAL|"his...her" vs \u00ab x \u00bb - y', False),
+            ('P1|RHYTHM|"The old miller...baked chestnuts" vs \u00ab x \u00bb - y', False),
+            ('P1|TOO LITERAL|"The old miller...ghost words" vs \u00ab x \u00bb - y', True),
+            # a missing French citation is not a quote problem: the entry stays
+            ('P1|TOO LITERAL|"The old miller ate" - x', False),
+        ]
+        for i, (line, expect_dropped) in enumerate(cases):
+            d = tempfile.mkdtemp()
+            cp = tmpfile(d, f"c{i}.md", line + "\n")
+            cr = run_scores("check-critique", cp, self.cand)
+            flagged = ("not found in the candidate" in cr.stdout
+                       or "does not quote an English span" in cr.stdout)
+            dr = run_scores("drop-unlocated", cp, self.cand)
+            dropped = "dropped P1" in dr.stdout
+            self.assertEqual(flagged, dropped,
+                             f"boundary disagreement on {line!r}: "
+                             f"check-critique={flagged}, drop={dropped}")
+            self.assertEqual(dropped, expect_dropped, f"unexpected verdict for {line!r}")
+
+
 class TestMergeCritique(unittest.TestCase):
     def setUp(self):
         self.d = tempfile.mkdtemp()

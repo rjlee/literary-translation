@@ -1312,7 +1312,12 @@ class TestOrchestration(unittest.TestCase):
         (text / "06_qa" / "terms.txt").write_text("candidate\n", encoding="utf-8")
         (text / "06_qa" / "questions-source.md").write_text("1. What colour?\n", encoding="utf-8")
         (text / "08_shadow" / "independent.md").write_text("shadow text\n", encoding="utf-8")
-        (text / "05_pass2" / "ds-A.md").write_text("winner text\n", encoding="utf-8")
+        # A real candidate carries more than two words: the fixture critiques
+        # below quote several distinct spans, all locatable here - phantom
+        # quotes are dropped from the polish list at intake, so an unlocatable
+        # fixture span would silently vanish from the merged list.
+        (text / "05_pass2" / "ds-A.md").write_text(
+            "winner text\nthe winner arrived\nsome text follows\n", encoding="utf-8")
         (text / "09_final" / "target.md").write_text("original winner\n", encoding="utf-8")
         for j in ("mm", "mimo", "gem"):
             (text / "05_pass2" / "_jury" / "gate" / f"ds-A-P--{j}.md").write_text(
@@ -1465,6 +1470,112 @@ class TestOrchestration(unittest.TestCase):
         r = self.run_cli("fin8", "publish", "ds-A")
         self.assertNotEqual(r.rc, 0, r.text)
         q_bak2.replace(q)
+
+    def test_phantom_quotes_never_reach_the_polish_list(self):
+        """A finding whose quoted English is not in the candidate is dropped at
+        intake with its reason printed (docs/similar-projects-review.md,
+        candidate 4): the fixer must never be sent after text that is not
+        there. The merge path and the single-run passthrough both go through
+        the same validation."""
+        text = self._fin8_seed("fin8p")
+        CD = text / "crit-p"
+        CD.mkdir(parents=True, exist_ok=True)
+        # run 1: one real entry beside one phantom; runs 2 and 3: more phantoms
+        # (CRITIC2 falls back to the roster default, so three calls happen even
+        # with CRITIC2="" - the fixture supplies every file each call reads)
+        (CD / "run-1.txt").write_text(
+            'P1|TOO LITERAL|"winner text" vs « le texte » - flat; direction: re-solve\n'
+            'P2|FLAT IDIOM|"a phantom passage" vs « le vide » - weak\n', encoding="utf-8")
+        (CD / "run-2.txt").write_text(
+            'P1|OVER-GENERALISING|"nowhere in sight" vs « nulle part » - generic\n',
+            encoding="utf-8")
+        (CD / "run-3.txt").write_text(
+            'P1|FLAT IDIOM|"yet another ghost" vs « encore » - weak\n', encoding="utf-8")
+        (CD / "counter").unlink(missing_ok=True)
+        r = self.run_cli("fin8p", "critique", "ds-A", env={
+            "CRITIC_RUNS": "2", "CRITIC2": "", "FAKE_CRITIQUE_DIR": str(CD)})
+        self.assertEqual(r.rc, 0, r.text)
+        critique = (text / "07_fixes" / "critique.md").read_text(encoding="utf-8")
+        self.assertIn("winner text", critique)
+        self.assertNotIn("a phantom passage", critique)
+        self.assertNotIn("nowhere in sight", critique)
+        self.assertNotIn("yet another ghost", critique)
+        self.assertRegex(critique, r"(?m)^P1\|")
+        self.assertNotRegex(critique, r"(?m)^P2\|")
+        self.assertIn("quoted English not found in the candidate: 'a phantom passage'", r.text)
+        self.assertIn("quoted English not found in the candidate: 'nowhere in sight'", r.text)
+        self.assertIn("quoted English not found in the candidate: 'yet another ghost'", r.text)
+        self.assertRegex(r.text, r"kept 1 of 4 entries")
+        # single-run passthrough: a fully hallucinated list empties out loudly,
+        # never crashes, and leaves the format warning to speak for itself
+        (CD / "run-1.txt").write_text(
+            'P1|FLAT IDIOM|"another phantom" vs « rien » - weak\n', encoding="utf-8")
+        (CD / "counter").unlink(missing_ok=True)
+        r = self.run_cli("fin8p", "critique", "ds-A", env={
+            "CRITIC_RUNS": "0", "CRITIC2": "", "FAKE_CRITIQUE_DIR": str(CD)})
+        self.assertEqual(r.rc, 0, r.text)
+        critique = (text / "07_fixes" / "critique.md").read_text(encoding="utf-8")
+        self.assertNotRegex(critique, r"(?m)^P[0-9]+\|")
+        self.assertIn("kept 0 of 1 entries", r.text)
+
+    def _audit_with_finding(self, text, span):
+        """Swap the seeded NO-ISSUES audit for one carrying a single finding."""
+        d = text / "07_fixes" / "idiom" / "audit.md"
+        body = (f"IDIOM01|{span}|« la phrase fantôme »|CALQUE|"
+                f"no such passage|cut the phantom reference")
+        d.write_text(d.read_text(encoding="utf-8").replace("NO-ISSUES", body),
+                     encoding="utf-8")
+
+    def test_appended_idiom_finding_with_a_phantom_span_is_refused(self):
+        """An audit finding whose quoted English is not in the candidate is
+        appended, then dropped at intake; the finding stays OPEN and the closure
+        check refuses the list - the disposition machinery alone would have
+        marked it FIXED, because a present entry carries the span in its body
+        regardless of what the candidate contains."""
+        text = self._fin8_seed("fin8q")
+        CD = text / "crit-q"
+        CD.mkdir(parents=True, exist_ok=True)
+        run = 'P1|TOO LITERAL|"winner text" vs « le texte » - flat; direction: re-solve\n'
+        (CD / "run-1.txt").write_text(run, encoding="utf-8")
+        (CD / "run-2.txt").write_text(run, encoding="utf-8")
+        (CD / "counter").unlink(missing_ok=True)
+        self._audit_with_finding(text, "phantom grotto music")
+        r = self.run_cli("fin8q", "critique", "ds-A", env={
+            "CRITIC_RUNS": "1", "CRITIC2": "", "FAKE_CRITIQUE_DIR": str(CD)})
+        self.assertEqual(r.rc, 2, r.text)
+        self.assertIn("appended 1 idiom finding(s) from the audit", r.text)
+        self.assertIn("dropped P2 (quoted English not found in the candidate: "
+                      "'phantom grotto music')", r.text)
+        self.assertIn("refusing to present a list that would publish with an "
+                      "OPEN finding", r.text)
+        disp = (text / "07_fixes" / "idiom" / "dispositions.md").read_text(encoding="utf-8")
+        self.assertRegex(disp, r"(?m)^IDIOM01\|OPEN\|")
+        # and the refused list is never presented as approvable
+        self.assertNotIn("polish list in", r.text)
+
+    def test_appended_idiom_finding_with_a_locatable_span_passes_closure(self):
+        """The other half of the chain: a real audit span survives validation,
+        reads FIXED, and the phase completes with the entry appended under its
+        audit tag."""
+        text = self._fin8_seed("fin8r")
+        CD = text / "crit-r"
+        CD.mkdir(parents=True, exist_ok=True)
+        run = 'P1|TOO LITERAL|"winner text" vs « le texte » - flat; direction: re-solve\n'
+        (CD / "run-1.txt").write_text(run, encoding="utf-8")
+        (CD / "run-2.txt").write_text(run, encoding="utf-8")
+        (CD / "counter").unlink(missing_ok=True)
+        self._audit_with_finding(text, "some text follows")
+        r = self.run_cli("fin8r", "critique", "ds-A", env={
+            "CRITIC_RUNS": "1", "CRITIC2": "", "FAKE_CRITIQUE_DIR": str(CD)})
+        self.assertEqual(r.rc, 0, r.text)
+        self.assertIn("appended 1 idiom finding(s) from the audit", r.text)
+        self.assertNotIn("dropped P2", r.text)
+        critique = (text / "07_fixes" / "critique.md").read_text(encoding="utf-8")
+        self.assertIn("[audit: IDIOM01]", critique)
+        self.assertIn('"some text follows"', critique)
+        disp = (text / "07_fixes" / "idiom" / "dispositions.md").read_text(encoding="utf-8")
+        self.assertRegex(disp, r"(?m)^IDIOM01\|FIXED\|P2\b")
+
     # 55 -- publish refusals through the shadow/reader gates + reuse ---------
 
     def test_54b_critique_reuse_remerges_stored_runs_without_a_model_call(self):

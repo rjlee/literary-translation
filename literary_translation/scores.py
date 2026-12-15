@@ -26,6 +26,10 @@ Subcommands:
   drop-critique  <critique> --questions Q [--brief B] [--candidate C]
                  remove polish entries that would remove a pinned rendering and
                  renumber the survivors; prints every drop with its Q or R number
+  drop-unlocated <critique> <candidate>
+                 remove P-entries whose quoted English span is not locatable in
+                 the candidate (phantom findings) and renumber the survivors;
+                 prints every drop with its reason; exit 2 on unreadable inputs
   typeset        <in> [<out>] [--indent N] [--check]
                  deterministic presentation pass: curly quotes, no blank-line runs, one
                  final newline, paragraph-convention indent; idempotent, no model
@@ -5408,6 +5412,29 @@ def _cat_key(c):
 _CAT_KEYS = {_cat_key(c): c for c in CRITIQUE_CATEGORIES}
 
 
+def _quote_presence_problems(line, cand_norm):
+    """Quote problems of one P-entry line against a normalized candidate text:
+    the absence reasons, empty when the entry's quoted English is locatable.
+
+    Shared by check-critique (which warns) and drop-unlocated (which drops), so
+    the accept boundary and the drop boundary agree by construction: a phantom
+    quote can never pass one check and fail the other. The rule mirrors
+    prozetta's finding intake - a finding must quote text that is actually
+    there, or it is reported by reason and set aside - with this repo's folding
+    (_norm_quote: same words, not same markup) and its short-segment skip
+    (under 4 normalized characters proves nothing either way)."""
+    probs = []
+    q = re.search(r'["\u201c\u201d]([^"\u201c\u201d]+)["\u201c\u201d]', line)
+    if not q:
+        probs.append("does not quote an English span in double quotes")
+    else:
+        for seg in re.split(r"\.\.\.|\u2026", q.group(1)):
+            sn = _norm_quote(seg)
+            if len(sn) >= 4 and sn not in cand_norm:
+                probs.append(f"quoted English not found in the candidate: {seg.strip()[:50]!r}")
+    return probs
+
+
 def cmd_check_critique(argv):
     """check-critique <critique> <candidate> [--max N] [--questions Q]
 
@@ -5452,14 +5479,8 @@ def cmd_check_critique(argv):
         elif _cat_key(cat) not in _CAT_KEYS:
             errs.append(f"P{n}: unknown CATEGORY {cat!r} (not one of: "
                         f"{', '.join(CRITIQUE_CATEGORIES)})")
-        q = re.search(r'["\u201c\u201d]([^"\u201c\u201d]+)["\u201c\u201d]', l)
-        if not q:
-            errs.append(f"P{n}: does not quote an English span in double quotes")
-        else:
-            for seg in re.split(r"\.\.\.|\u2026", q.group(1)):
-                sn = _norm_quote(seg)
-                if len(sn) >= 4 and sn not in cand:
-                    errs.append(f"P{n}: quoted English not found in the candidate: {seg.strip()[:50]!r}")
+        for prob in _quote_presence_problems(l, cand):
+            errs.append(f"P{n}: {prob}")
         if not ("\u00ab" in l and "\u00bb" in l):
             errs.append(f"P{n}: does not cite the French (no \u00ab ... \u00bb)")
         if pins:
@@ -5524,6 +5545,53 @@ def cmd_drop_critique(argv):
     for pn, label, lit in dropped:
         print(f"drop-critique: dropped P{pn} (conflicts with {label} {lit!r})")
     print(f"drop-critique: kept {n - len(dropped)} of {n} entries")
+
+
+def cmd_drop_unlocated(argv):
+    """drop-unlocated <critique> <candidate>
+
+    Remove P-entries whose quoted English span is not locatable in the candidate
+    - hallucinated or misquoted passages the polisher could not act on - then
+    renumber the survivors consecutively. Prints every drop with its reason and
+    the kept/total count, so the list's provenance is never silently changed.
+
+    Uses check-critique's own quote rules (_quote_presence_problems), so the two
+    can never disagree about what a phantom quote is. Exit 0 whether or not
+    anything was dropped (the drops are reported for the operator, not a refusal
+    here); exit 2 on unreadable inputs - an empty read must never be mistaken
+    for "everything is phantom"."""
+    ap = argparse.ArgumentParser(prog="scores.py drop-unlocated")
+    ap.add_argument("critique")
+    ap.add_argument("candidate")
+    a = ap.parse_args(argv)
+    for p in (a.critique, a.candidate):
+        if not os.path.isfile(p):
+            print(f"drop-unlocated: cannot read {p}", file=sys.stderr)
+            sys.exit(2)
+    lines = read(a.critique).splitlines()
+    cand = _norm_quote(read(a.candidate))
+    out, dropped = [], []
+    n = entries = 0
+    for line in lines:
+        m = PENTRY_RE.match(line)
+        if not m:
+            out.append(line)
+            continue
+        n += 1
+        probs = _quote_presence_problems(line, cand)
+        if probs:
+            dropped.append((int(m.group(1)), probs[0]))
+            continue
+        entries += 1
+        out.append(re.sub(r"^P\d+", f"P{entries}", line))
+    if not dropped:
+        print(f"drop-unlocated: nothing to drop ({n} entries)")
+        return
+    with open(a.critique, "w", encoding="utf-8") as f:
+        f.write("\n".join(out) + ("\n" if out else ""))
+    for pn, reason in dropped:
+        print(f"drop-unlocated: dropped P{pn} ({reason})")
+    print(f"drop-unlocated: kept {n - len(dropped)} of {n} entries")
 
 
 def cmd_check_verdicts(argv):
@@ -7174,6 +7242,8 @@ def main():
         cmd_check_critique(argv)
     elif sub == "drop-critique":
         cmd_drop_critique(argv)
+    elif sub == "drop-unlocated":
+        cmd_drop_unlocated(argv)
     elif sub == "check-verdicts":
         cmd_check_verdicts(argv)
     elif sub == "check-ids":

@@ -7,6 +7,22 @@ derived from [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **`scores.py drop-unlocated <critique> <candidate>` — phantom-finding
+  validation at critique intake, wired into both list-construction paths.** A
+  critique entry whose quoted English is not locatable in the candidate sends
+  the fixer after text that does not exist; until now the format check only
+  warned about it. Every P-entry is now validated against the candidate through
+  the same rule `check-critique` uses (a shared helper, `_quote_presence_problems`,
+  so the accept boundary and the drop boundary cannot drift apart), dropped
+  entries print with their reason, and the survivors are renumbered
+  consecutively. Applied to the merged list before approval, and again to
+  machine-appended idiom-audit entries: a dropped appended finding stays OPEN,
+  and the closure check then refuses the list (the disposition machinery alone
+  would mark it FIXED, since a present entry quotes its span whatever the
+  candidate says); where validation itself cannot run, the phase warns and the
+  list still faces the format checks. Unreadable inputs exit 2 and leave the
+  list untouched. From `docs/similar-projects-review.md`, candidate 4.
+
 - **`scores.py coverage-backstop <source> <target>` — a mechanical, advisory
   coverage backstop beside the judge-marked alignment.** Pilot experience
   recorded that models miss the "nothing omitted" question; this check computes

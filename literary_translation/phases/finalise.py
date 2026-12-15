@@ -438,6 +438,15 @@ def critique(ctx, args):
             if not line.startswith("RR<<"):
                 lines.append(line)
         critique_md.write_text("\n".join(lines) + ("\n" if lines else ""), encoding="utf-8")
+    # Phantom findings never reach the fixer: every entry must quote an English
+    # span locatable in the candidate (docs/similar-projects-review.md,
+    # candidate 4). Each drop prints with its reason; the list stays approvable
+    # either way - this tightens what the polish list may ask for, never what
+    # it may refuse. An rc!=0 here means the inputs could not be read: the list
+    # is left exactly as generated and check-critique below still warns.
+    if checks.run_scores("drop-unlocated", [str(critique_md), str(cand)]) != 0:
+        _stderr("critique: WARNING - quote validation could not run; the list "
+                "is unvalidated (check-critique below still warns)")
     # Reader-report dispositions: every report item must be accounted for.
     if rr.is_file():
         disp = t / "07_fixes" / "report-dispositions.md"
@@ -511,6 +520,18 @@ def critique(ctx, args):
             critique_md.write_text("\n".join(lines) + "\n", encoding="utf-8")
             audit_count = len(fixed)
             print(f"critique: appended {audit_count} idiom finding(s) from the audit")
+            # An appended entry is only as real as its quote: if the audit's own
+            # span is not locatable in the candidate, the entry is dropped here
+            # and the finding stays OPEN - the closure check below then refuses
+            # the list instead of presenting a phantom instruction. Note the
+            # closure check alone would NOT catch a surviving phantom: a present
+            # entry carries the span in its body, so it reads as FIXED whatever
+            # the candidate says. rc != 0 means validation could not run: warn
+            # as at the intake seam above - the list still faces check-critique.
+            if checks.run_scores("drop-unlocated", [str(critique_md), str(cand)]) != 0:
+                _stderr("critique: WARNING - quote validation could not run on the "
+                        "appended entries; the list is unvalidated (check-critique "
+                        "below still warns)")
         # Update dispositions now that the entries exist.
         if checks.run_scores("idiom-link", link_args) != 0:
             _stderr("critique: could not record the idiom dispositions after appending")
