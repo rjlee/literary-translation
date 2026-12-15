@@ -4828,6 +4828,16 @@ class TestRunPhase(unittest.TestCase):
                          encoding="utf-8")
         self.assertFalse(_appr.is_approved(ctx, "02_brief/brief.md"))
 
+    def test_run_resume_skips_canary_after_produce(self):
+        """A resume after produce must not re-enter canary and plant faults again."""
+        CD, PD = self._polish_fixtures()
+        env = self._base_env(FAKE_CRITIQUE_DIR=str(CD), FAKE_POLISH_DIR=str(PD))
+        r = self._run("--gated", "--winner", "bp-A", env=env)
+        self.assertEqual(r.rc, 0, r.text)
+        r = self._run("--gated", "--winner", "bp-A", env=env)
+        self.assertIn("skipping canary", r.text)
+        self.assertNotIn("planting faults", r.text)
+
     def test_run_publish_variant(self):
         CD, PD = self._polish_fixtures()
         env = self._base_env(

@@ -26,7 +26,7 @@ import re
 import sys
 from pathlib import Path
 
-from .. import approvals, call
+from .. import approvals, call, deps
 from ._registry import register
 
 
@@ -138,6 +138,29 @@ def _resolve_winner(sheet_winner, winner_hint, gate_pass, why):
     return None, None, why, 3
 
 
+def _produce_current(ctx):
+    """True when produce already left current candidates (so canary already ran)."""
+    try:
+        from . import authoring_extra as ae
+        t = ctx.t
+        if not (t / ".deps" / "produce.json").is_file():
+            return False
+        src = ctx.src_file()
+        if src is None:
+            return False
+        brief = t / "02_brief" / "brief.md"
+        glos = t / "03_glossary" / "binding.md"
+        inv = ae._inventions(ctx)
+        lean = getattr(ctx.roster, "single_profile", "full") == "lean"
+        outs = ae._produce_outputs(ctx, lean)
+        if not all(p.is_file() for p in outs):
+            return False
+        ins = ae._produce_inputs(ctx, src, brief, glos, inv, lean)
+        return not deps.dep_stale(ctx, "produce", *ins)
+    except Exception:
+        return False
+
+
 def _auto_approve(ctx, rel, note="auto (e2e)"):
     p = ctx.t / rel
     if p.is_file() and not approvals.is_approved(ctx, rel):
@@ -198,10 +221,18 @@ def run(ctx, args):
 
     # -- sharpness test --------------------------------------------------------
     if not no_canary:
-        rc = run_nested(ctx, "canary")
-        if rc != 0:
-            stop("canary failed - either the gate could not judge the first draft, or the "
-                 "question set missed planted faults (see the canary output above)", rc)
+        # On a resume, re-entering canary can re-classify an already-gated first
+        # draft (its gate verdicts are now cached as clean) and plant a fresh set
+        # of faults - a paid mutate call for an answer already given before
+        # produce. Current candidates mean canary already passed; if produce is
+        # stale (source/brief/binding/prompts changed), canary still runs.
+        if _produce_current(ctx):
+            print("run: skipping canary - produce already completed for the current inputs")
+        else:
+            rc = run_nested(ctx, "canary")
+            if rc != 0:
+                stop("canary failed - either the gate could not judge the first draft, or the "
+                     "question set missed planted faults (see the canary output above)", rc)
 
     # -- candidates ------------------------------------------------------------
     rc = run_nested(ctx, "produce")

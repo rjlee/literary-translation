@@ -7,6 +7,12 @@ derived from [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **A resumed `run` skips canary once produce is current.** Re-entering canary
+  after produce could re-read the first draft's now-clean gate verdicts and
+  plant a fresh fault set through `mutate` - a paid calibration call for a
+  sharpness answer already obtained before produce. Current produced candidates
+  mean canary already passed; a stale produce stamp still runs canary.
+
 - **Produce reuses the canary's stamped pass1/pass2-A pair.** Canary runs the
   first draft, pass2-A and the gate before produce, but produce ignored the
   existing files and paid for pass1 and pass2-A again, overwriting the draft
