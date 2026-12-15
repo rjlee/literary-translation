@@ -32,10 +32,14 @@ jobs:
         python: ["3.11", "3.12", "3.13"]
 
     steps:
-      - uses: actions/checkout@v4
+      # Current majors carry the Node 24 runtime; v4/v5 target Node 20 and emit
+      # the deprecation warning (changelog 2025-09-19) while being force-run on
+      # 24 anyway. Stay on the newest majors so the next runtime turnover does
+      # not strand this workflow.
+      - uses: actions/checkout@v7
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python }}
 
