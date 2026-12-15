@@ -2807,10 +2807,16 @@ class TestOrchestration(unittest.TestCase):
         runlog = self.h.sandbox / "RUNLOG.tsv"
 
         def mutate_calls():
+            # The outfile column carries host-native separators (call.run records
+            # the argument verbatim), and the sandbox temp path renders with
+            # backslashes on Windows - so the slug segment is matched after
+            # normalising the row, the same trick the fake engine uses for
+            # FAKE_FAULT_PATH. The prompt column holds no separators, so its tab
+            # match is unchanged.
             if not runlog.is_file():
                 return 0
             return sum(1 for line in runlog.read_text(encoding="utf-8").splitlines()
-                       if "/mut16/" in line and "\tmutate\t" in line)
+                       if "/mut16/" in line.replace("\\", "/") and "\tmutate\t" in line)
 
         cand = str(text / "05_pass2" / "ds-A.md")
         r = self.run_cli("mut16", "mutate", cand, env=env)
