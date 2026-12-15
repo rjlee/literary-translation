@@ -329,6 +329,69 @@ class TestProduceSkipsBaselineUnderLean(_Fixture):
         self.assertIn("zero-shot baselines x1", text)
 
 
+class TestProduceReusesCanaryParts(_Fixture):
+    """Produce reuses the stamped draft and A that canary already bought."""
+
+    def test_stamped_draft_and_a_are_not_rebought(self):
+        from unittest import mock
+
+        from literary_translation import approvals
+        from literary_translation.phases import authoring_extra
+
+        env = _local_model_env(single_mode=True)
+        env["LT_SINGLE_PROFILE"] = "full"
+        r = _resolve(env)
+        ctx, t = _make_ctx(self.root, "produce-reuse", r)
+        (t / "00_source").mkdir(parents=True)
+        (t / "00_source" / "source.txt").write_text("Source.\n", encoding="utf-8")
+        (t / "02_brief").mkdir(parents=True)
+        (t / "02_brief" / "brief.md").write_text("brief\n", encoding="utf-8")
+        (t / "03_glossary").mkdir(parents=True)
+        (t / "03_glossary" / "binding.md").write_text("binding\n", encoding="utf-8")
+        prompts = self.root / "prompts"
+        prompts.mkdir()
+        for name in ("pass1.md", "passtwo.md", "baseline.md"):
+            (prompts / name).write_text(name + "\n", encoding="utf-8")
+        eng = r.producers[0]
+
+        def fake_call_run(_ctx, _model, _prompt, outfile, *att, **kw):
+            Path(outfile).parent.mkdir(parents=True, exist_ok=True)
+            Path(outfile).write_text("canary part\n", encoding="utf-8")
+
+        with mock.patch.object(approvals, "require_approved", lambda *a, **k: None), \
+             mock.patch.object(authoring_extra.call, "run", fake_call_run), \
+             contextlib.redirect_stdout(io.StringIO()):
+            authoring_extra.pass1(ctx, [eng])
+            authoring_extra.pass2(ctx, [eng, "A"])
+
+        calls = []
+
+        def fake_model_call(_ctx, _model, prompt, outfile, *att, **kw):
+            calls.append(prompt)
+            Path(outfile).parent.mkdir(parents=True, exist_ok=True)
+            Path(outfile).write_text("produced\n", encoding="utf-8")
+            return 0
+
+        out = io.StringIO()
+        with mock.patch.object(approvals, "require_approved", lambda *a, **k: None), \
+             mock.patch.object(authoring_extra.helpers, "model_call", fake_model_call), \
+             contextlib.redirect_stdout(out):
+            authoring_extra.produce(ctx, [])
+        self.assertEqual(calls, ["passtwo", "baseline"], out.getvalue())
+        self.assertIn("reusing current draft", out.getvalue())
+        self.assertIn("reusing current candidate", out.getvalue())
+        self.assertEqual((t / "04_pass1" / f"draft-{eng}.md").read_text(encoding="utf-8"),
+                         "canary part\n")
+        self.assertEqual((t / "05_pass2" / f"{eng}-A.md").read_text(encoding="utf-8"),
+                         "canary part\n")
+
+        calls.clear()
+        with mock.patch.object(approvals, "require_approved", lambda *a, **k: None), \
+             mock.patch.object(authoring_extra.helpers, "model_call", fake_model_call), \
+             contextlib.redirect_stdout(io.StringIO()):
+            authoring_extra.produce(ctx, ["--force"])
+        self.assertEqual(calls, ["pass1", "passtwo", "passtwo", "baseline"],
+                         "--force must re-sample every part")
 
 
 class TestWindowsSeparators(unittest.TestCase):

@@ -512,7 +512,13 @@ def rank(ctx, args):
     os.environ["SKIP_BASELINES"] = "1"
     try:
         rnd = 1
-        for rnd in (1, 2, 3, 4):
+        # A round that made progress (a repair, a rerun, fresh verdicts) can
+        # legitimately need another pass: the Verne B run spent rounds 1-4 on
+        # adjudication, two contested repairs and the pairwise slate, so the
+        # pairs bought in round 4 were never aggregated. The progress guard
+        # below still stops a spinning loop; this ceiling plus RANK_MAX_CALLS
+        # bounds the cost. Keep it generous enough to finish after a late pair.
+        for rnd in range(1, 13):
             if rnd > 1 and rank_calls() >= rank_max_calls:
                 print(f"rank: call budget spent ({rank_calls()}/{rank_max_calls}) - stopping on the last decision sheet")
                 raise SystemExit(1)

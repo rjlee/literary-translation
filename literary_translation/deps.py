@@ -23,7 +23,7 @@ from pathlib import Path
 from . import checks
 
 # name -> whether its verdicts depend on which models judged
-_MODEL_DEPENDENT = {"gate", "align", "calib", "calib-align", "factqa", "factqa-evidence", "pairs", "polish", "reader-questions", "factqa-share", "factqa-agree"}
+_MODEL_DEPENDENT = {"gate", "align", "calib", "calib-align", "factqa", "factqa-evidence", "pairs", "polish", "reader-questions", "reader-probe", "critique", "idiom-calib", "idiom-runs", "factqa-share", "factqa-agree"}
 
 
 def roster_slots(name: str):
@@ -36,6 +36,12 @@ def roster_slots(name: str):
         return ["factqa_agree"]
     if name == "reader-questions":
         return ["reader_q"]
+    if name == "reader-probe":
+        return ["read_probe"]
+    if name == "critique":
+        return ["critic", "critic2", "critique_runs"]
+    if name in {"idiom-calib", "idiom-runs"}:
+        return ["producers", "judges", "critic", "critic2"]
     return ["producers", "judges", "critic", "critic2", "factqa", "factqa_q", "factqa_agree", "reader_q", "read_probe"]
 
 
@@ -64,6 +70,8 @@ def roster_lines(ctx, name=""):
     lines.append(("critic", r.critic or ""))
     lines.append(("shadow", r.shadow_model or ""))
     lines.append(("critic2", r.critic2 or ""))
+    if name == "critique":
+        lines.append(("critique_runs", str(r.critique_runs)))
     lines.append(("factqa", r.factqa_model or ""))
     lines.append(("factqa_q", r.factqa_q_model or r.factqa_model or ""))
     lines.append(("factqa_agree", r.factqa_agree_model or ""))

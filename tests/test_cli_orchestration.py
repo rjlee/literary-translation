@@ -1488,6 +1488,55 @@ class TestOrchestration(unittest.TestCase):
         self.assertIn("winner text", critique)
         self.assertIn('"winner"', critique)
 
+    def test_54c_idiom_audit_reuses_cached_verdicts(self):
+        text = self._fin8_seed("idiomcache")
+        log = self.sandbox / ".idiom-cache-calls"
+        log.write_text("", encoding="utf-8")
+        env = {"FAKE_CALL_LOG": str(log)}
+        r = self.run_cli("idiomcache", "idiom-audit", "ds-A", env=env)
+        self.assertEqual(r.rc, 0, r.text)
+        n1 = len(log.read_text(encoding="utf-8").splitlines())
+        self.assertGreater(n1, 0, "idiom-audit made no calls on a fresh run")
+        log.write_text("", encoding="utf-8")
+        r = self.run_cli("idiomcache", "idiom-audit", "ds-A", env=env)
+        self.assertEqual(r.rc, 0, r.text)
+        self.assertEqual(log.read_text(encoding="utf-8").splitlines(), [],
+                         "idiom-audit re-bought calibration/runs on unchanged inputs")
+        self.assertIn("reusing current calibration verdicts", r.text)
+        self.assertIn("cached audit run", r.text)
+        r = self.run_cli("idiomcache", "idiom-audit", "ds-A",
+                         env={**env, "IDIOM_AUDIT_REGEN": "1"})
+        self.assertEqual(r.rc, 0, r.text)
+        self.assertGreater(len(log.read_text(encoding="utf-8").splitlines()), 0,
+                           "IDIOM_AUDIT_REGEN did not force fresh calls")
+
+    def test_54d_critique_reuses_cached_runs(self):
+        text = self._fin8_seed("critcache")
+        CD = text / "crit"
+        CD.mkdir(parents=True, exist_ok=True)
+        (CD / "run-1.txt").write_text(
+            'P1|TOO LITERAL|"winner text" vs « le texte » - flat; direction: re-solve\n',
+            encoding="utf-8")
+        log = self.sandbox / ".crit-cache-calls"
+        log.write_text("", encoding="utf-8")
+        env = {"CRITIC_RUNS": "1", "CRITICS": "example/golf-flash",
+               "FAKE_CRITIQUE_DIR": str(CD), "FAKE_CALL_LOG": str(log)}
+        r = self.run_cli("critcache", "critique", "ds-A", env=env)
+        self.assertEqual(r.rc, 0, r.text)
+        self.assertGreater(len(log.read_text(encoding="utf-8").splitlines()), 0)
+        log.write_text("", encoding="utf-8")
+        r = self.run_cli("critcache", "critique", "ds-A", env=env)
+        self.assertEqual(r.rc, 0, r.text)
+        self.assertEqual(log.read_text(encoding="utf-8").splitlines(), [],
+                         "critique re-bought its critic run on unchanged inputs")
+        self.assertIn("reusing", r.text)
+        self.assertIn("no model call", r.text)
+        r = self.run_cli("critcache", "critique", "ds-A",
+                         env={**env, "CRITIQUE_REGEN": "1"})
+        self.assertEqual(r.rc, 0, r.text)
+        self.assertGreater(len(log.read_text(encoding="utf-8").splitlines()), 0,
+                           "CRITIQUE_REGEN did not force a fresh sample")
+
     def test_55_publish_shadow_reader_gates(self):
         import hashlib, re
         text = self.text("fin8")
@@ -1531,6 +1580,7 @@ class TestOrchestration(unittest.TestCase):
         ind_off.replace(ind)
         # (2) an unanswered reader-probe fact blocks
         r = self.run_cli("fin8", "publish", "ds-A", env={
+            "READ_PROBE_REGEN": "1",
             "FAKE_READER_ANSWERS": "RQ1|ANSWER: NOT TOLD|BASIS: none"})
         self.assertEqual(r.rc, 3, r.text)
         self.assertIn("original winner",
@@ -1542,6 +1592,7 @@ class TestOrchestration(unittest.TestCase):
             (FD / f).unlink(missing_ok=True)
         (text / ".deps" / "shadowdiff.json").unlink(missing_ok=True)
         r = self.run_cli("fin8", "publish", "ds-A", env={
+            "READ_PROBE_REGEN": "1",
             "FAKE_READER_ANSWERS": "RQ1|ANSWER: it is a thing|BASIS: candidate polished text",
             "FAKE_FACTQA_DIR": str(FD)})
         self.assertEqual(r.rc, 3, r.text)
@@ -2388,13 +2439,16 @@ class TestOrchestration(unittest.TestCase):
         gaps = (text / "06_qa" / "reader-gaps.md").read_text(encoding="utf-8")
         self.assertIn("0 unanswered; 1 possible misread", gaps)
         self.assertIn("| 2 | possible misread |", gaps)
-        # --gate: an answered probe passes and the report says GATE
+        # --gate: an answered probe passes and the report says GATE; the second
+        # pass over unchanged target/questions reuses the paid reader answers.
         r = self.run_cli("finH", "read", "--gate", env={
             "FAKE_READER_ANSWERS": RAA})
         self.assertEqual(r.rc, 0, r.text)
+        self.assertIn("reusing reader answers", r.text)
         self.assertIn("(GATE)", (text / "06_qa" / "reader-gaps.md").read_text(encoding="utf-8"))
-        # --gate: an unanswered probe exits 3
+        # --gate: an unanswered probe exits 3 (READ_PROBE_REGEN=1 forces a fresh probe)
         r = self.run_cli("finH", "read", "--gate", env={
+            "READ_PROBE_REGEN": "1",
             "FAKE_READER_ANSWERS": "RQ1|ANSWER: NOT TOLD|BASIS: none\nRQ2|ANSWER: NOT TOLD|BASIS: none"})
         self.assertEqual(r.rc, 3, r.text)
         # the probe must not sit in a producer's family
@@ -2677,6 +2731,16 @@ class TestOrchestration(unittest.TestCase):
         self.assertEqual(mutate_calls(), 1, "a restart re-sampled the mutant set")
         self.assertEqual(before, {p.name: p.read_bytes() for p in judged},
                          "a resume re-judged calibration it should have kept")
+        # A gate repair can rewrite the candidate at the same path after mutate
+        # ran; a restart must still reuse the mutant set and calibration (the
+        # set is tied to mutants/parent.md, not the mutable candidate bytes).
+        (text / "05_pass2" / "ds-A.md").write_text("cand repaired\n", encoding="utf-8")
+        r = self.run_cli("mut16", "mutate", cand, env=env)
+        self.assertEqual(r.rc, 0, r.text)
+        self.assertIn("skipping the sampler", r.text)
+        self.assertEqual(mutate_calls(), 1, "a parent repair re-sampled the mutant set")
+        self.assertEqual(before, {p.name: p.read_bytes() for p in judged},
+                         "a parent repair re-judged calibration it should have kept")
         # An interrupted calib leaves verdicts but no stamp. Those verdicts
         # describe the old m*.md, so a re-sample must clear them itself: calib
         # can only invalidate against a stamp that was never written.

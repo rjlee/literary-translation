@@ -7,6 +7,55 @@ derived from [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Produce reuses the canary's stamped pass1/pass2-A pair.** Canary runs the
+  first draft, pass2-A and the gate before produce, but produce ignored the
+  existing files and paid for pass1 and pass2-A again, overwriting the draft
+  and invalidating the gate/align verdicts already bought (on the Verne B run:
+  ~350k tokens of canary evidence discarded). Per-part stamps now record
+  `pass1-<engine>`, `pass2-<engine>-<label>` and `baseline-<engine>`; produce
+  reuses any current part and re-samples only missing or stale ones (or all
+  with `--force`).
+
+- **Idiom-audit calibration and judges are cached on unchanged inputs.**
+  Re-running `idiom-audit` re-bought its two-fixture calibration and two judge
+  passes every time. Calibration outputs and judge runs are now stamped
+  (`idiom-calib`, `idiom-runs`, roster-aware) and reused after re-validating
+  the calibration verdicts and the merged body; `IDIOM_AUDIT_REGEN=1` forces
+  fresh calls.
+
+- **Critique reuses stored critic runs for unchanged inputs.** `critique` now
+  reuses the stored `_critique/run-*.md` samples when the candidate, brief,
+  glossary, source, optional inputs, critic roster and `CRITIC_RUNS` are
+  unchanged, still validating every run against the candidate before
+  re-merging. `CRITIQUE_REGEN=1` forces fresh samples; `--reuse` keeps its
+  explicit re-merge semantics.
+
+- **The reader probe is reused for an unchanged target and question set.**
+  Publish runs the reader gate on every attempt, so a retry after approving
+  shadow dispositions re-bought the same `reader-probe` call. The answers are
+  now stamped as `reader-probe` (keyed on the target, the question file, the
+  prompt and the probe model roster) and reused after validating that they
+  still name every question; `READ_PROBE_REGEN=1` bypasses the cache.
+
+- **A candidate repair does not invalidate the mutant set on resume.** A gate
+  repair during rank rewrites the candidate used as mutate's parent, so the
+  next `run` saw `mutate` stale on the parent path, re-sampled mutants, cleared
+  calibration and re-bought the whole calibration slate. The repair fixes a
+  candidate for shipping; calibration stays bound to the copied
+  `06_qa/mutants/parent.md` it was judged against. Reuse now requires the stamp
+  to name the same parent path and all non-parent inputs to be current; a
+  different parent path or `--force` still re-samples.
+
+- **Rank keeps looping while a round makes progress past round 4.** The rank
+  loop was capped at four iterations even when a round changed the evidence.
+  On the Verne B run rounds 1-4 were consumed by fact-QA adjudication, two
+  contested repairs and the pairwise slate; the 18 pair verdicts bought in
+  round 4 were therefore never aggregated and rank exited 1 with an ESCALATE
+  sheet that still said "pairwise judgments missing". The ceiling is now 12
+  iterations; the existing no-progress guard still stops a spinning loop and
+  `RANK_MAX_CALLS` still bounds the spend. Regression test:
+  `tests/test_rank_rounds.py`.
+
 - **Change-review parses a non-pipe separator after the verdict.** `judge_verdict`\n  accepts `C01|OK — reason` as a verdict line (the leading `C<n>|OK` prefix is\n  valid), but `parse_review` required either end-of-line or a second `|` after\n  the verdict. A judge that used an em dash instead of a second pipe therefore\n  delivered 13 real `OK` verdicts that the aggregator scored as `missing -\n  unanswered`, which marked every changed span CONTESTED (one missing vote out\n  of three). The parser now accepts `|`, an em/en dash, or a hyphen as the\n  verdict/reason separator, matching the validator.\n\n- **`SKIP_BASELINES` fact-QA evidence stays consistent.** `factqa-all` skipped
   the reference-only `-Z` baseline when the flag was set, but its evidence
   stamp and `pick`'s check still included an older baseline chain, so `pick`

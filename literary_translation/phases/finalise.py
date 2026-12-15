@@ -15,6 +15,7 @@ from __future__ import annotations
 import contextlib
 import difflib
 import io
+import json
 import os
 import re
 import shutil
@@ -31,6 +32,16 @@ RX_P_ENTRY = r"^P[0-9]+\|"
 
 def _stderr(msg):
     print(msg, file=sys.stderr)
+
+
+def _stamp_has_paths(stamp, paths):
+    """True when every path is recorded in the stamp (not just unchanged)."""
+    try:
+        data = json.loads(Path(stamp).read_text(encoding="utf-8"))
+        keys = {deps.dep_key(str(k)) for k in data} if isinstance(data, dict) else set()
+    except Exception:
+        return False
+    return all(deps.dep_key(str(p)) in keys for p in paths)
 
 
 # --------------------------------------------------------------------------
@@ -140,45 +151,100 @@ def idiom_audit(ctx, args):
         calib_lines.append(f"{key}: {_idiom_hash(fx / fname)}")
     for j in judges:
         calib_lines.append(f"judge: {j}")
-    failed = False
+    regen = os.environ.get("IDIOM_AUDIT_REGEN", "0") == "1"
+    calib_inputs = [str(prompt_path)]
+    calib_files = []
     for fixture, (fsrc, ftgt, fkey) in fixtures.items():
+        calib_inputs += [str(fsrc), str(ftgt), str(fkey)]
         for j in judges:
-            out = calib_dir / f"{fixture}-{_idiom_safe(j)}.md"
-            # A judge is a sampling process, not a function: the same model on
-            # the same fixture can pass 8/8 on one draw and miss one item on the
-            # next (Qwen did exactly that, minutes apart, on an unchanged file).
-            # A single-sample all-or-nothing gate therefore fails a competent
-            # judge at random - at 90% per-item recall, P(all 8) is only ~0.43.
-            # Give a failing draw a second sample before judging the judge; the
-            # recording is the LAST draw, so the header describes the file that
-            # survives and a judge cannot pass on a discarded attempt's text.
-            rc = 0
-            for _attempt in (1, 2):
-                call.run(ctx, j, prompt, str(out), str(fsrc), str(ftgt))
+            calib_files.append(str(calib_dir / f"{fixture}-{_idiom_safe(j)}.md"))
+    calib_stamp = t / ".deps" / "idiom-calib.json"
+    reuse_calib = False
+    if (not regen and calib_stamp.is_file()
+            and all(Path(p).is_file() for p in calib_files)
+            and _stamp_has_paths(calib_stamp, [*calib_inputs, *calib_files])
+            and not deps.dep_stale(ctx, "idiom-calib", *calib_inputs, *calib_files)):
+        reuse_calib = True
+        for fixture, (fsrc, ftgt, fkey) in fixtures.items():
+            for j in judges:
+                out = calib_dir / f"{fixture}-{_idiom_safe(j)}.md"
                 rc = checks.run_scores("idiom-calib", [str(out), str(fkey), str(ftgt),
                                                        "--label", f"{fixture} {j}"])
-                if rc == 0:
+                if rc != 0:
+                    reuse_calib = False
                     break
-                if _attempt == 1:
-                    print(f"idiom-calib: {fixture} {j} missed on the first sample; "
-                          f"taking a second, as the panel does for a contested verdict")
-            calib_lines.append(f"{fixture}: {j} {'PASS' if rc == 0 else 'FAIL'}")
-            if rc != 0:
-                failed = True
+            if not reuse_calib:
+                break
+    if reuse_calib:
+        print("idiom-audit: reusing current calibration verdicts (no model call)")
+        for fixture in fixtures:
+            for j in judges:
+                calib_lines.append(f"{fixture}: {j} PASS")
+        failed = False
+    else:
+        calib_stamp.unlink(missing_ok=True)
+        failed = False
+        for fixture, (fsrc, ftgt, fkey) in fixtures.items():
+            for j in judges:
+                out = calib_dir / f"{fixture}-{_idiom_safe(j)}.md"
+                # A judge is a sampling process, not a function: the same model on
+                # the same fixture can pass 8/8 on one draw and miss one item on the
+                # next (Qwen did exactly that, minutes apart, on an unchanged file).
+                # A single-sample all-or-nothing gate therefore fails a competent
+                # judge at random - at 90% per-item recall, P(all 8) is only ~0.43.
+                # Give a failing draw a second sample before judging the judge; the
+                # recording is the LAST draw, so the header describes the file that
+                # survives and a judge cannot pass on a discarded attempt's text.
+                rc = 0
+                for _attempt in (1, 2):
+                    call.run(ctx, j, prompt, str(out), str(fsrc), str(ftgt))
+                    rc = checks.run_scores("idiom-calib", [str(out), str(fkey), str(ftgt),
+                                                           "--label", f"{fixture} {j}"])
+                    if rc == 0:
+                        break
+                    if _attempt == 1:
+                        print(f"idiom-calib: {fixture} {j} missed on the first sample; "
+                              f"taking a second, as the panel does for a contested verdict")
+                calib_lines.append(f"{fixture}: {j} {'PASS' if rc == 0 else 'FAIL'}")
+                if rc != 0:
+                    failed = True
+        if failed:
+            (idiom_dir / "calib.md").write_text("\n".join(calib_lines) + "\n", encoding="utf-8")
+            print("idiom-audit refused: calibration failed; no gating audit was written", file=sys.stderr)
+            print(f"  see {idiom_dir / 'calib.md'} and the per-run outputs in {calib_dir}", file=sys.stderr)
+            raise SystemExit(1)
+        deps.dep_record_required(ctx, "idiom-calib", *calib_inputs, *calib_files)
     (idiom_dir / "calib.md").write_text("\n".join(calib_lines) + "\n", encoding="utf-8")
-    if failed:
-        print("idiom-audit refused: calibration failed; no gating audit was written", file=sys.stderr)
-        print(f"  see {idiom_dir / 'calib.md'} and the per-run outputs in {calib_dir}", file=sys.stderr)
-        raise SystemExit(1)
     print(f"idiom-audit: calibration PASS for {len(judges)} judge(s)")
 
     runs = []
     runs_dir = idiom_dir / "runs"
     runs_dir.mkdir(parents=True, exist_ok=True)
-    for j in judges:
-        out = runs_dir / f"{_idiom_safe(j)}.md"
-        call.run(ctx, j, prompt, str(out), str(src), str(cand), str(brief))
-        runs.append(str(out))
+    run_files = [str(runs_dir / f"{_idiom_safe(j)}.md") for j in judges]
+    run_inputs = [str(prompt_path), str(src), str(cand), str(brief)]
+    runs_stamp = t / ".deps" / "idiom-runs.json"
+    reuse_runs = False
+    if (not regen and runs_stamp.is_file()
+            and all(Path(p).is_file() for p in run_files)
+            and _stamp_has_paths(runs_stamp, [*run_inputs, *run_files])
+            and not deps.dep_stale(ctx, "idiom-runs", *run_inputs, *run_files)):
+        tmp_body = idiom_dir / "audit.body.tmp.md"
+        with contextlib.redirect_stdout(io.StringIO()), \
+             contextlib.redirect_stderr(io.StringIO()):
+            rc = checks.run_scores("idiom-merge", [str(cand), str(tmp_body), *run_files])
+        tmp_body.unlink(missing_ok=True)
+        if rc == 0:
+            reuse_runs = True
+    if reuse_runs:
+        runs = list(run_files)
+        print(f"idiom-audit: reusing {len(runs)} cached audit run(s) for unchanged target (no model call)")
+    else:
+        runs_stamp.unlink(missing_ok=True)
+        for j in judges:
+            out = runs_dir / f"{_idiom_safe(j)}.md"
+            call.run(ctx, j, prompt, str(out), str(src), str(cand), str(brief))
+            runs.append(str(out))
+        deps.dep_record_required(ctx, "idiom-runs", *run_inputs, *run_files)
     body = idiom_dir / "audit.body.md"
     checks.run_scores_or_exit("idiom-merge", [str(cand), str(body)] + runs)
 
@@ -272,6 +338,8 @@ def critique(ctx, args):
         car_args.append(str(rr))
         print(f"critique: reader's report attached ({rr})")
     runs = []
+    critique_inputs = [*car_args, str(ctx.root / "prompts" / "critique.md")]
+    critique_stamp = t / ".deps" / "critique.json"
     if reuse:
         # Re-merge stored samples without a model call. The merge is deterministic;
         # a fix to the merge must not need a fresh (paid) sample, and a stored run
@@ -288,24 +356,52 @@ def critique(ctx, args):
                 runs.append(str(out))
         print(f"critique: reusing {len(runs)} existing run(s); no model call")
     else:
-        for i in range(1, ctx.roster.critique_runs + 1):
-            out = critique_dir / f"run-{i}.md"
-            rc = helpers.model_call(ctx, ctx.roster.critic, "critique", str(out), *car_args)
-            if rc != 0:
-                # The primary critic is unguarded in the shell (set -e kills the run
-                # with the model_call rc, so a timeout keeps its own code).
-                raise SystemExit(rc)
-            runs.append(str(out))
+        expected = [critique_dir / f"run-{i}.md"
+                    for i in range(1, ctx.roster.critique_runs + 1)]
         if ctx.roster.critic2:
-            out = critique_dir / "run-extra.md"
-            if helpers.model_call(ctx, ctx.roster.critic2, "critique", str(out), *car_args) != 0:
-                _stderr(f"critique: WARNING - secondary critic {ctx.roster.critic2} failed; union continues without it")
-                try:
-                    out.unlink()
-                except Exception:
-                    pass
-            if out.is_file():
+            extra = critique_dir / "run-extra.md"
+            if extra.is_file():
+                expected.append(extra)
+        auto_reuse = False
+        if (expected and os.environ.get("CRITIQUE_REGEN", "0") != "1"
+                and all(p.is_file() for p in expected)
+                and critique_stamp.is_file()
+                and _stamp_has_paths(critique_stamp,
+                                     [*critique_inputs, *[str(p) for p in expected]])
+                and not deps.dep_stale(ctx, "critique", *critique_inputs,
+                                       *[str(p) for p in expected])):
+            auto_reuse = True
+            for p in expected:
+                with contextlib.redirect_stdout(io.StringIO()), \
+                     contextlib.redirect_stderr(io.StringIO()):
+                    rc = checks.run_scores("check-critique", [str(p), str(cand)])
+                if rc != 0:
+                    auto_reuse = False
+                    break
+        if auto_reuse:
+            runs = [str(p) for p in expected]
+            print(f"critique: reusing {len(runs)} cached run(s) for unchanged inputs; no model call")
+        else:
+            for i in range(1, ctx.roster.critique_runs + 1):
+                out = critique_dir / f"run-{i}.md"
+                rc = helpers.model_call(ctx, ctx.roster.critic, "critique", str(out), *car_args)
+                if rc != 0:
+                    # The primary critic is unguarded in the shell (set -e kills the run
+                    # with the model_call rc, so a timeout keeps its own code).
+                    raise SystemExit(rc)
                 runs.append(str(out))
+            if ctx.roster.critic2:
+                out = critique_dir / "run-extra.md"
+                if helpers.model_call(ctx, ctx.roster.critic2, "critique", str(out), *car_args) != 0:
+                    _stderr(f"critique: WARNING - secondary critic {ctx.roster.critic2} failed; union continues without it")
+                    try:
+                        out.unlink()
+                    except Exception:
+                        pass
+                if out.is_file():
+                    runs.append(str(out))
+            if runs:
+                deps.dep_record_required(ctx, "critique", *critique_inputs, *runs)
     if len(runs) < 1:
         _stderr("critique: every critic run failed (provider/content filter?)")
         raise SystemExit(1)

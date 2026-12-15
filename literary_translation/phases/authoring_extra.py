@@ -149,6 +149,38 @@ def ucp(ctx, args):
 # ---------------------------------------------------------------------- pass1 / pass2
 
 
+def _pass1_inputs(ctx, src, brief, glos, inv):
+    return ([str(src), str(brief), str(glos)] + list(inv)
+            + [str(ctx.root / "prompts" / "pass1.md")])
+
+
+def _pass2_inputs(ctx, draft, brief, glos, inv):
+    return ([str(draft), str(brief), str(glos)] + list(inv)
+            + [str(ctx.root / "prompts" / "passtwo.md")])
+
+
+def _baseline_inputs(ctx, src):
+    return [str(src), str(ctx.root / "prompts" / "baseline.md")]
+
+
+def _record_pass_part(ctx, name, out, inputs):
+    deps.dep_record_required(ctx, name, str(out), *inputs)
+
+
+def _pass_part_current(ctx, name, out, inputs):
+    """True when an existing draft/candidate was produced from these inputs.
+
+    Canary writes the first pass1/pass2-A pair before produce; the old produce
+    ignored them and paid for the same draft twice. The stamp proves the bytes
+    came from the current source/brief/binding/prompt, not a stale run.
+    """
+    out = Path(out)
+    stamp = ctx.t / ".deps" / f"{name}.json"
+    if not (out.is_file() and stamp.is_file()):
+        return False
+    return not deps.dep_stale(ctx, name, str(out), *inputs)
+
+
 @register("pass1")
 def pass1(ctx, args):
     t = ctx.t
@@ -170,6 +202,7 @@ def pass1(ctx, args):
     inv = _inventions(ctx)
     out = t / "04_pass1" / f"draft-{engine}.md"
     call.run(ctx, model, "pass1", str(out), str(src), str(brief), str(glos), *inv)
+    _record_pass_part(ctx, f"pass1-{engine}", out, _pass1_inputs(ctx, src, brief, glos, inv))
     print(f"Pass 1 ({engine}) draft in {t}/04_pass1/draft-{engine}.md")
 
 
@@ -198,6 +231,8 @@ def pass2(ctx, args):
         base.unlink()
         print(f"rebuilt {base.name}: it predates the current pinned names")
     call.run(ctx, model, "passtwo", str(base), str(draft), str(brief), str(glos), *inv)
+    _record_pass_part(ctx, f"pass2-{engine}-{n}", base,
+                      _pass2_inputs(ctx, draft, brief, glos, inv))
     print(f"stylization candidate ({engine}, {n}) in {t}/05_pass2/{engine}-{n}.md")
     # A fresh translation invalidates anything derived from the old one. A stale
     # -F left in the pool makes fact-QA and gate judge a repair of a base that no
@@ -272,19 +307,41 @@ def produce(ctx, args):
         print(f"produce: candidates are current against the source, brief, binding, "
               f"inventions and prompts - skipping (--force re-produces)")
         return 0
+    force = "--force" in args
     for en in _producer_names(ctx):
         model = ctx.roster.engine_model(en)
         draft = t / "04_pass1" / f"draft-{en}.md"
-        ok = (
-            helpers.model_call(ctx, model, "pass1", str(draft), str(src), str(brief), str(glos), *inv) == 0
-            and helpers.model_call(ctx, model, "passtwo", str(t / "05_pass2" / f"{en}-A.md"),
-                                   str(draft), str(brief), str(glos), *inv) == 0
-            and helpers.model_call(ctx, model, "passtwo", str(t / "05_pass2" / f"{en}-B.md"),
-                                   str(draft), str(brief), str(glos), *inv) == 0
-        )
+        p1_in = _pass1_inputs(ctx, src, brief, glos, inv)
+        ok = True
+        if not force and _pass_part_current(ctx, f"pass1-{en}", draft, p1_in):
+            print(f"produce: reusing current draft {draft.name} (no pass1 call)")
+        else:
+            ok = helpers.model_call(ctx, model, "pass1", str(draft), str(src),
+                                    str(brief), str(glos), *inv) == 0
+            if ok:
+                _record_pass_part(ctx, f"pass1-{en}", draft, p1_in)
+        for label in ("A", "B"):
+            if not ok:
+                break
+            out = t / "05_pass2" / f"{en}-{label}.md"
+            p2_in = _pass2_inputs(ctx, draft, brief, glos, inv)
+            if not force and _pass_part_current(ctx, f"pass2-{en}-{label}", out, p2_in):
+                print(f"produce: reusing current candidate {out.name} (no pass2 call)")
+            else:
+                ok = helpers.model_call(
+                    ctx, model, "passtwo", str(out), str(draft), str(brief),
+                    str(glos), *inv) == 0
+                if ok:
+                    _record_pass_part(ctx, f"pass2-{en}-{label}", out, p2_in)
         if ok and not lean:
-            ok = helpers.model_call(ctx, model, "baseline", str(t / "05_pass2" / f"{en}-Z.md"),
-                                    str(src)) == 0
+            zout = t / "05_pass2" / f"{en}-Z.md"
+            z_in = _baseline_inputs(ctx, src)
+            if not force and _pass_part_current(ctx, f"baseline-{en}", zout, z_in):
+                print(f"produce: reusing current baseline {zout.name} (no baseline call)")
+            else:
+                ok = helpers.model_call(ctx, model, "baseline", str(zout), str(src)) == 0
+                if ok:
+                    _record_pass_part(ctx, f"baseline-{en}", zout, z_in)
         if not ok:
             keep = []
             for x in _producer_names(ctx):

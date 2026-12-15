@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import fnmatch
 import io
+import json
 import os
 import re
 import shutil
@@ -213,11 +214,29 @@ def mutate(ctx, args):
     stamp = t / ".deps" / "mutate.json"
     existing = sorted(f for f in mut_dir.glob("m*.md") if f.is_file())
     sampled = False
+    # A gate repair during rank can change the candidate that was used as the
+    # mutate parent. The mutant set and its calibration still describe the
+    # parent copy in 06_qa/mutants/parent.md; re-sampling on the next run would
+    # throw away ~600k tokens of calibration (measured on the Verne B run).
+    # Reuse when the stamp names THIS parent path (even if its bytes changed)
+    # and every other input is current; a different parent path or --force
+    # still re-samples.
+    parent_recorded = False
+    if stamp.is_file():
+        try:
+            recorded = json.loads(stamp.read_text(encoding="utf-8"))
+            parent_key = deps.dep_key(str(parent))
+            parent_recorded = (isinstance(recorded, dict)
+                               and any(isinstance(k, str) and deps.dep_key(k) == parent_key
+                                       for k in recorded))
+        except Exception:
+            parent_recorded = False
     if ("--force" not in args
             and os.environ.get("MUTANTS_MAX") is None
             and stamp.is_file() and len(existing) >= 5
             and (mut_dir / "KEY.md").is_file() and (mut_dir / "parent.md").is_file()
-            and not deps.dep_stale(ctx, "mutate", str(src), str(parent), str(brief),
+            and parent_recorded
+            and not deps.dep_stale(ctx, "mutate", str(src), str(brief),
                                    str(qfile), str(glos), str(prompt))):
         print("mutate: the mutant set is current against the source, parent, brief, "
               "questions and glossary - skipping the sampler (--force re-samples)")

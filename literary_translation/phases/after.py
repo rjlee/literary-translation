@@ -238,22 +238,39 @@ def read(ctx, args):
         raise SystemExit(2)
 
     ANS = qa_dir / "reader-answers.md"
-    RTRY = 0
-    while True:
-        try:
-            call.run(ctx, RPROBE, "reader-probe", str(ANS), TARGET, str(Q))
-        except SystemExit:
-            raise SystemExit(1)
-        _quiet("split-embedded", [str(ANS), r"RQ[0-9]+\|"])
+    # Publish re-runs the reader gate on every attempt (e.g. after human
+    # approval of shadow dispositions). The probe is a model call whose answer
+    # is a function of the target, the questions and the probe model; reuse it
+    # when all of those are unchanged instead of buying the same prose twice.
+    probe_stamp = ctx.t / ".deps" / "reader-probe.json"
+    probe_inputs = [TARGET, str(Q), str(ctx.root / "prompts" / "reader-probe.md")]
+    reuse_answers = False
+    if (ANS.is_file() and probe_stamp.is_file()
+            and os.environ.get("READ_PROBE_REGEN", "0") != "1"
+            and not deps.dep_stale(ctx, "reader-probe", *probe_inputs, str(ANS))):
         _, rc = _quiet("check-ids", [str(ANS), f"reader:{Q}"])
-        if rc == 0:
-            break
-        RTRY += 1
-        if RTRY >= 2:
-            print("read: reader-probe output does not name every question (two attempts)", file=sys.stderr)
-            raise SystemExit(1)
-        print("read: reader-probe output incomplete; asking once more", file=sys.stderr)
+        reuse_answers = (rc == 0)
+    if reuse_answers:
+        print(f"read: reusing reader answers for the unchanged target and questions ({ANS})")
+    else:
         ANS.unlink(missing_ok=True)
+        RTRY = 0
+        while True:
+            try:
+                call.run(ctx, RPROBE, "reader-probe", str(ANS), TARGET, str(Q))
+            except SystemExit:
+                raise SystemExit(1)
+            _quiet("split-embedded", [str(ANS), r"RQ[0-9]+\|"])
+            _, rc = _quiet("check-ids", [str(ANS), f"reader:{Q}"])
+            if rc == 0:
+                break
+            RTRY += 1
+            if RTRY >= 2:
+                print("read: reader-probe output does not name every question (two attempts)", file=sys.stderr)
+                raise SystemExit(1)
+            print("read: reader-probe output incomplete; asking once more", file=sys.stderr)
+            ANS.unlink(missing_ok=True)
+        deps.dep_record_required(ctx, "reader-probe", *probe_inputs, str(ANS))
 
     gap_args = [str(Q), str(ANS), str(qa_dir / "reader-gaps.md")]
     if READ_GATE == 1:
