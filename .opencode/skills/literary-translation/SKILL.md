@@ -138,19 +138,24 @@ sign-offs through the real
 content-addressed machinery (`APPROVALS.tsv`, note `auto (e2e)`, lapsing on
 edit exactly like any other approval) while every deterministic gate still runs
 and any failure stops the run. The default is full-auto: it publishes at the end
-and waives the judgment stops — a contested polish and a pending
-`tokens-allow.txt`, each recorded with a distinct `auto (e2e, ...)` note.
-`--gated` restores the approval stops (those two need a human, and the run hands
-off the publish command); `--publish` stays accepted but is now the default.
-`--no-canary` skips the sharpness test; `--winner <alias>` asserts the winner
-when the decision sheet ESCALATES (honoured only for a gate-PASS candidate,
-refused when the sheet's AUTO-SELECT names a different one).
+and waives the judgment stops — a contested polish, a pending
+`tokens-allow.txt` and shadow dispositions (auto-accepted as KEEP TARGET per
+DIFF), each recorded with a distinct `auto (e2e, ...)` note. When `pick`
+ESCALATEs because the pairwise judges are not order-consistent, full-auto adopts
+the advisory gate-health recommendation from the decision sheet; every other
+ESCALATE still stops.
+`--gated` restores the approval stops (those three need a human, an ESCALATE is
+never auto-resolved, and the run hands off the publish command); `--publish`
+stays accepted but is now the default. `--no-canary` skips the sharpness test;
+`--winner <alias>` asserts the winner when the decision sheet ESCALATES
+(honoured only for a gate-PASS candidate, refused when the sheet's AUTO-SELECT
+names a different one).
 
 **Use it only when the user explicitly asks for the end-to-end path** — it is
 the same chain with the checkpoints machine-waived, not a substitute for
 reviewing the artefacts. On every `run`, read the run summary and the
-artefacts before publishing. Human-reviewed sign-offs with no rule to waive
-(e.g. shadow dispositions) are never auto-approved either.
+artefacts before publishing. Outside the `run` wrapper no approval is ever made
+on the user's behalf.
 
 ## Approval / checkpoint rules
 

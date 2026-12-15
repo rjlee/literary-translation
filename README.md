@@ -187,16 +187,16 @@ already carry pipeline state, otherwise the run refuses to mix the two trees.
 `<dir>` instead of `texts/<slug>/`. `health` is repo-global and refuses all of
 these flags.
 
-`run` accepts `--gated` (keeps the approval stops — a contested polish and a
-pending `09_final/tokens-allow.txt` need a human, and the run hands off
-`literary-translation <slug> publish <alias>` instead of running it),
+`run` accepts `--gated` (keeps the approval stops — a contested polish, shadow
+dispositions and a pending `09_final/tokens-allow.txt` need a human, and the run
+hands off `literary-translation <slug> publish <alias>` instead of running it),
 `--no-canary` (skip the sharpness test, for a text already known to be a good
 match) and `--winner <alias>` (assert the winner when the decision sheet
 ESCALATES — see the note in `run`'s own help text; the hint is honoured only
 when the alias is a gate-PASS candidate in the sheet, and refused when the
 sheet's AUTO-SELECT names a different candidate). `--publish` stays accepted
-but is now the default. Human-reviewed sign-offs that have no rule to waive
-(e.g. shadow dispositions) are never auto-approved either.
+but is now the default. Outside the `run` wrapper, no approval is ever made on
+the user's behalf.
 
 ## Configuration
 
