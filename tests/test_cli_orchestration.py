@@ -398,6 +398,15 @@ class TestOrchestration(unittest.TestCase):
         self.assertIn("candidate bp A", (pd / "_in" / "bp-A__ds-A.md").read_text(encoding="utf-8"))
         self.assertIn("candidate ds A", (pd / "_in" / "bp-A__ds-A.md").read_text(encoding="utf-8"))
 
+    def test_30b_pairs_refuses_duplicate_alias(self):
+        # A duplicated alias buys self-comparison calls (the same text under
+        # both display orders), pollutes the pairs evidence with verdicts that
+        # mean nothing, and can trip the reliability probe with a meaningless
+        # order-consistency figure. Refuse before any stamp is cleared or bought.
+        r = self.run_cli("fixture", "pairs", "bp-A", "bp-A")
+        self.assertEqual(r.rc, 1, r.text)
+        self.assertIn("duplicate alias", r.text)
+
     def pick_gate_files(self, text, aliases=("ds-A", "fable-A"), verdicts="Q01|Yes|ok\nQ02|Yes|ok\nQ03|Yes|ok\n"):
         """Hand-written gate verdicts for a pick fixture (the shell-suite pattern)."""
         gd = text / "05_pass2" / "_jury" / "gate"
@@ -1671,16 +1680,22 @@ class TestOrchestration(unittest.TestCase):
         self.assertEqual(r.rc, 2, r.text)
         self.assertIn("shadow translation predates", r.text)
         ind_saved.replace(ind)
-        # polish --reuse does not re-stage the fix-polish call, but the advisory
-        # change review must not change the exit code
+        # polish --reuse does not re-stage the fix-polish call, but a
+        # change-review FAIL is a gate, not an advisory note: polish refuses
+        # instead of steering toward an approval publish would turn down
+        # downstream (the run wrapper would otherwise buy foreword/shadow
+        # spend against a -P that can never publish).
         r = self.run_cli("fin8", "polish", "ds-A", "--reuse", env={
             "FAKE_REVIEW_JUDGE": "C01|ADDED|brash"})
-        self.assertEqual(r.rc, 0, r.text)
+        self.assertEqual(r.rc, 1, r.text)
+        self.assertIn("polish refused: the change review FAILED", r.text)
+        self.assertNotIn("to adopt", r.text)
         self.assertIn("CHANGE-REVIEW FAIL",
                       (text / "09_final" / "polish-report.md").read_text(encoding="utf-8"))
         self.assertEqual((text / "05_pass2" / "ds-A-P.md").read_text(encoding="utf-8").splitlines()[0],
                          "candidate polished text")
-        # a change-review FAIL is a publish refusal, not an advisory note
+        # the stamp stays bound, so publish refuses with its own precise reason
+        # (the FAIL flags), not a misleading stale-stamp error
         r = self.run_cli("fin8", "publish", "ds-A", env={
             "FAKE_READER_ANSWERS": "RQ1|ANSWER: it is a thing|BASIS: candidate polished text"})
         self.assertEqual(r.rc, 2, r.text)
@@ -2217,6 +2232,15 @@ class TestOrchestration(unittest.TestCase):
         self.assertIn("the winner text was rewritten here", p_text)
         self.assertNotIn("reworked again", p_text)
         self.assertEqual((PD / "counter").read_text(encoding="utf-8"), "1", r.text)
+
+    def test_polish_loop_call_budget_zero_is_refused(self):
+        # Same rule as POLISH_MAX_ROUNDS: a zero budget is either a typo or a
+        # loop that may not rework at all - refuse loudly instead of silently
+        # spending nothing and reporting a cap that was never meant.
+        self._seed_polish_cycle("loopC0")
+        r = self.run_cli("loopC0", "polish", "ds-A", env={"POLISH_MAX_CALLS": "0"})
+        self.assertEqual(r.rc, 1, r.text)
+        self.assertIn("POLISH_MAX_CALLS must be a whole number >= 1", r.text)
 
     def test_polish_loop_unclean_regression(self):
         # The round-1 rework drops the required term "winner": the regression is

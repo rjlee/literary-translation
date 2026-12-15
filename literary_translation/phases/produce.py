@@ -553,7 +553,8 @@ def factqa_all(ctx, args):
                 f.unlink(missing_ok=True)
     if not q_path.is_file():
         for try_ in (1, 2, 3):
-            helpers.model_call(ctx, fq_q_model, "factqa-questions", str(q_path), str(src), str(brief), reasoning_effort=qa)
+            helpers.model_call(ctx, fq_q_model, "factqa-questions", str(q_path), str(src), str(brief),
+                               reasoning_effort=qa, purpose="retry" if try_ > 1 else None)
             if q_path.is_file() and _quiet_all("check-questions", [str(q_path)]) == 0:
                 break
             print(f"factqa-all: question output malformed (attempt {try_}); re-asking", file=sys.stderr)
@@ -1098,6 +1099,13 @@ def pairs(ctx, args):
     t = ctx.t
     if len(args) < 2:
         print("pairs needs >= 2 aliases")
+        raise SystemExit(1)
+    if len(set(args)) != len(args):
+        # A duplicated alias buys self-comparison calls (the same text under
+        # both display orders), pollutes the pairs evidence with verdicts that
+        # mean nothing, and can trip the reliability probe with a meaningless
+        # order-consistency figure. Refuse before any stamp is cleared or bought.
+        print("pairs: duplicate alias - pass each candidate exactly once")
         raise SystemExit(1)
     brief = t / "02_brief" / "brief.md"
     qfile = t / "06_qa" / "questions-quality.md"

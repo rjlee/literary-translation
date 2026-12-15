@@ -19,6 +19,14 @@ def canonical_phase(prompt):
     return name
 
 
+def _flat(value):
+    """Render a detail value TSV-safe. A tab or newline inside one would split
+    a single row across lines, corrupting the log and every line-counting
+    consumer (the call budgets, the cost report); engine error messages are
+    the usual source, so every appended value goes through here."""
+    return str(value).replace("\t", " ").replace("\r", " ").replace("\n", " ")
+
+
 def _extra_cols(details):
     details = details or {}
     vals = {
@@ -37,7 +45,7 @@ def _extra_cols(details):
     cols = []
     for key, value in vals.items():
         if value != "" and value is not None:
-            cols.append(f"{key}={value}")
+            cols.append(f"{key}={_flat(value)}")
     return cols
 
 
@@ -67,6 +75,43 @@ def tail_rows(root, start):
         return []
     lines = log.read_text(encoding="utf-8").splitlines()
     return lines[start:]
+
+
+def count_rows_since(root, start, run_id):
+    """Count RUNLOG rows recorded at or after ``start`` that belong to one
+    pipeline invocation.
+
+    The timestamp is the first column and ISO-8601 UTC, so a lexicographic >=
+    is chronological. A row's ``run=`` column carries the writing process's id
+    (call.process_run_id), so rows from a concurrent run on another text — or
+    an earlier resume attempt — are excluded: a call budget must reflect this
+    invocation's own spend, not the repository's. Rows without a ``run=``
+    column predate run-id columns; they cannot be attributed, and dropping them
+    would under-count spend, so they count. An unreadable log is a loud error,
+    never a silent zero: a budget that cannot be measured must not read as an
+    unused budget."""
+    import sys
+    log = Path(root) / "RUNLOG.tsv"
+    if not log.is_file():
+        return 0
+    try:
+        content = log.read_text(encoding="utf-8")
+    except OSError as e:
+        print(f"call budget: cannot read RUNLOG.tsv ({e}) - refusing to guess the spend",
+              file=sys.stderr)
+        raise SystemExit(1)
+    n = 0
+    for line in content.splitlines():
+        cols = line.split("\t")
+        if not cols or cols[0] < start:
+            continue
+        row = _parse_row(line, root)
+        if row is None:
+            continue
+        r = row["run"]
+        if not r or r == run_id:
+            n += 1
+    return n
 
 
 def cost_of(row):
@@ -244,6 +289,11 @@ def write_report(ctx, textslug=None, run_dir=None):
     from datetime import datetime, timezone
     root = Path(ctx.root)
     slug = textslug or getattr(ctx, "textslug", None)
+    if run_dir is None:
+        # A --out run records its outfile verbatim outside texts/<slug>/, so
+        # the run directory itself is the attribution boundary: without it an
+        # --out invocation's rows never match and the report comes back empty.
+        run_dir = getattr(ctx, "t", None)
     rows = rows_for_text(root, slug, run_dir=run_dir)
     summary = summarize(rows)
     out_dir = Path(getattr(ctx, "t", root / "texts" / slug)) / "09_final"

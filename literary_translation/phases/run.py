@@ -240,10 +240,21 @@ def _critique_current(ctx, winner):
         if rr.is_file():
             inputs.append(rr)
         inputs.append(ctx.root / "prompts" / "critique.md")
+        # Symmetric with the phase's own stamp inputs: the idiom audit shapes
+        # the merged list, so a changed audit must break the skip. Recorded
+        # only when it exists there, checked only when it exists here.
+        audit_md = t / "07_fixes" / "idiom" / "audit.md"
+        if audit_md.is_file():
+            inputs.append(audit_md)
         cdir = t / "07_fixes" / "_critique"
         expected = [cdir / f"run-{i}.md" for i in range(1, ctx.roster.critique_runs + 1)]
-        if ctx.roster.critic2:
-            expected.append(cdir / "run-extra.md")
+        # Mirror the phase's own reuse gate: the secondary critic's run is
+        # evidence only when it exists (a failed critic2 warns and the union
+        # continues without it), so requiring the file here would make the
+        # skip unreachable forever on exactly those runs.
+        extra = cdir / "run-extra.md"
+        if ctx.roster.critic2 and extra.is_file():
+            expected.append(extra)
         if not expected or not all(p.is_file() for p in expected):
             return False
         paths = [str(x) for x in inputs] + [str(p) for p in expected]
@@ -281,7 +292,11 @@ def _polish_current(ctx, winner):
         pdst = helpers.polish_dep_paths(ctx, p, str(cand), str(src), str(brief), str(glos))
         pd = deps.dep_check_paths(ctx, "polish", *pdst)
         rc = checks.run_scores("dep-check", [str(stamp)] + pd + ["--exact"])
-        return rc == 0 and deps._roster_ok(stamp, ctx, "polish")
+        if rc != 0 or not deps._roster_ok(stamp, ctx, "polish"):
+            return False
+        # A change-review FAIL binds no skip: a -P publish will refuse must
+        # re-enter polish, not sail through resume into foreword/shadow spend.
+        return not helpers.change_review_failed(t, p)
     except Exception:
         return False
 

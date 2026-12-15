@@ -7,6 +7,59 @@ derived from [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Polish refuses a `-P` whose change review FAILED instead of steering toward
+  an approval publish would turn down.** The stamp-bound "review the diff; to
+  adopt" hint printed even when the hot review-flags file said `(FAIL)`, and
+  full-auto `run` then auto-approved and bought foreword/shadow work against a
+  `-P` publish must refuse. `polish` (including `--recheck`) now exits 1 with
+  the remedy ("fix the flagged spans ... re-run `polish --recheck`") while
+  keeping the stamp bound, so publish still refuses with its own precise reason
+  rather than a misleading stale-stamp error. A resumed `run` likewise no longer
+  skips past a review-FAILED `-P`. Unreadable flags files count as FAIL: a gate
+  that cannot be verified is a closed gate.
+
+- **Failed model calls record the tokens they spent.** Events streamed before a
+  kill, timeout or engine error were parsed only after a zero exit code, so the
+  failure row logged empty token parts and the cost report under-counted spend.
+  Parsing now happens on every path, and a quota stop logs `err=quota refused
+  (provider exhausted)` so a log scan tells an exhausted window (resume later)
+  from a genuine failure without reading stderr. Outer retry loops (fact-QA
+  re-asks, judge-verdict retries, question regeneration) also label their rows
+  `purpose=retry` instead of hiding under `purpose=call`.
+
+- **RUNLOG appends cannot corrupt the log.** A tab or newline inside an appended
+  detail value (engine error messages are the usual source) split one row across
+  lines, breaking `_parse_row`, the line-counting call budgets and the cost
+  report. Appended values are now rendered TSV-safe.
+
+- **Rank/polish call budgets count only this invocation's calls.** Both counted
+  every RUNLOG row past the phase start, so a concurrent run on another text —
+  or an earlier resume attempt — could exhaust this phase's budget. Rows are now
+  filtered by the writing process's run id (rows predating run-id columns still
+  count: they cannot be attributed), and an unreadable RUNLOG fails loudly
+  instead of reading as an unused budget.
+
+- **`cost-report` covers `--out` runs.** A `--out` invocation records its
+  outfile verbatim outside `texts/<slug>/`, so rows never matched the slug
+  segment and the report came back empty; the run directory is now the
+  attribution boundary when no explicit run dir is given.
+
+- **Resume-skip for critique is symmetric with what the phase stamps.** The
+  idiom audit shapes the merged critique list, so it is now recorded in and
+  checked against the critique stamp — a late audit edit stales the skip
+  instead of approving a list the audit has moved past. Conversely, the
+  secondary critic's run is required in the skip check only when the file
+  exists (a failed critic2 warns and the union continues without it), which
+  previously made the skip unreachable forever on exactly those runs.
+
+- **`pairs` refuses a duplicated alias.** A repeated alias buys self-comparison
+  calls, pollutes the pairs evidence with meaningless verdicts and can trip the
+  reliability probe with a meaningless order-consistency figure.
+
+- **`POLISH_MAX_CALLS=0` is refused**, mirroring `POLISH_MAX_ROUNDS`: a zero
+  budget is either a typo or a loop that may not rework at all, never a silently
+  free cap.
+
 - **The polish loop treats a change-review FAIL as unclean.** A reworked `-P`
   that passes the regression but fails the change review is now rolled back to
   the previous `-P` and the loop stops (`change review FAIL - kept last clean

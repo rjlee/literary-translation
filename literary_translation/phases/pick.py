@@ -502,16 +502,12 @@ def rank(ctx, args):
     rank_start = os.environ.get("RANK_START") or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
     def rank_calls():
-        log = ctx.root / "RUNLOG.tsv"
-        n = 0
-        try:
-            for line in log.read_text(encoding="utf-8").splitlines():
-                cols = line.split("\t")
-                if cols and cols[0] >= rank_start:
-                    n += 1
-        except Exception:
-            return 0
-        return n
+        # This invocation's spend only: rows from a concurrent run on another
+        # text, or an earlier resume attempt, must not exhaust this round's
+        # budget (runlog.count_rows_since filters by the writing process's
+        # run id; an unreadable log is a loud error, never a silent zero).
+        from .. import call, runlog
+        return runlog.count_rows_since(ctx.root, rank_start, call.process_run_id())
 
     old_skip = os.environ.get("SKIP_BASELINES")
     os.environ["SKIP_BASELINES"] = "1"

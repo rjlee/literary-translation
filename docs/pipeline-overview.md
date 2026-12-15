@@ -178,7 +178,7 @@ texts/<slug>/
   APPROVALS.tsv               content-addressed human sign-offs (last row wins)
 ```
 
-`RUNLOG.tsv` lives at the repo root (not per text) and appends one row per model call. The first six columns are the legacy contract (timestamp, model, prompt, outfile, tokens, cost); newer rows append typed columns: `run=<invocation-id> phase=<canonical-phase> purpose=<call|retry|repair|polish|rework> in= out= reasoning= cache_read= cache_write= status=ok|failed err=`. `cost-report` writes `09_final/cost-report.md` and `.json` (phase totals, token breakdown, per-invocation totals and repeated-output paths); publish refreshes it automatically after a successful publish.
+`RUNLOG.tsv` lives at the repo root (not per text) and appends one row per model call. The first six columns are the legacy contract (timestamp, model, prompt, outfile, tokens, cost); newer rows append typed columns: `run=<invocation-id> phase=<canonical-phase> purpose=<call|retry|repair|polish|rework> in= out= reasoning= cache_read= cache_write= status=ok|failed err=`. Appended values are rendered TSV-safe (tabs/newlines flattened to spaces), so one row is always one line even when an engine error message carries a multi-line dump; failed calls log the token parts they spent before dying. `cost-report` writes `09_final/cost-report.md` and `.json` (phase totals, token breakdown, per-invocation totals and repeated-output paths); publish refreshes it automatically after a successful publish.
 
 The suffixed files in `05_pass2/` carry the pipeline's history in their names:
 
@@ -510,10 +510,10 @@ polish path.
 **`polish`** — re-verifies the staged candidate (`05_pass2/<alias>-P.md`): the
 regression (gate + coverage + terms + fact-QA), then, on a FAIL, one auto-repair pass
 (a model re-drafts the flagged passages). Exit 0 clean, 3 contested (you decide at
-approval), 2 failed (publish refuses).
+approval), 2 failed (publish refuses), 1 refused before adoption (see below).
 - `--reuse` re-stages the existing fixer output (regression only, no new prose).
 - `--recheck` verifies the -P exactly as it exists on disk — no fixer call, no re-staging, so a hand-edited -P is verified in place and its stamp re-bound.
-- The regression prints (and records) the verdict; the change review lists added/overcorrected/lost wording. A FAIL blocks publish (the -P must be fixed and `polish --recheck` run); `polish` itself still reports the finding without changing its exit code.
+- The regression prints (and records) the verdict; the change review lists added/overcorrected/lost wording. A FAIL blocks publish (the -P must be fixed and `polish --recheck` run), so `polish` itself refuses with exit 1 and the remedy instead of printing the adopt hint — a `-P` publish will refuse never gets steered toward an approval. The polish stamp stays bound, so publish keeps refusing with its own precise reason rather than a stale-stamp error.
 - The refinement loop (`POLISH_MAX_ROUNDS`, default 1 = the single cycle above) re-critiques the -P and, while new findings remain and the `POLISH_MAX_CALLS` budget holds, reworks it (regression re-checked each round); an approved -P is never reworked. A reworked -P whose change review FAILs is not kept: the loop restores the previous -P and stops (`change review FAIL - kept last clean -P`), since publish would refuse it. Per-round history (findings + diff) lands in the report's cycles section.
 
 **`foreword`** — drafts `09_final/foreword.md`, the translator's note, published with the target. The check requires every quote in the foreword to be present in the published text.

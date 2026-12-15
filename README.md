@@ -159,8 +159,9 @@ may also be run individually.
 its findings must be closed by the polish list or an approved pin, and publish
 refuses a missing, stale or open audit. `polish` runs the full regression for
 the staged `-P` and records a change review of the diff; a change-review FAIL
-cannot publish (fix the flagged spans, then run `polish --recheck`, which
-verifies the `-P` as it exists on disk without a fixer call). The bounded
+is refused by `polish` itself (exit 1 with the remedy) and cannot publish — fix
+the flagged spans, then run `polish --recheck`, which verifies the `-P` as it
+exists on disk without a fixer call. The bounded
 refinement loop (`POLISH_MAX_ROUNDS`, default 1) re-critiques and reworks the
 `-P` while findings remain; a rework whose regression is unclean **or** whose
 change review FAILs is rolled back to the previous `-P`, so a failed round
@@ -282,14 +283,14 @@ for the full story.
 | Knob | Default | Meaning |
 |---|---|---|
 | `POLISH_MAX_ROUNDS` | `1` | re-critique/rework cycles in `polish`; `2` or more opts into the bounded refinement loop. An invalid value is refused before any model call. |
-| `POLISH_MAX_CALLS` | `400` | model-call budget for a `polish` invocation (counted from the phase start in `RUNLOG.tsv`). |
+| `POLISH_MAX_CALLS` | `400` | model-call budget for a `polish` invocation (counted from the phase start in `RUNLOG.tsv`, this invocation's own calls only). Values below 1 are refused. |
 | `POLISH_ADVISORY` | `0` | in single-cycle mode, run the advisory re-critique after the cycle (`1` enables; the refinement loop subsumes it). |
 
 `RUNLOG.tsv` keeps its legacy first six columns and appends per-call
 instrumentation to new rows: `run=<invocation-id>`, canonical `phase=`,
 `purpose=` (`call|retry|repair|polish|rework`), separate token channels
 (`in= out= reasoning= cache_read= cache_write=`) and `status=ok|failed`.
-Failed calls are logged too. `09_final/cost-report.md` / `.json` (written by
+Failed calls are logged too, token spend included. `09_final/cost-report.md` / `.json` (written by
 `cost-report` and refreshed at publish) summarises tokens by phase and
 invocation and lists repeated output paths, exposing resume re-buys. The
 pre-registered real-run evidence protocol and the first scored record are in

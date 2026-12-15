@@ -627,30 +627,11 @@ def run(ctx, model, prompt, out, *attachments, timeout=None, reasoning_effort=No
             # misleading exit-127 with no reason.
             print(f"call: could not launch opencode ({e!r})", file=sys.stderr)
 
-        if rc != 0:
-            try:
-                raw = tmp_out.read_text(encoding="utf-8", errors="replace")
-            except Exception:
-                raw = ""
-            if rc != QUOTA_EXIT and _QUOTA_MARK in raw:
-                # The engine refused the request outright instead of holding it.
-                rc = QUOTA_EXIT
-            if rc == QUOTA_EXIT:
-                # Exit 75 is a quota stop, never a phase verdict: say so where a
-                # log reader (human or supervisor) will see it, and keep the
-                # cause visible even when the budget never expired.
-                print(f"call: provider quota exhausted for prompt {prompt} - not a phase "
-                      f"failure and no work is lost; resume when the window resets",
-                      file=sys.stderr)
-            print(f"opencode run failed (exit {rc}) for prompt {prompt} (timeout={timeout})", file=sys.stderr)
-            if stderr_text:
-                print(stderr_text, end="", file=sys.stderr)
-            if raw:
-                print(raw, end="", file=sys.stderr)
-            # Propagate the timeout (124) / kill (137) exit codes exactly like the shell.
-            fail_reason = f"engine exit {rc}"
-            raise SystemExit(rc if rc > 0 else 1)
-
+        # Parse whatever streamed BEFORE checking the exit code: a killed or
+        # timed-out call still spent the tokens its partial output accounts
+        # for, and the failure row must record them. Parsing only after rc==0
+        # (the old order) raised before the events existed, so every failed
+        # call logged empty tokens and the cost report under-counted spend.
         events = []
         try:
             with open(tmp_out, encoding="utf-8", errors="replace") as fh:
@@ -665,6 +646,33 @@ def run(ctx, model, prompt, out, *attachments, timeout=None, reasoning_effort=No
                     events.append(ev)
         except Exception:
             events = []
+
+        if rc != 0:
+            try:
+                raw = tmp_out.read_text(encoding="utf-8", errors="replace")
+            except Exception:
+                raw = ""
+            if rc != QUOTA_EXIT and _QUOTA_MARK in raw:
+                # The engine refused the request outright instead of holding it.
+                rc = QUOTA_EXIT
+            if rc == QUOTA_EXIT:
+                # Exit 75 is a quota stop, never a phase verdict: say so where a
+                # log reader (human or supervisor) will see it, and keep the
+                # cause visible even when the budget never expired. The RUNLOG
+                # err= column says the same thing, so a log scan can tell a
+                # quota stop from a genuine failure without reading stderr.
+                print(f"call: provider quota exhausted for prompt {prompt} - not a phase "
+                      f"failure and no work is lost; resume when the window resets",
+                      file=sys.stderr)
+            print(f"opencode run failed (exit {rc}) for prompt {prompt} (timeout={timeout})", file=sys.stderr)
+            if stderr_text:
+                print(stderr_text, end="", file=sys.stderr)
+            if raw:
+                print(raw, end="", file=sys.stderr)
+            # Propagate the timeout (124) / kill (137) exit codes exactly like the shell.
+            fail_reason = ("quota refused (provider exhausted)" if rc == QUOTA_EXIT
+                           else f"engine exit {rc}")
+            raise SystemExit(rc if rc > 0 else 1)
 
         error_msgs = _jq_errors(events)
         if error_msgs:
@@ -733,7 +741,7 @@ def run(ctx, model, prompt, out, *attachments, timeout=None, reasoning_effort=No
         from .runlog import append_row
         details = {
             "run": process_run_id(),
-            "purpose": purpose or os.environ.get("LT_CALL_PURPOSE") or "call",
+            "purpose": purpose or "call",
             "status": "ok",
             **_jq_token_parts(events),
         }
@@ -751,7 +759,7 @@ def run(ctx, model, prompt, out, *attachments, timeout=None, reasoning_effort=No
                 tokens, cost = _jq_totals(events) if events else ("", "")
                 details = {
                     "run": process_run_id(),
-                    "purpose": purpose or os.environ.get("LT_CALL_PURPOSE") or "call",
+                    "purpose": purpose or "call",
                     "status": "failed",
                     "err": fail_reason or "failed",
                     **(_jq_token_parts(events) if events else {}),

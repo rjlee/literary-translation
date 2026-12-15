@@ -30,7 +30,7 @@ def glossary_marks_invent(glossary_text):
 RX_FID = r"^Q[0-9]+\s*\|\s*(Yes|No|Maybe)"
 RX_ALIGN = r"^S[0-9]+\s*\|\s*(OK|MISSING|CHANGED)"
 RX_PAIR = r"^WINNER\s*\|\s*(A|B|TIE)\s*$"
-RX_REVIEW = r"^C[0-9]+\s*\|\s*(OK|ADDED|OVERCORRECTED|LOST)"
+RX_REVIEW = r"^C[0-9]+\s*\|\s*(OK|ADDED|OVERCORRECTED|LOST)\b"
 
 
 def qg_count(qfile):
@@ -63,19 +63,23 @@ def count_md(dir_path):
         return 0
 
 
-def judge_call(ctx, judge, prompt, outfile, *attachments, reasoning_effort=None):
+def judge_call(ctx, judge, prompt, outfile, *attachments, reasoning_effort=None, purpose=None):
     """judge_call <judge> <prompt> <outfile> [attachments...]
 
     The budget is the call wrapper's job (the same policy as the shell's generic runner): the
     call site must not compute its own timeout, or the one copy that forgets is the
     one that kills the call.
-    """
+
+    ``purpose`` labels the RUNLOG row for this attempt; the default marks the
+    wrapper's own second attempt as a retry, and an outer retry loop passes
+    "retry" itself so a re-buy is visible in the log instead of hiding under
+    ``purpose=call``."""
     import os
     m = ctx.roster.engine_model(judge)
     for try_ in (1, 2):
         try:
             call.run(ctx, m, prompt, outfile, *attachments, reasoning_effort=reasoning_effort,
-                     purpose="retry" if try_ > 1 else None)
+                     purpose=purpose or ("retry" if try_ > 1 else None))
             return 0
         except SystemExit as e:
             rc = e.code if isinstance(e.code, int) and e.code > 0 else 1
@@ -146,13 +150,15 @@ def qa_reasoning_effort():
     return v
 
 
-def model_call(ctx, model, prompt, outfile, *attachments, reasoning_effort=None):
-    """model_call <model> <prompt> <outfile> [attachments...]"""
+def model_call(ctx, model, prompt, outfile, *attachments, reasoning_effort=None, purpose=None):
+    """model_call <model> <prompt> <outfile> [attachments...]
+
+    ``purpose`` labels the RUNLOG row; see judge_call for the retry-label rule."""
     import os
     for try_ in (1, 2, 3):
         try:
             call.run(ctx, model, prompt, outfile, *attachments, reasoning_effort=reasoning_effort,
-                     purpose="retry" if try_ > 1 else None)
+                     purpose=purpose or ("retry" if try_ > 1 else None))
             return 0
         except SystemExit as e:
             rc = e.code if isinstance(e.code, int) and e.code > 0 else 1
@@ -326,7 +332,8 @@ def factqa_checked(ctx, model, prompt, out, kind, questions, *attachments,
             # straight to out after the broken file was removed.
             target = out if try_ == 1 or current is None else str(td / f"retry-{try_}.md")
             try:
-                call.run(ctx, model, prompt, target, *atts, reasoning_effort=reasoning_effort)
+                call.run(ctx, model, prompt, target, *atts, reasoning_effort=reasoning_effort,
+                         purpose="retry" if try_ > 1 else None)
                 # A model sometimes drops the newline between two records; recover them
                 # before validating, or a complete answer reads as a missing one.
                 if kind == "answer":
@@ -458,15 +465,16 @@ def factqa_guard(ctx, src, brief, *candidates):
 VERDICT_IDS = None  # module-global, mirrors the shell's VERDICT_IDS env var
 
 
-def judge_verdict(ctx, judge, prompt, outfile, rx, min_lines, *attachments, verdict_ids=None, abstain_q=None, reasoning_effort=None):
+def judge_verdict(ctx, judge, prompt, outfile, rx, min_lines, *attachments, verdict_ids=None, abstain_q=None, reasoning_effort=None, purpose=None):
     """judge_verdict <judge> <prompt> <outfile> <regex> <min-lines> [attachments...]
 
     Raises SystemExit(1) on an unrecoverable failure, exactly like the shell's
     exit 1 (which kills the phase when it is propagated). When abstain_q is set
     (and the panel is >= 3 judges), a persistently malformed judge ABSTAINS: a
     Maybe-verdict file is written and the call returns 0 — an odd panel can
-    still reach a majority without the judge's voice.
-    """
+    still reach a majority without the judge's voice. ``purpose`` labels the
+    RUNLOG row for the first attempt; the loop's own re-asks are labelled
+    "retry" regardless."""
     ids_spec = verdict_ids if verdict_ids is not None else VERDICT_IDS
     kind, _, source = ids_spec.partition(":") if ids_spec else ("", "", "")
     src_rx = _VERDICT_SOURCE_RX.get(kind)
@@ -487,7 +495,8 @@ def judge_verdict(ctx, judge, prompt, outfile, rx, min_lines, *attachments, verd
                 atts = tuple(sub if os.path.abspath(str(a)) == src_abs else a
                              for a in attachments)
                 target = str(Path(td) / f"retry-{try_}.md")
-            if judge_call(ctx, judge, prompt, target, *atts, reasoning_effort=reasoning_effort) != 0:
+            if judge_call(ctx, judge, prompt, target, *atts, reasoning_effort=reasoning_effort,
+                         purpose=purpose if try_ == 1 else "retry") != 0:
                 print(f"{prompt}: judge {judge} failed for {Path(outfile).name}", file=sys.stderr)
                 raise SystemExit(1)
             if target != outfile:
@@ -710,7 +719,8 @@ def judge_fidelity_checked(ctx, judge, outfile, candidate, src, qfile, brief, gl
         except Exception:
             pass
         judge_verdict(ctx, judge, "judge-fidelity", outfile, RX_FID, n,
-                      src, candidate, qg_file, brief, glos, abstain_q=qfile, reasoning_effort=reasoning_effort)
+                      src, candidate, qg_file, brief, glos, abstain_q=qfile,
+                      reasoning_effort=reasoning_effort, purpose="retry")
         if checks.run_scores("check-verdicts", [outfile, qfile]) != 0:
             # Verbose judges echo every answer and then append "repeat not permitted"
             # lines. The verdicts are complete; the echoes are not new votes. Keep
@@ -724,6 +734,25 @@ def judge_fidelity_checked(ctx, judge, outfile, candidate, src, qfile, brief, gl
                 if rc != 0:
                     print(f"judge {judge}: abstain-verdict failed (rc={rc}) - no Maybe evidence recorded", file=sys.stderr)
                     raise SystemExit(1)
+
+
+def change_review_failed(t, p):
+    """True when the polish change review recorded a FAIL for this -P.
+
+    The regression exit codes measure fidelity, not the fixer's additions, so
+    the review is a separate gate: a flagged addition/overcorrection/loss in
+    the -P is one publish must refuse, and one polish must not steer toward
+    adopting. Fail closed on an unreadable flags file: a gate that cannot be
+    verified is a closed gate, never an open one."""
+    flags = Path(t) / "07_fixes" / "_hot" / f"{p}.review-flags.md"
+    if not flags.is_file():
+        return False
+    try:
+        text = flags.read_text(encoding="utf-8", errors="replace")
+    except Exception:
+        return True
+    lines = text.splitlines()
+    return bool(lines) and "(FAIL)" in lines[0]
 
 
 def clear_polished_verdicts(ctx, alias_p):

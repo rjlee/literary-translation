@@ -29,10 +29,12 @@ class FactqaPartialRetry(unittest.TestCase):
 
     def test_answer_retry_asks_only_for_missing_ids_and_splices(self):
         calls = []
+        purposes = []
 
-        def fake_run(ctx, model, prompt, outfile, *attachments, reasoning_effort=None):
+        def fake_run(ctx, model, prompt, outfile, *attachments, reasoning_effort=None, purpose=None):
             calls.append([Path(a).read_text(encoding="utf-8")
                           if Path(a).is_file() else "" for a in attachments])
+            purposes.append(purpose)
             if len(calls) == 1:
                 _write(outfile, "Q1: alpha\nQ3: gamma\n")
             else:
@@ -51,13 +53,16 @@ class FactqaPartialRetry(unittest.TestCase):
         self.assertIn("2. two", calls[1][0])
         self.assertNotIn("1. one", calls[1][0])
         self.assertNotIn("3. three", calls[1][0])
+        # The re-buy is labelled as a retry in the RUNLOG, not hidden under
+        # purpose=call.
+        self.assertEqual(purposes, [None, "retry"])
 
     def test_restricted_compare_filters_both_answer_sheets(self):
         a1 = _write(self.d / "a1.md", "Q1: a\nQ2: b\nQ3: c\n")
         a2 = _write(self.d / "a2.md", "Q1: x\nQ2: y\nQ3: z\n")
         seen = []
 
-        def fake_run(ctx, model, prompt, outfile, *attachments, reasoning_effort=None):
+        def fake_run(ctx, model, prompt, outfile, *attachments, reasoning_effort=None, purpose=None):
             seen.append([Path(a).read_text(encoding="utf-8") for a in attachments])
             _write(outfile, "Q2|DIFF|A: b / B: y\n")
 
@@ -79,7 +84,7 @@ class FactqaPartialRetry(unittest.TestCase):
         # rebuild the sheet rather than splice into a missing file.
         calls = []
 
-        def fake_run(ctx, model, prompt, outfile, *attachments, reasoning_effort=None):
+        def fake_run(ctx, model, prompt, outfile, *attachments, reasoning_effort=None, purpose=None):
             calls.append(outfile)
             if len(calls) == 1:
                 _write(outfile, "Q1: alpha\n")
@@ -98,7 +103,7 @@ class FactqaPartialRetry(unittest.TestCase):
         # IDs); the file is rebuilt and validated again.
         calls = []
 
-        def fake_run(ctx, model, prompt, outfile, *attachments, reasoning_effort=None):
+        def fake_run(ctx, model, prompt, outfile, *attachments, reasoning_effort=None, purpose=None):
             calls.append(1)
             if len(calls) == 1:
                 _write(outfile, "Q1: alpha\nQ1: alpha again\n")
@@ -129,9 +134,11 @@ class JudgePartialRetry(unittest.TestCase):
 
     def test_verdict_retry_targets_only_the_missing_question(self):
         calls = []
+        purposes = []
 
-        def fake_call(ctx, judge, prompt, outfile, *attachments, reasoning_effort=None):
+        def fake_call(ctx, judge, prompt, outfile, *attachments, reasoning_effort=None, purpose=None):
             calls.append(attachments)
+            purposes.append(purpose)
             if len(calls) == 1:
                 _write(outfile, "Q01|Yes|ok\n")
             else:
@@ -151,6 +158,9 @@ class JudgePartialRetry(unittest.TestCase):
         self.assertIn("Q01|Yes|ok", text)
         self.assertIn("Q02|Yes|ok", text)
         self.assertEqual(len(calls), 2)
+        # The re-ask is labelled as a retry in the RUNLOG, not hidden under
+        # purpose=call.
+        self.assertEqual(purposes, [None, "retry"])
 
     def test_empty_question_set_fails_the_fidelity_gate(self):
         # An empty question set would pass the fidelity gate vacuously (a

@@ -340,6 +340,15 @@ def critique(ctx, args):
         print(f"critique: reader's report attached ({rr})")
     runs = []
     critique_inputs = [*car_args, str(ctx.root / "prompts" / "critique.md")]
+    # The idiom audit's findings are appended to the merged list below, so the
+    # audit is an input of this phase like any other: recorded in the stamp, a
+    # late edit stales it and the resume re-merges instead of approving a list
+    # the audit has moved past. Only paths that exist are recorded (the same
+    # rule as the polish stamp): a pre-audit list stays checkable, and a run
+    # that never audited is refused at publish by the idiom gate itself.
+    audit_md = t / "07_fixes" / "idiom" / "audit.md"
+    if audit_md.is_file():
+        critique_inputs.append(str(audit_md))
     critique_stamp = t / ".deps" / "critique.json"
     if reuse:
         # Re-merge stored samples without a model call. The merge is deterministic;
@@ -693,6 +702,18 @@ def _diff_text(cand, p_file):
     return "".join(difflib.unified_diff(old, new, fromfile=str(cand), tofile=str(p_file), lineterm="\n"))
 
 
+def _refuse_change_review(t, p):
+    """The shared change-review FAIL refusal: say what happened, what to fix
+    and how to re-verify. Returns exit code 1. The stamp stays bound to this
+    -P on purpose: publish then refuses with its own precise reason (the FAIL
+    flags), not with a misleading stale-stamp error."""
+    _stderr("polish refused: the change review FAILED - the -P introduces a flagged "
+            "addition, overcorrection or loss (see 07_fixes/_hot/" + p +
+            ".review-flags.md). Fix the flagged spans in 05_pass2/" + p +
+            ".md, then re-run 'polish --recheck' to re-verify and re-bind the stamp.")
+    return 1
+
+
 def _polish_recheck(ctx, alias, p, src, qfile, brief, glos):
     """Verify an already-staged -P as it exists on disk.
 
@@ -738,6 +759,8 @@ def _polish_recheck(ctx, alias, p, src, qfile, brief, glos):
     report_path.write_text(report_text, encoding="utf-8")
     print(vout)
     print(f"polish report: {report_path}")
+    if rc in (0, 3) and helpers.change_review_failed(t, p):
+        return _refuse_change_review(t, p)
     if rc == 0:
         print(f"review the diff; to adopt: approve 05_pass2/{p}.md  then  publish {alias}")
     elif rc == 3:
@@ -769,28 +792,24 @@ def _polish_loop_knobs():
     max_calls = roster_mod.RANK_MAX_CALLS_DEFAULT
     raw = os.environ.get("POLISH_MAX_CALLS", "").strip()
     if raw:
-        if not raw.isdigit():
-            _stderr(f"polish: POLISH_MAX_CALLS must be a whole number (got {raw!r})")
+        if not raw.isdigit() or int(raw) < 1:
+            # Same rule as POLISH_MAX_ROUNDS: a zero budget is either a typo or
+            # a loop that may not rework at all - refuse loudly, never silently
+            # spend nothing and report a cap that was never meant.
+            _stderr(f"polish: POLISH_MAX_CALLS must be a whole number >= 1 (got {raw!r})")
             raise SystemExit(1)
         max_calls = int(raw)
     return rounds, max_calls
 
 
 def _polish_calls_since(ctx, start):
-    """Count the model calls (RUNLOG rows) made at or after ``start``. Mirrors
-    pick.py's rank_calls(): the RUNLOG timestamp is the first column and is
-    ISO-8601 UTC, so a lexicographic >= is chronological. In-process, so the
-    budget holds on Windows too (no external tool)."""
-    log = Path(ctx.root) / "RUNLOG.tsv"
-    n = 0
-    try:
-        for line in log.read_text(encoding="utf-8").splitlines():
-            cols = line.split("\t")
-            if cols and cols[0] >= start:
-                n += 1
-    except Exception:
-        return 0
-    return n
+    """Count this invocation's model calls (RUNLOG rows) made at or after
+    ``start``. Mirrors pick.py's rank_calls(): both go through
+    runlog.count_rows_since(), which filters by the writing process's run id so
+    a concurrent run on another text — or an earlier resume attempt — cannot
+    spend this phase's budget."""
+    from .. import call, runlog
+    return runlog.count_rows_since(ctx.root, start, call.process_run_id())
 
 
 def _bind_polish_stamp(ctx, t, p, cand, src, brief, glos):
@@ -819,20 +838,6 @@ def _diff_text_str(old_text, new_path):
         return ""
     return "".join(difflib.unified_diff(old, new, fromfile="(previous -P)",
                                         tofile=str(new_path), lineterm="\n"))
-
-
-def _change_review_failed(t, p):
-    """True when the polish change review recorded a FAIL for this -P.
-
-    The review is advisory in the regression exit code (publish refuses a FAIL),
-    but the refinement loop must not keep a reworked -P the review failed: it
-    would become the "last clean -P" only to be refused at publish."""
-    flags = t / "07_fixes" / "_hot" / f"{p}.review-flags.md"
-    try:
-        first = flags.read_text(encoding="utf-8", errors="replace").splitlines()[0]
-    except Exception:
-        return False
-    return "(FAIL)" in first
 
 
 def _polish_refine_loop(ctx, alias, p, src, qfile, brief, glos, cand, model,
@@ -912,7 +917,7 @@ def _polish_refine_loop(ctx, alias, p, src, qfile, brief, glos, cand, model,
         except SystemExit as e:
             rc = e.code if isinstance(e.code, int) else 1
         vout = buf.getvalue().rstrip("\n")
-        review_failed = rc in (0, 3) and _change_review_failed(t, p)
+        review_failed = rc in (0, 3) and helpers.change_review_failed(t, p)
         if (rc == 0 or rc == 3) and not review_failed:
             rounds_applied += 1
             entry["applied"] = True
@@ -1119,6 +1124,11 @@ def polish(ctx, args):
     report_path.write_text(report_text, encoding="utf-8")
     print(vout)
     print(f"polish report: {report_path}")
+    # A change-review FAIL is a gate, not a note: publish refuses such a -P, so
+    # do not steer toward an approval that would be turned down downstream —
+    # and stop the run wrapper before it buys foreword/shadow work against it.
+    if rc in (0, 3) and helpers.change_review_failed(t, p):
+        return _refuse_change_review(t, p)
     if rc == 0:
         print(f"review the diff; to adopt: approve 05_pass2/{p}.md  then  publish {alias}")
     elif rc == 3:
@@ -1189,18 +1199,14 @@ def publish(ctx, args):
     # addition/overcorrection/loss. It is a regression gate, not a note: the
     # Verne B run published crotales->castanets this way because the review was
     # advisory only. Refuse until the -P is fixed (polish --recheck re-runs the
-    # review and re-binds the stamp).
-    review_flags = t / "07_fixes" / "_hot" / f"{p}.review-flags.md"
-    if review_flags.is_file():
-        try:
-            first = review_flags.read_text(encoding="utf-8", errors="replace").splitlines()[0]
-        except Exception:
-            first = ""
-        if "(FAIL)" in first:
-            _stderr("publish refused: the polish change review FAILED (see "
-                    + str(review_flags.relative_to(t)) + "); fix the flagged spans in "
-                    + rel + " and re-run polish --recheck")
-            raise SystemExit(2)
+    # review and re-binds the stamp). Unreadable flags count as FAIL (the same
+    # fail-closed rule the polish refusal and the refinement loop use).
+    if helpers.change_review_failed(t, p):
+        review_flags = t / "07_fixes" / "_hot" / f"{p}.review-flags.md"
+        _stderr("publish refused: the polish change review FAILED (see "
+                + str(review_flags.relative_to(t)) + "); fix the flagged spans in "
+                + rel + " and re-run polish --recheck")
+        raise SystemExit(2)
     # The idiom audit is hard-blocking: a text whose stiff English or calques
     # nothing measured is not publishable. Publish refuses when the audit is
     # missing, stale, uncalibrated, OPEN, or a FIXED span survived.

@@ -280,6 +280,48 @@ class TestPerCallEnv(unittest.TestCase):
         self.assertEqual(ctx.exception.code, 1)
         self.assertEqual(m.call_count, 0)
 
+    def test_failed_call_records_spent_tokens_and_error(self):
+        """A killed or timed-out call still spent the tokens its partial output
+        accounts for. The events are parsed before the exit code is checked, so
+        the failure row carries the token parts and the real cause — the cost
+        report counts attempts, not just successful outputs."""
+        captured = []
+        events = [
+            {"type": "text", "part": {"text": "partial translation"}},
+            {"type": "step_finish", "part": {
+                "tokens": {"input": 100, "output": 20, "reasoning": 5},
+                "cost": 0.002}},
+        ]
+        with mock.patch.object(call, "_run_engine",
+                               side_effect=self._spy(captured, proc_rc=137, events=events)):
+            with self.assertRaises(SystemExit) as ctx:
+                call.run(self.ctx, "example/judge", "brief", "out/killed.md")
+        self.assertEqual(ctx.exception.code, 137)
+        rows = (self.tmp / "RUNLOG.tsv").read_text(encoding="utf-8").splitlines()
+        self.assertEqual(len(rows), 1, "the failed call logged no RUNLOG row")
+        cols = rows[0].split("\t")
+        self.assertIn("status=failed", cols)
+        self.assertIn("in=100", cols)
+        self.assertIn("out=20", cols)
+        self.assertIn("reasoning=5", cols)
+        self.assertTrue(any(c.startswith("err=engine exit 137") for c in cols),
+                        f"no err= cause in row: {cols}")
+
+    def test_quota_failure_row_names_the_cause_not_a_generic_exit(self):
+        # A quota stop on the failure path must be identifiable in the log by
+        # scanning alone: a scanner reading status=failed needs to tell an
+        # exhausted window (resume later) from a genuine engine failure.
+        captured = []
+        with mock.patch.object(call, "_run_engine",
+                               side_effect=self._spy(captured, proc_rc=call.QUOTA_EXIT)):
+            with self.assertRaises(SystemExit) as ctx:
+                call.run(self.ctx, "example/judge", "brief", "out/quota-fail.md")
+        self.assertEqual(ctx.exception.code, call.QUOTA_EXIT)
+        cols = (self.tmp / "RUNLOG.tsv").read_text(encoding="utf-8").splitlines()[0].split("\t")
+        self.assertIn("status=failed", cols)
+        self.assertTrue(any(c.startswith("err=quota refused (provider exhausted)")
+                            for c in cols), f"no quota err= cause in row: {cols}")
+
 
 
 class TestMalformedOutput(unittest.TestCase):
@@ -488,6 +530,63 @@ class TestRunlogInstrumentation(unittest.TestCase):
         self.assertEqual(len(s["repeated"]), 1)
         self.assertEqual(s["repeated"][0]["call"], 2)
         self.assertIn("Repeated outputs", runlog.render_report(s))
+
+    def test_multiline_and_tabbed_detail_values_stay_on_one_line(self):
+        """A tab or newline inside an appended value splits one row across lines,
+        corrupting RUNLOG.tsv and every line-counting consumer (the call budgets,
+        the cost report). Engine error messages are the usual source; append_row
+        must keep each row single-line."""
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            ctx = SimpleNamespace(root=root, textslug="book", t=root / "texts" / "book",
+                                  roster=SimpleNamespace(single_mode=False))
+            runlog.append_row(ctx, "example/j", "prompts/gate.md", "out/x.md",
+                              "10", "0.1",
+                              details={"run": "r1", "status": "failed",
+                                       "err": "line one\n\tindented continuation\r\ntrailing"})
+            content = (root / "RUNLOG.tsv").read_text(encoding="utf-8")
+            self.assertEqual(len(content.splitlines()), 1,
+                             f"a multi-line err= split the row across lines: {content!r}")
+            cols = content.rstrip("\n").split("\t")
+            errs = [c for c in cols if c.startswith("err=")]
+            self.assertEqual(len(errs), 1)
+            self.assertIn("line one", errs[0])
+            self.assertNotIn("\n", errs[0])
+            self.assertNotIn("\t", errs[0])
+
+    def test_count_rows_since_filters_by_run_id_and_window(self):
+        # A call budget must reflect this invocation's own spend, not the
+        # repository's: rows from another process id (a concurrent text or an
+        # earlier resume attempt) are excluded, legacy rows without a run=
+        # column count (they cannot be attributed), and the timestamp window
+        # still applies.
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            lines = [
+                "2026-12-07T23:59:59Z\tm\tp\tout1\ttokens=10\tcost=0.1\trun=r1\tstatus=ok\n",
+                "2026-12-08T00:00:01Z\tm\tp\tout2\ttokens=10\tcost=0.1\trun=r1\tstatus=ok\n",
+                "2026-12-08T00:00:02Z\tm\tp\tout3\ttokens=10\tcost=0.1\trun=r2\tstatus=ok\n",
+                "2026-12-08T00:00:03Z\tm\tp\tout4\ttokens=10\tcost=0.1\tstatus=ok\n",
+            ]
+            (root / "RUNLOG.tsv").write_text("".join(lines), encoding="utf-8")
+            n = runlog.count_rows_since(root, "2026-12-08T00:00:00Z", "r1")
+            self.assertEqual(n, 2, "expected the r1 in-window row plus the unattributable legacy row")
+
+    def test_unreadable_runlog_fails_loudly_never_silently_zero(self):
+        # A budget that cannot be measured must not read as an unused budget.
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            log = root / "RUNLOG.tsv"
+            log.write_text("2026-12-08T00:00:01Z\tm\tp\tout\ttokens=1\tcost=0.0\n",
+                           encoding="utf-8")
+            with mock.patch.object(Path, "read_text", side_effect=OSError("boom")):
+                with self.assertRaises(SystemExit) as ctx:
+                    runlog.count_rows_since(root, "2026-12-08T00:00:00Z", "r1")
+            self.assertEqual(ctx.exception.code, 1)
+
 
 
 class TestRetryPolicy(unittest.TestCase):
