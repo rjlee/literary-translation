@@ -39,6 +39,9 @@ Subcommands:
   tokens-diff    <old> <new> <terms> <out> [--allow <file>]
                  list protected terms, italic spans and numbers lost or added
                  between two versions; exit 3 on an unallowed loss
+  coverage-backstop <source> <target>
+                 advisory structural coverage check (paragraph parity,
+                 length-ratio band, repeated blocks); informs, never gates
   idiom-candidates <critique> <out> [--category CAT]
                  extract the quoted spans of the idiomaticity entries (IDIOMnn|phrase)
   idiom-report   <verdicts> <candidates> <out>
@@ -107,6 +110,56 @@ QUOTED_SPAN_RE = re.compile(r'"[^"\n]*"|“[^”\n]*”|«[^»\n]*»')
 def reason_reads_as_pass(reason):
     """True when a non-Yes rationale concludes the text passes (quotes ignored)."""
     return bool(CONTRADICTION_RE.search(QUOTED_SPAN_RE.sub(" ", reason or "")))
+
+
+# --- recurring-objection detection (docs/similar-projects-review.md, candidate 1) ---
+# A rework that fails to address a finding leaves the next re-critique repeating
+# it; prozetta measured chunks burning nine redrafts on one complaint a human
+# later proved wrong, and their lesson is that more attempts cannot settle what
+# rework could not. Identity here is the finding's quoted English span(s) - the
+# passage under critique is what a rework must change - using check-critique's
+# own quote class (straight or curly doubles). The scaffolding around it (the
+# P-number, which restarts each round; the CATEGORY; the French citation, which
+# repeats across findings about the same source sentence; the trailing note)
+# carries no identity and is excluded. Words are lowercased and truncated to six
+# characters (prozetta's rule); two entries name the same objection when their
+# token sets overlap by at least OBJECTION_OVERLAP_FLOOR of the shorter set.
+
+OBJECTION_WORD_CHARS = 6        # prozetta truncates complaint words to 6 chars
+OBJECTION_OVERLAP_FLOOR = 0.4   # prozetta's measured "same objection" floor
+ENGLISH_SPAN_RE = re.compile(r'[“”"]([^“”"]+)[“”"]')
+
+
+def objection_key(line):
+    """Comparable identity of one critique-entry line, or None when it carries
+    no locatable quoted span. The quoted English span(s) ARE the identity: the
+    scaffolding around them (P-number, CATEGORY, French citation, note) repeats
+    across findings about the same source sentence, so comparing it would match
+    almost any two prose findings on function words alone - measured: two
+    unrelated unquoted entries share "the"+"note" and land exactly on the 0.4
+    floor. An entry without a quoted span therefore gets no identity and is
+    excluded from recurrence tracking (fail-open toward continuing, never a
+    guessed match). Words are lowercased and truncated to
+    OBJECTION_WORD_CHARS; the result is a sorted tuple of distinct tokens."""
+    if not line:
+        return None
+    body = re.sub(r"^P\d+\s*\|\s*", "", line.strip())
+    spans = ENGLISH_SPAN_RE.findall(body)
+    if not spans:
+        return None
+    words = {w[:OBJECTION_WORD_CHARS] for w in re.findall(r"\w+", " ".join(spans).lower())}
+    return tuple(sorted(words)) if words else None
+
+
+def objections_overlap(a, b):
+    """True when two objection keys substantially name the same passage: shared
+    tokens >= OBJECTION_OVERLAP_FLOOR of the shorter key's size. Either key
+    None (nothing locatable to compare) -> False, never a guessed match."""
+    if not a or not b:
+        return False
+    sa, sb = set(a), set(b)
+    return len(sa & sb) >= OBJECTION_OVERLAP_FLOOR * min(len(sa), len(sb))
+
 
 # The critique prompt's category list, verbatim. check-critique rejects an entry
 # whose CATEGORY is not one of these: a category the polisher does not know how to
@@ -6436,6 +6489,97 @@ def cmd_tokens_diff(argv):
         sys.exit(3)
 
 
+# --- mechanical coverage backstop (docs/similar-projects-review.md, candidate 2) ---
+# Our coverage authority is judge-marked alignment (S<n> | OK|MISSING|CHANGED),
+# and our own pilot notes record that models MISS the "nothing omitted"
+# question. A deterministic structural comparison is an independent backstop
+# that does not depend on judges being attentive. Deliberately limited to the
+# language-agnostic signals Tolmach proved transferable: paragraph-count parity
+# and a length-ratio band. Numeric-token multiset diffing is deliberately NOT
+# done here - French writes "deux cents" where English writes "200", so digits
+# alone would generate false assurance (Tolmach refuses spelled-out numbers for
+# the same reason). This is an ADVISORY companion: it informs, never gates;
+# promotion to a hard gate only if it earns it.
+
+COVERAGE_RATIO_LO = 0.55   # Tolmach's measured band, final/source
+COVERAGE_RATIO_HI = 1.6
+
+
+def _paragraph_blocks(text):
+    """Non-empty paragraph blocks of a text (blank-line separated)."""
+    return [p for p in re.split(r"\n\s*\n", text or "") if p.strip()]
+
+
+def coverage_parity(source_text, target_text):
+    """Structural comparison of two texts for the coverage backstop. Returns a
+    dict: paragraph counts on both sides, the char-length ratio (target/
+    source, None when the source carries no characters), whether the ratio
+    falls outside the band, and the indices of target paragraphs that repeat
+    the immediately preceding one verbatim (modulo whitespace). Paragraph
+    counts differing is normal for literary prose (French dialogue sets one
+    line per speech; English may merge them) - it is a hint, never a verdict."""
+    src = _paragraph_blocks(source_text)
+    tgt = _paragraph_blocks(target_text)
+    ratio = (len(target_text or "") / len(source_text)) if source_text else None
+    ratio_flag = ratio is None or not (COVERAGE_RATIO_LO <= ratio <= COVERAGE_RATIO_HI)
+    repeats = []
+    prev = None
+    for i, p in enumerate(tgt):
+        s = " ".join(p.split())
+        if prev is not None and s == prev:
+            repeats.append(i)
+        prev = s
+    return {"source_paragraphs": len(src), "target_paragraphs": len(tgt),
+            "ratio": ratio, "ratio_flag": ratio_flag, "repeats": repeats}
+
+
+def cmd_coverage_backstop(argv):
+    """coverage-backstop <source> <target>
+
+    Advisory structural backstop beside judge-marked alignment: paragraph
+    parity, length-ratio band and repeated-block detection. Exit 0 whenever
+    the inputs can be evaluated - findings are reported, not enforced (the
+    docstring above states why); exit 2 when an input is missing, unreadable
+    or carries no content to compare against."""
+    ap = argparse.ArgumentParser(prog="scores.py coverage-backstop")
+    ap.add_argument("source")
+    ap.add_argument("target")
+    a = ap.parse_args(argv)
+    for p in (a.source, a.target):
+        if not os.path.exists(p):
+            print(f"coverage-backstop: missing {p}", file=sys.stderr)
+            sys.exit(2)
+    try:
+        src = read(a.source)
+        tgt = read(a.target)
+    except OSError as e:
+        print(f"coverage-backstop: unreadable input: {e}", file=sys.stderr)
+        sys.exit(2)
+    if not src.strip():
+        print("coverage-backstop: source carries no content - nothing to compare",
+              file=sys.stderr)
+        sys.exit(2)
+    res = coverage_parity(src, tgt)
+    ratio_txt = ("%.2f" % res["ratio"]) if res["ratio"] is not None else "n/a"
+    warnings = []
+    if res["source_paragraphs"] != res["target_paragraphs"]:
+        warnings.append(
+            f"paragraph counts differ: source {res['source_paragraphs']}, "
+            f"target {res['target_paragraphs']} - check for dropped or merged blocks")
+    if res["ratio_flag"]:
+        warnings.append(
+            f"length ratio {ratio_txt} outside band {COVERAGE_RATIO_LO}-"
+            f"{COVERAGE_RATIO_HI} (target/source chars) - possible omission or padding")
+    for i in res["repeats"]:
+        warnings.append(f"target paragraph {i + 1} repeats the previous one verbatim")
+    print(f"coverage-backstop: source {res['source_paragraphs']} paragraph(s), "
+          f"target {res['target_paragraphs']}, length ratio {ratio_txt}")
+    for w in warnings:
+        print(f"  WARNING: {w}")
+    print(f"coverage-backstop: {len(warnings)} warning(s) "
+          "(advisory - judge-marked alignment remains the coverage authority)")
+
+
 def cmd_polish_review(argv):
     """polish-review --changes <f> --dir <verdicts> --alias <a> [--out-flags <f>]
 
@@ -6948,6 +7092,8 @@ def main():
         cmd_shadow_diff(argv)
     elif sub == "tokens-diff":
         cmd_tokens_diff(argv)
+    elif sub == "coverage-backstop":
+        cmd_coverage_backstop(argv)
     elif sub == "idiom-candidates":
         cmd_idiom_candidates(argv)
     elif sub == "idiom-report":

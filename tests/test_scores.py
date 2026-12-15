@@ -4427,6 +4427,99 @@ class TestTokensDiff(unittest.TestCase):
         self.assertEqual(r.returncode, 2)
 
 
+class TestCoverageBackstop(unittest.TestCase):
+    """The mechanical coverage backstop (docs/similar-projects-review.md,
+    candidate 2): structural signals that do not depend on judges being
+    attentive - paragraph parity, a length-ratio band and repeated-block
+    detection. Advisory by contract: findings inform, the exit code never
+    gates; only unusable inputs are errors."""
+
+    # ---- pure function ----
+
+    def test_parity_counts_and_ratio(self):
+        src = "Un premier paragraphe.\n\nUn deuxi\u00e8me paragraphe.\n"
+        tgt = "A first paragraph.\n\nA second paragraph.\n"
+        res = scores.coverage_parity(src, tgt)
+        self.assertEqual(res["source_paragraphs"], 2)
+        self.assertEqual(res["target_paragraphs"], 2)
+        self.assertFalse(res["ratio_flag"])
+        self.assertAlmostEqual(res["ratio"], len(tgt) / len(src), places=6)
+        self.assertEqual(res["repeats"], [])
+
+    def test_ratio_band_is_tolmachs(self):
+        # Band edges measured in Tolmach: outside 0.55-1.6 is flagged.
+        src = "x" * 100
+        inside_hi = scores.coverage_parity(src, "y" * 155)   # 1.55
+        self.assertFalse(inside_hi["ratio_flag"])
+        above_hi = scores.coverage_parity(src, "y" * 170)    # 1.70
+        self.assertTrue(above_hi["ratio_flag"])
+        below_lo = scores.coverage_parity(src, "y" * 40)     # 0.40
+        self.assertTrue(below_lo["ratio_flag"])
+
+    def test_empty_target_flags_not_crashes(self):
+        res = scores.coverage_parity("Le texte source.", "")
+        self.assertTrue(res["ratio_flag"])
+        self.assertEqual(res["ratio"], 0.0)
+        self.assertEqual(res["target_paragraphs"], 0)
+
+    def test_consecutive_duplicate_blocks_detected(self):
+        tgt = "Un paragraphe.\n\nLe m\u00eame paragraphe.\n\nLe m\u00eame  paragraphe.\n"
+        res = scores.coverage_parity("Source.", tgt)
+        # The third block differs from the second only in whitespace, so the
+        # normalised comparison catches it; the second itself has no predecessor.
+        self.assertEqual(res["repeats"], [2])
+
+    def test_non_adjacent_duplicates_are_left_to_the_judges(self):
+        # Only consecutive repeats are this check's business: a paragraph that
+        # recurs across the text may be a deliberate refrain, which is taste.
+        tgt = "Rappel.\n\nAutre chose.\n\nRappel.\n"
+        res = scores.coverage_parity("Source.", tgt)
+        self.assertEqual(res["repeats"], [])
+
+    # ---- command ----
+
+    def test_clean_pair_exits_zero_with_summary(self):
+        d = tempfile.mkdtemp()
+        src = tmpfile(d, "src.txt", "Un paragraphe.\n\nUn deuxi\u00e8me.\n")
+        tgt = tmpfile(d, "tgt.txt", "A paragraph.\n\nA second.\n")
+        r = run_scores("coverage-backstop", src, tgt)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("0 warning(s)", r.stdout)
+        self.assertIn("advisory", r.stdout)
+
+    def test_flagged_findings_inform_but_do_not_gate(self):
+        d = tempfile.mkdtemp()
+        src = tmpfile(d, "src.txt", "a" * 200 + "\n")
+        tgt = tmpfile(d, "tgt.txt", "b\n\nc\n\nd\n")
+        r = run_scores("coverage-backstop", src, tgt)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)  # advisory: never gates
+        self.assertIn("paragraph counts differ", r.stdout)
+        self.assertIn("outside band", r.stdout)
+        self.assertIn("2 warning(s)", r.stdout)
+
+    def test_repeat_warning_lists_block_number(self):
+        d = tempfile.mkdtemp()
+        src = tmpfile(d, "src.txt", "Source.\n")
+        tgt = tmpfile(d, "tgt.txt", "M\u00eame bloc.\n\nM\u00eame bloc.\n")
+        r = run_scores("coverage-backstop", src, tgt)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("repeats the previous one verbatim", r.stdout)
+
+    def test_missing_input_exit_2(self):
+        d = tempfile.mkdtemp()
+        src = tmpfile(d, "src.txt", "Source.\n")
+        r = run_scores("coverage-backstop", os.path.join(d, "nope.txt"), src)
+        self.assertEqual(r.returncode, 2)
+
+    def test_empty_source_refuses_rather_than_falsely_passing(self):
+        d = tempfile.mkdtemp()
+        src = tmpfile(d, "src.txt", "  \n\n")
+        tgt = tmpfile(d, "tgt.txt", "Anything.\n")
+        r = run_scores("coverage-backstop", src, tgt)
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("no content", r.stderr)
+
+
 class TestIdiomSpike(unittest.TestCase):
     """The advisory idiomaticity spike: extract the critique's UNIDIOMATIC
     COLLOCATION spans and join a native-ear judge's verdicts to them."""
@@ -4544,6 +4637,68 @@ class TestDepKeyAgreesAcrossModules(unittest.TestCase):
                         os.path.join(d, "sub", "..", "a.md"),
                         os.path.join(d, ".", "a.md")):
             self.assertEqual(scores._dep_key(spelled), deps.dep_key(spelled))
+
+
+class TestObjectionKeys(unittest.TestCase):
+    """Recurring-objection detection (docs/similar-projects-review.md, candidate 1).
+    Identity is the finding's quoted English span; the P-number, CATEGORY, French
+    citation and note are scaffolding that repeats across findings about the same
+    source sentence and must not create or mask matches."""
+
+    def test_identity_is_the_quoted_span_not_the_scaffolding(self):
+        # Same passage critiqued under different numbers/categories/notes:
+        # the quoted English span is the identity; the scaffolding is not.
+        a = scores.objection_key('P1|RHYTHM / REGISTER|"rewritten here" vs « le texte » - stilted')
+        b = scores.objection_key('P7|TOO LITERAL|"rewritten here" vs « autre chose » - flat wording')
+        self.assertIsNotNone(a)
+        self.assertEqual(a, b)
+
+    def test_different_spans_are_not_the_same_objection(self):
+        # The round-cap fixture pair: same category and French citation,
+        # different English passages -> must NOT read as a recurrence.
+        a = scores.objection_key('P1|RHYTHM / REGISTER|"rewritten here" vs « le texte » - stilted')
+        b = scores.objection_key('P1|RHYTHM / REGISTER|"reworked again" vs « le texte » - stilted')
+        self.assertNotEqual(a, b)
+        self.assertFalse(scores.objections_overlap(a, b))
+
+    def test_repeated_finding_overlaps_itself(self):
+        # The deadlock case: the same passage survives a rework under a new
+        # number and note -> substantial overlap with its earlier self.
+        a = scores.objection_key('P1|RHYTHM / REGISTER|"rewritten here" vs « le texte » - stilted')
+        b = scores.objection_key('P2|RHYTHM / REGISTER|"rewritten here" vs « le texte » - still flat')
+        self.assertTrue(scores.objections_overlap(a, b))
+
+    def test_curly_quotes_count_like_straight_ones(self):
+        # check-critique's quote class admits straight and curly doubles; so does
+        # the identity key. "the rewritten here" shares both tokens of "rewritten
+        # here" -> overlap 2/min(2,3) = 1.0 >= 0.4.
+        a = scores.objection_key('P1|X|\u201crewritten here\u201d vs \u00ab le texte \u00bb')
+        b = scores.objection_key('P1|Y|"the rewritten here" etc')
+        self.assertTrue(scores.objections_overlap(a, b))
+
+    def test_no_quoted_span_no_identity(self):
+        # An entry with no locatable quoted span gets no identity at all: the
+        # scaffolding words alone would land unrelated findings on the 0.4 floor
+        # ("the"+"note" measured), so they are excluded from recurrence tracking
+        # rather than compared. Fail-open toward continuing, never a guessed match.
+        self.assertIsNone(scores.objection_key('P1|NOTE - the pacing sags badly here'))
+        self.assertIsNone(scores.objection_key('P2|NOTE - the dialogue crackles instead'))
+
+    def test_no_letters_no_key(self):
+        self.assertIsNone(scores.objection_key(""))
+        self.assertIsNone(scores.objection_key("   "))
+        self.assertIsNone(scores.objection_key("P1||"))
+
+    def test_overlap_floor_and_none_safety(self):
+        big = ("alpha", "beta", "gamma", "delta")
+        # 2 shared of min 4 = 0.5 >= 0.4
+        self.assertTrue(scores.objections_overlap(big, ("alpha", "beta", "eps", "zeta")))
+        # 1 shared of min 4 = 0.25 < 0.4
+        self.assertFalse(scores.objections_overlap(big, ("alpha", "one", "two", "three")))
+        # Nothing locatable to compare -> never a guessed match.
+        self.assertFalse(scores.objections_overlap(None, big))
+        self.assertFalse(scores.objections_overlap(big, ()))
+        self.assertFalse(scores.objections_overlap((), ()))
 
 
 if __name__ == "__main__":

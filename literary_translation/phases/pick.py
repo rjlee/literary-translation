@@ -500,6 +500,13 @@ def rank(ctx, args):
     SIG = _pass_sig(t)
     rank_max_calls = int(os.environ.get("RANK_MAX_CALLS", str(roster_mod.RANK_MAX_CALLS_DEFAULT)))
     rank_start = os.environ.get("RANK_START") or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    # Aliases this invocation has already given its one contested-repair pass.
+    # Pick asking to re-gate one again means the rework did not settle the
+    # dissent, and another round would spend gate + fact-QA calls to learn the
+    # same thing - so the loop escalates instead (docs/similar-projects-review.md,
+    # candidate 1). Invocation-local by design: the persistent rank-repaired.txt
+    # ledger keeps its documented cross-run "one repair per candidate" semantics.
+    repaired_this_run = set()
 
     def rank_calls():
         # This invocation's spend only: rows from a concurrent run on another
@@ -574,6 +581,16 @@ def rank(ctx, args):
                     print("factqa-adjudicate failed")
                     raise SystemExit(1)
                 rerun = _parse_flag(OUT, "gate rerun needed: ")
+                # Recurring-objection deadlock on the repair path: pick wants to
+                # re-gate a candidate this run already gave its one repair pass.
+                # The rework did not settle the dissent; another full round would
+                # spend gate + fact-QA calls to learn the same thing.
+                stuck = [al for al in (rerun.split() if rerun else []) if al in repaired_this_run]
+                if stuck:
+                    print(f"rank: deadlock: {', '.join(stuck)} still contested after this run's "
+                          "repair pass - stopping for human review (decision-sheet.md records the "
+                          "contested verdicts)")
+                    raise SystemExit(1)
                 if rerun:
                     print(f"== rank: gate 2 for {rerun} ==")
                     if run_nested(ctx, "gate", ["2"] + rerun.split()) != 0:
@@ -608,6 +625,7 @@ def rank(ctx, args):
                             with open(done_rep, "a", encoding="utf-8") as fh:
                                 for al in to_fix.split():
                                     fh.write(f"{al}\n")
+                            repaired_this_run.update(to_fix.split())
                         else:
                             print("== rank: repair contested - already repaired this run; leaving them contested ==")
                 fqa_rerun = _parse_flag(OUT, "fqa rerun needed: ")

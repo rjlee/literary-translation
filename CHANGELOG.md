@@ -5,6 +5,41 @@ derived from [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- **`scores.py coverage-backstop <source> <target>` — a mechanical, advisory
+  coverage backstop beside the judge-marked alignment.** Pilot experience
+  recorded that models miss the "nothing omitted" question; this check computes
+  the structural signals independently: paragraph-count parity, a target/source
+  length-ratio band (0.55–1.6, Tolmach's measured bounds) and consecutive
+  repeated-block detection. Findings are printed as warnings and never affect
+  an exit code beyond input errors (missing/unreadable source → 2): it informs,
+  does not gate, until it earns promotion. Numeric-token diffing is deliberately
+  excluded — French writes "deux cents" where English writes "200", so digits
+  alone would generate false assurance. From
+  `docs/similar-projects-review.md`, candidate 2.
+
+### Changed
+
+- **The polish refinement loop stops on a recurring objection instead of
+  burning its round budget.** When a re-critique repeats an earlier round's
+  finding — same quoted passage under a new number/category — the loop keeps
+  the last clean -P and stops for human review (`deadlock: ...` stop reason),
+  because further rounds cannot settle what the rework could not. Objection
+  identity is the finding's quoted span (check-critique's own quote class),
+  normalised to truncated word tokens with prozetta's 0.4-overlap floor;
+  entries without a locatable quote carry no identity rather than guessing a
+  match. Only adds a stop; existing caps and the approved--P protection are
+  unchanged. From `docs/similar-projects-review.md`, candidate 1.
+
+- **Rank escalates on a recurring objection in the contested-repair path.**
+  When pick asks to re-gate a candidate that this invocation already gave its
+  one repair pass, the loop stops for human review
+  (`rank: deadlock: <alias> still contested after this run's repair pass`)
+  instead of spending another gate + fact-QA round to learn the same thing.
+  Invocation-local state; the persistent one-repair-per-run ledger semantics
+  are unchanged. From `docs/similar-projects-review.md`, candidate 1.
+
 ### Fixed
 
 - **Polish refuses a `-P` whose change review FAILED instead of steering toward

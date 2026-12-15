@@ -165,7 +165,9 @@ exists on disk without a fixer call. The bounded
 refinement loop (`POLISH_MAX_ROUNDS`, default 1) re-critiques and reworks the
 `-P` while findings remain; a rework whose regression is unclean **or** whose
 change review FAILs is rolled back to the previous `-P`, so a failed round
-cannot become the kept text. `--reuse` re-stages from cached fixer output;
+cannot become the kept text, and a re-critique that repeats an earlier round's
+finding stops the loop for human review (further rounds cannot settle what the
+rework could not). `--reuse` re-stages from cached fixer output;
 `--recheck` verifies hand-edits in place. `publish` refreshes the cost report
 (`09_final/cost-report.md/.json`) from `RUNLOG.tsv`; `cost-report` writes it
 without model calls.

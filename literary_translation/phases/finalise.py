@@ -23,7 +23,7 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .. import approvals, checks, deps, helpers, call
+from .. import approvals, checks, deps, helpers, call, scores
 from .. import roster as roster_mod
 from ._registry import register
 
@@ -553,6 +553,18 @@ def _count_p_entries(path):
         return 0
 
 
+def _critique_keys(path):
+    """Normalized identity keys of the P-entry lines in a re-critique file, for
+    the refinement loop's recurring-objection detection (docs/similar-projects-
+    review.md, candidate 1). An unreadable file yields no keys: the loop then
+    sees no findings this round, exactly as before - never a guessed match."""
+    try:
+        lines = Path(path).read_text(encoding="utf-8").splitlines()
+    except Exception:
+        return []
+    return [scores.objection_key(line) for line in lines if re.match(RX_P_ENTRY, line)]
+
+
 def _carried_sections(old_text):
     """Extract operator-written report sections (hand-edits, final verification)
     from a previous report. Regeneration (e.g. by --recheck) must never silently
@@ -663,6 +675,10 @@ def _polish_report_text(ctx, alias, p, vout, repaired, advisory_ran, rc_adv, adv
             elif e["rc_reg"] is not None:
                 echo_out(f"round {e['round']}: {e['findings']} new, unsatisfied finding(s); "
                          f"rework regression unclean (rc {e['rc_reg']}) - kept last clean -P")
+            elif e.get("deadlock"):
+                echo_out(f"round {e['round']}: {e['findings']} new, unsatisfied finding(s); "
+                         f"DEADLOCK - repeats round {e['deadlock']['matches_round']}'s finding "
+                         f"(\"{e['deadlock']['preview']}\") - kept last clean -P for human review")
             else:
                 echo_out(f"round {e['round']}: {e['findings']} new, unsatisfied finding(s); not reworked")
     echo_out()
@@ -845,7 +861,9 @@ def _polish_refine_loop(ctx, alias, p, src, qfile, brief, glos, cand, model,
     """The bounded refinement loop. Re-critique the -P, and if the re-critique
     finds new, unsatisfied findings and the round/call budget remains, run the
     fixer on the -P (regression re-checked), then re-critique again; repeat.
-    Stop conditions: a clean re-critique (rc 1), the round cap (POLISH_MAX_ROUNDS),
+    Stop conditions: a clean re-critique (rc 1), a recurring objection (a finding
+    that survived its rework - further rounds cannot settle it, so a human decides),
+    the round cap (POLISH_MAX_ROUNDS),
     the call budget (POLISH_MAX_CALLS), an unclean regression or change-review
     FAIL (keep the last clean -P), a failed fixer (keep the last clean -P), or
     an incomplete re-critique (never treated as clean). Returns (loop_info, rc, vout): the
@@ -859,6 +877,7 @@ def _polish_refine_loop(ctx, alias, p, src, qfile, brief, glos, cand, model,
     recrit_new = t / "07_fixes" / f"{p}.recrit-new.md"
     history = []
     rounds_applied = 0
+    past_keys = []  # (round, objection key) pairs from clean re-critiques; deadlock fuel
     rounds_cap = rounds - 1  # the initial cycle is round 1; reworks are rounds 2+
     stop = "clean re-critique"
     rc = rc_init
@@ -883,6 +902,26 @@ def _polish_refine_loop(ctx, alias, p, src, qfile, brief, glos, cand, model,
         if approvals.is_approved(ctx, f"05_pass2/{p}.md"):
             stop = "the -P is approved - the loop will not rework it (non-negotiable 5)"
             break
+        # Recurring-objection deadlock (docs/similar-projects-review.md, candidate
+        # 1): a rework that failed leaves this re-critique repeating an earlier
+        # round's finding; further rounds cannot settle what rework could not, so
+        # stop and hand it to a human instead of spending the round/call budget on
+        # it. Only clean re-critiques (rc 0) contribute keys - an incomplete one
+        # is "not treated as clean", so its findings are not evidence either.
+        cur_keys = [k for k in _critique_keys(recrit_new) if k] if rc_adv == 0 else []
+        recur = None
+        for r_no, old_key in past_keys:
+            hit = next((k for k in cur_keys if scores.objections_overlap(k, old_key)), None)
+            if hit is not None:
+                recur = (r_no, hit)
+                break
+        if recur is not None:
+            entry["deadlock"] = {"matches_round": recur[0], "preview": " ".join(recur[1][:8])}
+            stop = (f"deadlock: round {entry['round']} repeats round {recur[0]}'s finding "
+                    f"(\"{' '.join(recur[1][:8])}\") - further rework cannot settle a recurring "
+                    f"objection; kept last clean -P for human review")
+            break
+        past_keys.extend((entry["round"], k) for k in cur_keys)
         # Findings exist: check the round cap and the call budget before reworking.
         if rounds_applied >= rounds_cap:
             stop = f"round cap reached (POLISH_MAX_ROUNDS={rounds})"

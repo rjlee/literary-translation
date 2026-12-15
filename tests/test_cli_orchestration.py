@@ -2205,6 +2205,49 @@ class TestOrchestration(unittest.TestCase):
         p_text = (text / "05_pass2" / "ds-A-P.md").read_text(encoding="utf-8")
         self.assertIn("the winner text reworked again", p_text)
 
+    def test_polish_loop_deadlock(self):
+        # A rework that fails leaves the next re-critique repeating the same
+        # finding (its quoted span is still present, so the filter keeps it):
+        # the loop stops on the recurrence instead of spending the round budget
+        # on a complaint rework cannot settle. docs/similar-projects-review.md,
+        # candidate 1. POLISH_MAX_ROUNDS=3 so the cap cannot preempt the stop.
+        # (unique slug: _seed_polish_cycle reseeds files but not the whole tree,
+        # so two tests must not share one slug's directory)
+        text = self._seed_polish_cycle("loopK")
+        CD = text / "crit"
+        CD.mkdir(parents=True, exist_ok=True)
+        finding = 'P1|RHYTHM / REGISTER|"rewritten here" vs « le texte » - stilted\n'
+        for i in (1, 2):
+            (CD / f"run-{i}.txt").write_text(finding, encoding="utf-8")
+        # Round 2 re-critique: the SAME finding survives the round-1 rework.
+        for i in (3, 4):
+            (CD / f"run-{i}.txt").write_text(finding, encoding="utf-8")
+        PD = text / "pol"
+        PD.mkdir(parents=True, exist_ok=True)
+        (PD / "fix-1.txt").write_text(
+            "the winner text was rewritten here\nFIXLOG\nP1 - re-translated\n", encoding="utf-8")
+        # The round-1 rework keeps the criticized phrase intact (the fixer
+        # failed): "rewritten here" is still present, so the filter keeps the
+        # round-2 repetition alive and the deadlock check can see it.
+        (PD / "fix-2.txt").write_text(
+            "the winner text was rewritten here, still dragging\nFIXLOG\nP1 - re-translated\n",
+            encoding="utf-8")
+        (PD / "fix-3.txt").write_text(
+            "SHOULD NEVER BE STAGED\nFIXLOG\nP1 - nope\n", encoding="utf-8")
+        r = self.run_cli("loopK", "polish", "ds-A", env={
+            "POLISH_MAX_ROUNDS": "3", "FAKE_CRITIQUE_DIR": str(CD), "FAKE_POLISH_DIR": str(PD)})
+        self.assertEqual(r.rc, 0, r.text)
+        report = (text / "09_final" / "polish-report.md").read_text(encoding="utf-8")
+        self.assertIn("stop: deadlock:", report)
+        self.assertIn("DEADLOCK - repeats round 1's finding", report)
+        self.assertIn("kept last clean -P for human review", report)
+        # One rework only: fix-2 consumed by the round-1 rework, fix-3 never reached.
+        self.assertEqual((PD / "counter").read_text(encoding="utf-8"), "2", r.text)
+        self.assertEqual((CD / "counter").read_text(encoding="utf-8"), "4", r.text)
+        p_text = (text / "05_pass2" / "ds-A-P.md").read_text(encoding="utf-8")
+        self.assertIn("still dragging", p_text)
+        self.assertNotIn("SHOULD NEVER BE STAGED", p_text)
+
     def test_polish_loop_call_budget(self):
         # POLISH_MAX_CALLS=2: the initial fixer + regression calls already exhaust
         # the budget, so the loop stops after the round-1 re-critique with the -P

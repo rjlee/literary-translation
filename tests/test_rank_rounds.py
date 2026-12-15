@@ -99,6 +99,57 @@ class TestRankRoundBudget(unittest.TestCase):
         self.assertIn("rank: gate (round 5)", out.getvalue())
         self.assertIn("rank: decided -> **AUTO-SELECT: ds-A**", out.getvalue())
 
+    def test_deadlock_stops_re_gate_of_a_repaired_alias(self):
+        # Recurring-objection deadlock on the repair path (docs/similar-
+        # projects-review.md, candidate 1): pick asks to re-gate ds-A again
+        # after this invocation already gave it the one repair pass. The rework
+        # did not settle the dissent, so another round would spend gate +
+        # fact-QA calls to learn the same thing - stop for human review
+        # instead of looping to the round cap or exhausting RANK_MAX_CALLS.
+        calls = {"pick": 0, "gate2": 0, "fixgate": [], "adjudicate": 0}
+
+        def fake_run_nested(_ctx, name, args=None):
+            if name == "pick":
+                calls["pick"] += 1
+                print("gate rerun needed: ds-A")
+                return 4
+            if name == "gate" and args and list(args)[0] == "2":
+                calls["gate2"] += 1
+                # A real gate 2 writes verdict files here; this also changes
+                # _pass_sig so the progress guard lets round 2 happen.
+                gate_dir = self.t / "05_pass2" / "_jury" / "gate"
+                gate_dir.mkdir(parents=True, exist_ok=True)
+                (gate_dir / f"ds-A-{calls['gate2']}.md").write_text(
+                    "Q01|Yes|ok\n", encoding="utf-8")
+                return 0
+            if name == "fix-gate":
+                calls["fixgate"].append(tuple(args or ()))
+                return 0
+            if name == "factqa-adjudicate":
+                calls["adjudicate"] += 1
+                return 0
+            return 0
+
+        out = io.StringIO()
+        with mock.patch.object(phases, "run_nested", fake_run_nested), \
+             mock.patch.object(pick.approvals, "require_approved", lambda *a, **k: None), \
+             mock.patch.object(pick.helpers, "qg_count_or_exit", lambda *a, **k: None), \
+             mock.patch.object(pick.helpers, "factqa_agree_guard", lambda *a, **k: 0), \
+             mock.patch.object(pick.helpers, "fidelity_cache_ok", lambda *a, **k: True), \
+             mock.patch.object(pick.deps, "dep_stale", lambda *a, **k: False), \
+             mock.patch.object(pick.checks, "run_scores", lambda *a, **k: 0), \
+             mock.patch.dict(os.environ, {"REPAIR_CONTESTED": "1"}), \
+             contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit) as raised:
+                pick.rank(self.ctx, [])
+        self.assertEqual(raised.exception.code, 1, out.getvalue())
+        self.assertIn("rank: deadlock: ds-A still contested after this run's "
+                      "repair pass", out.getvalue())
+        # Exactly one repair pass happened; the second re-gate was never bought.
+        self.assertEqual(calls["pick"], 2, out.getvalue())
+        self.assertEqual(calls["fixgate"], [("ds-A",)], out.getvalue())
+        self.assertEqual(calls["gate2"], 1, out.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()

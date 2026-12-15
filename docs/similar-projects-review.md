@@ -57,7 +57,7 @@ because more attempts provably cannot settle it.
 
 **Our real gap** (verified against the code, correcting an overstatement in the
 research notes): we *do* have defined escalation exits — `factqa-adjudicate`,
-contested-repair verdict drops, rank round caps (4 rounds / `RANK_MAX_CALLS`),
+contested-repair verdict drops, rank round caps (12 rounds / `RANK_MAX_CALLS`),
 and the `--winner` assertion (honoured only for a gate-PASS candidate, refused
 when the sheet's AUTO-SELECT disagrees). What we lack is **recurrence
 detection**: our `polish` cycles (`POLISH_MAX_ROUNDS`), gate auto-repair and
@@ -212,15 +212,13 @@ Recorded with reasons, because each looks attractive in isolation:
 
 ## Suggested next step
 
-If acting on this document: implement **candidate 1 (deadlock detection)** first.
-It closes a real gap (confirmed against the code, not assumed), is roughly thirty
-lines of stdlib in the polish/gate/adjudicate loops, mocks cleanly in the existing
-suite, and cannot weaken anything — it only adds a stop. Candidate 2's
-language-agnostic half (paragraph parity + length-ratio band, advisory) is the
-natural second.
-
-Both would follow the standard loop: smallest coherent change → targeted tests →
-full suite → CHANGELOG entry under `## [Unreleased]` → commit locally.
+Candidates 1 (deadlock detection) and 2's language-agnostic half (coverage
+backstop, advisory) are **implemented** — see CHANGELOG under [Unreleased]
+(2026-12-15): recurring-objection stops in the polish refinement loop and the
+rank contested-repair path, plus `scores.py coverage-backstop`. The remaining
+candidates below were evaluated and left unadopted for now (each with reasons
+above); candidate 3 (edit-guards on repair spans) is the natural next if this
+list is revisited.
 
 ## Source links
 
