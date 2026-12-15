@@ -20,8 +20,9 @@ scored, then carries the scores.
   frozen Verne sources (md5 `485ca8ae26d978acdd6d19a75f3e56c7`); the frozen
   targets were not modified.
 - **Panel**: producer `opencode-go/deepseek-v4.1-flash` (DeepSeek V4.1 Flash
-  1017); judges GLM 5.3 Flash, Qwen3.8 Flash, Grok 4.7; critic Grok 4.7;
-  fact-QA Qwen3.8 Flash; shadow MiniMax M3.
+  1017); judges GLM 5.3 Flash, Qwen3.8 Flash, Gemini 4 Argon; critic Grok
+  4.7; fact-QA Qwen3.8 Flash; shadow MiniMax M3. Both runs used
+  `.env.opencode-go`; B alone adds `POLISH_MAX_ROUNDS=2`.
 - **Caveat, stated up front**: the pair ran `run` full-auto, so the judgment
   stops (contested polish, pending `tokens-allow.txt`) were machine-waived
   and the run published unattended. The evidence plan recommends gated
@@ -361,8 +362,104 @@ accepts; existing verdict files now parse without re-buying any call.
 
 ## Scores
 
-_(filled after both runs complete)_
+Scored post hoc on 2026-12-15 against the fixed spans and each variant's
+approved voice card. Scale: 0 = absent/wrong, 1 = partial, 2 = honoured.
+Dimension 5 is the blind preference.
+
+| # | Dimension | A | B | Notes |
+|---|---|---|---|---|
+| 1 | Voice / register | 2 | 2 | A honours all 12 voice-card rules; B honours all 8 of its own. |
+| 2 | Term consistency | 2 | 2 | A 44/44, B 50/50; every flagged divergence is a possessive or derived form, not a competing rendering. |
+| 3 | Idiomaticity | 2 | 1 | A: 18/18 idiom findings fixed and polish change-review PASS. B: 11/11 idiom findings fixed, but polish round 1 introduced new awkwardness and change-review FAIL. |
+| 4 | Fidelity | 2 | 1 | Fixed spans: A 10/10; B 9/10, with span 27 mistranslating *crotales* as "castanets" (and one minor addition, "upright", in span 3). |
+| 5 | Blind preference | Text 1 (preferred) | Text 2 | Text 1 = A (sha256 `5fff12f4…`); Text 2 = B (sha256 `ab940579…`), per the registered rule. Preferred: Text 1 (A). |
+
+### Dimension notes
+
+1. **Voice/register.** A: all 12 rules honoured — the command is identical at
+   all three occurrences, "The very same!", "Prodigal as plunderers!" and
+   italic *furia* are kept, British spelling and present-tense narrator asides
+   are consistent. B: all 8 rules honoured — the command variant matches the
+   source punctuation, the eyes/legs quip keeps "more money", "women spies",
+   eyes and legs, `on` is rendered impersonally, and chapter numeral V and
+   double quotation marks are kept. B merged two source paragraph breaks
+   (paras 15/16 and 20/21) and its target carries a stray Foreword block;
+   neither breaks a voice-card rule, but both are noted here.
+
+2. **Term consistency.** A's only advisory flag is `emir` / `emir's`
+   (possessive). B's four advisory flags are `Féofar-Khan` / `Féofar-Khan's`,
+   `Emir` / `Emir's`, `Khan` / `Khan's`, and `Quran` / `Quranic` (possessive
+   or derived adjective); all are adjudicated legitimate. B's `+1 suspect`
+   note (`Tartars` absent from every non-baseline candidate) is a term-list
+   advisory, not a rendering inconsistency. Both satisfy all required terms.
+
+3. **Idiomaticity.** A: the 18 idiom findings were all fixed before polish,
+   and polish's change review passed with no flags. B: all 11 idiom findings
+   were fixed, but polish round 1 introduced "showed themselves indolent
+   rather than impetuous" (a calque), "casting them as agents" and the
+   change-review FAIL on "castanets"; the round-2 rework failed regression
+   and the last clean `-P` was kept, which still carries the round-1 damage.
+
+4. **Fidelity (10 fixed spans).**
+
+   | source para | A | B | note |
+   |---:|---:|---:|---|
+   | 3 | 2 | 2 | B adds "upright" (minor) |
+   | 6 | 2 | 2 | both keep the smile and the move beside Féofar-Khan |
+   | 9 | 2 | 2 | exact |
+   | 12 | 2 | 2 | both keep the Persian dancers, banishment, costume and jewels |
+   | 15 | 2 | 2 | B merges the following command into the same paragraph; meaning intact |
+   | 18 | 2 | 2 | both keep the tripod, brazier, frankincense and benzoin |
+   | 21 | 2 | 2 | A uses *tsiganes*, B "Gypsies" per its binding |
+   | 24 | 2 | 2 | both keep Sangarre and the costume |
+   | 27 | 2 | 1 | A has *crotales* — finger-cymbals; B has "castanets", the wrong instrument |
+   | 30 | 2 | 2 | exact |
+
+   A's published target is body only, with the foreword in `09_final/foreword.md`.
+   B's `09_final/target.md` repeats the foreword inside the body before "V" —
+   an editorial addition outside the fixed spans, also noted in the decision.
+
+5. **Blind preference.** Files were labelled by the registered sha256 rule:
+   A digest `5fff12f496e8708b55754029a3453001a750dd8f2a0a1d80417a8083a1f7fecb`
+   (Text 1), B digest `ab94057915cda664e8e352c3270e8c5dc60dd3fa429a8344fb73a248b78e4768`
+   (Text 2); mapping recorded after the scores above. Text 1 (A) was preferred:
+   B has the better "strange blend" rendering of « harmonie étrange » and
+   stays idiomatic on the command/variants, but A is cleaner overall — correct
+   *crotales*, no change-review FAIL, no stray foreword, and tighter prose.
+   The A/B comparison is still confounded: each run regenerated its own
+   brief/binding (A pins *tsiganes* and *crotales*; B pins "Gypsies" and omits
+   *crotales*), so this preference is evidence about the two published texts,
+   not an isolated measurement of the polish-loop knob.
 
 ## Decision
 
-_(per the plan's pre-registered decision rules)_
+Per the pre-registered decision rules:
+
+- **The loop helps?** No. B scored lower on dimensions 3 and 4 (2→1), tied 1
+  and 2, and lost the blind preference. `POLISH_MAX_ROUNDS` default stays **1**.
+  In fact B's second round did not land: after round 1 introduced a
+  change-review FAIL, the rework's regression was unclean and polish kept the
+  last clean `-P`, so B's published text carries the round-1 damage. The
+  stop condition worked, but "last clean" was not change-review-clean; the
+  publish gate now refuses a change-review FAIL (`b73e9ee`).
+- **Gates pass but the fidelity spot-check finds real divergence?** Yes.
+  B's span 27 (*crotales* → "castanets") passed the fidelity gate, fact-QA,
+  and terms after polish; only the advisory change review caught it. This
+  justifies **quality-plan item 4 (adversarial fidelity pass)** — the gate is
+  only as good as its question set. Immediate mitigation already shipped:
+  publish now blocks change-review FAILs.
+- **Human rubric disagrees with judge majority on ≥ 2 spans?** No. Only span
+  27 diverged in the fixed spans, and the pairwise slate itself was rejected
+  as unreliable (order-consistency 44%, position-A 78%) and escalated to the
+  gate-health ranking; item 2(b) is not triggered by this run.
+- **Problems the gates missed:** dimension 4, span 27 (wrong instrument after
+  polish); dimension 3, polish-introduced stiffness/regression in B. Both are
+  recorded as the input to item 4, while the publish change-review gate closes
+  the specific escape path.
+- **Operational note:** A logged 499 calls, B 316 calls; B's post-instrumentation
+  total is 5,644,928 tokens, while A's earlier rows include `tokens=0` because
+  token accounting was fixed mid-run. The run also exposed and fixed resume
+  re-buys (produce/mutate, idiom audit, reader probe, critique/polish) and
+  pairwise over-buying (now an order-consistency probe short-circuits the
+  remaining pair calls). The controlled A/B protocol for a future loop test is
+  recorded in `docs/real-run-evidence-plan.md`.

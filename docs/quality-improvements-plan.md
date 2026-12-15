@@ -6,7 +6,11 @@ for translation quality, ordered by leverage × feasibility. Each item is
 independently shippable; the suggested sequencing is at the end.
 
 Status: items 1, 2(a) and 3 have since shipped (`f82af1b`, `f1bf0e7`,
-`8a4258a`); items 2(b), 4 and 5 remain, pending real-run evidence.
+`8a4258a`). The 2026-12-12 Verne pair (scored 2026-12-15 in
+`docs/eval-2026-12-12-verne-opencodego.md`) justified **item 4**
+(adversarial fidelity pass) with a real post-polish gate miss; item 2(b) was
+not triggered (only one fixed-span divergence; pairwise slate escalated on
+the reliability floor), and item 5 remains parked. `POLISH_MAX_ROUNDS` stays 1.
 
 ## Ground rules (apply to every item)
 
