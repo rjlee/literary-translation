@@ -4,6 +4,8 @@ Write 5-10 questions that a monolingual English reader of the translation should
 
 Prefer questions whose answer is a source fact a faithful but unaware translation could drop: the sex or identity of a character the text characterises, a relationship the plot turns on, the function of a period object, the real sense of a term, an implication the narration expects the reader to draw. Do not ask about wording or style, and do not ask anything that needs {{SOURCE_LANG}}.
 
+Every MUST SAY fact must be stated or directly implied by THIS source passage alone. Do not use prior knowledge of the work, its characters, or its plot; do not ask what happens before or after the passage or require an outcome the passage does not supply. If the passage gives only a hint, phrase the MUST SAY as the implication the passage's own words support, not as an unstated event.
+
 For each question, give the answer the English MUST convey (the source fact, in one clause) and 2-5 distinctive KEY words or short stems from that fact that a correct English answer would plausibly contain, so a scorer can tell whether the reader got it.
 
 Output only these lines, numbered consecutively from 1, one per question, in exactly this format:

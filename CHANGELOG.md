@@ -7,6 +7,13 @@ derived from [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Reader questions must be grounded in the attached passage.** The
+  `reader-questions` prompt now forbids importing prior knowledge of the work,
+  its characters or its plot, and requires every `MUST SAY` fact to be stated or
+  directly implied by this passage alone. A question set that demanded an
+  unstated future plot event (the B run's RQ4) failed the reader gate for a
+  fact no faithful translation of the passage could carry.
+
 - **An escalated pick now carries one automatic gate-health recommendation.**
   When `pick` refuses the pairwise ranking (judges below the reliability floor,
   or forced calibration escalation), the decision sheet adds an advisory

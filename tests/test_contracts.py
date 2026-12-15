@@ -361,6 +361,9 @@ class TestReaderProbeContracts(unittest.TestCase):
         self.assertIn("RQ1|Q:", text)
         self.assertIn("MUST SAY:", text)
         self.assertIn("KEY:", text)
+        # questions must not require plot facts imported from outside the passage
+        self.assertIn("THIS source passage alone", text)
+        self.assertIn("Do not use prior knowledge of the work", text)
 
     def test_reader_probe_prompt_is_monolingual_and_can_say_not_told(self):
         text = read_prompt("reader-probe.md")
