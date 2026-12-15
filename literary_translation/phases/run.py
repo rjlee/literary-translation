@@ -202,6 +202,103 @@ def _produce_current(ctx):
         return False
 
 
+def _critique_current(ctx, winner):
+    """True when the approved critique list and its stamp are current.
+
+    Re-running critique on a resume reuses cached critic runs (no model call)
+    but still re-merges the carried list over the same runs, which can change
+    critique.md's bytes and stale an otherwise-current polish stamp. When the
+    approved list's stamp already matches these inputs, leave it untouched.
+    """
+    try:
+        from .. import checks
+        t = ctx.t
+        cand = t / "05_pass2" / f"{winner}.md"
+        critique_md = t / "07_fixes" / "critique.md"
+        critique_sha = t / "07_fixes" / "critique.sha"
+        stamp = t / ".deps" / "critique.json"
+        if not (cand.is_file() and critique_md.is_file() and critique_sha.is_file()
+                and stamp.is_file()):
+            return False
+        if not approvals.is_approved(ctx, "07_fixes/critique.md"):
+            return False
+        if critique_sha.read_text(encoding="utf-8").strip() != approvals.sha256_of(cand):
+            return False
+        src = ctx.src_file()
+        if src is None:
+            return False
+        brief = t / "02_brief" / "brief.md"
+        glos = t / "03_glossary" / "binding.md"
+        qfile = t / "06_qa" / "questions-quality.md"
+        inputs = [src, cand, brief, glos]
+        ucp = t / "02_brief" / "ucp-list.md"
+        if ucp.is_file():
+            inputs.append(ucp)
+        if qfile.is_file():
+            inputs.append(qfile)
+        rr = t / "07_fixes" / "reader-report.md"
+        if rr.is_file():
+            inputs.append(rr)
+        inputs.append(ctx.root / "prompts" / "critique.md")
+        cdir = t / "07_fixes" / "_critique"
+        expected = [cdir / f"run-{i}.md" for i in range(1, ctx.roster.critique_runs + 1)]
+        if ctx.roster.critic2:
+            expected.append(cdir / "run-extra.md")
+        if not expected or not all(p.is_file() for p in expected):
+            return False
+        paths = [str(x) for x in inputs] + [str(p) for p in expected]
+        pd = deps.dep_check_paths(ctx, "critique", *paths)
+        rc = checks.run_scores("dep-check", [str(stamp)] + pd + ["--exact"])
+        return rc == 0 and deps._roster_ok(stamp, ctx, "critique")
+    except Exception:
+        return False
+
+
+def _polish_current(ctx, winner):
+    """True when the winner's -P is present and its polish stamp is current.
+
+    On a resume after publish refused downstream (reader probe, shadow), the
+    polish phase would otherwise re-run fix-polish, the regression and the
+    re-critique from scratch - paid work whose evidence is already stamped for
+    these exact inputs. The stamp is the same exact dependency check publish
+    uses; a stale stamp or missing -P still re-enters polish.
+    """
+    try:
+        from .. import checks, helpers
+        t = ctx.t
+        p = f"{winner}-P"
+        p_file = t / "05_pass2" / f"{p}.md"
+        cand = t / "05_pass2" / f"{winner}.md"
+        stamp = t / ".deps" / "polish.json"
+        report = t / "09_final" / "polish-report.md"
+        if not p_file.is_file() or not cand.is_file() or not stamp.is_file() or not report.is_file():
+            return False
+        src = ctx.src_file()
+        if src is None:
+            return False
+        brief = t / "02_brief" / "brief.md"
+        glos = t / "03_glossary" / "binding.md"
+        pdst = helpers.polish_dep_paths(ctx, p, str(cand), str(src), str(brief), str(glos))
+        pd = deps.dep_check_paths(ctx, "polish", *pdst)
+        rc = checks.run_scores("dep-check", [str(stamp)] + pd + ["--exact"])
+        return rc == 0 and deps._roster_ok(stamp, ctx, "polish")
+    except Exception:
+        return False
+
+
+def _polish_report_contested(ctx, winner):
+    """True when the current polish report's final regression is CONTESTED."""
+    try:
+        text = (ctx.t / "09_final" / "polish-report.md").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+    last = ""
+    for line in text.splitlines():
+        if line.startswith("VERIFY "):
+            last = line.strip()
+    return last == "VERIFY CONTESTED"
+
+
 def _auto_approve(ctx, rel, note="auto (e2e)"):
     p = ctx.t / rel
     if p.is_file() and not approvals.is_approved(ctx, rel):
@@ -338,26 +435,41 @@ def run(ctx, args):
         stop(f"idiom-audit failed for {winner}", rc)
 
     # -- critique --------------------------------------------------------------
-    rc = run_nested(ctx, "critique", [winner])
-    if rc != 0:
-        stop(f"critique failed for {winner}", rc)
+    if _critique_current(ctx, winner):
+        print(f"run: skipping critique - 07_fixes/critique.md is approved and current")
+    else:
+        rc = run_nested(ctx, "critique", [winner])
+        if rc != 0:
+            stop(f"critique failed for {winner}", rc)
     _auto_approve(ctx, "07_fixes/critique.md")
 
     # -- polish -----------------------------------------------------------------
-    rc = run_nested(ctx, "polish", [winner])
     rel = f"05_pass2/{winner}-P.md"
-    if rc == 0:
-        _auto_approve(ctx, rel)
-    elif rc == 3 and not gated:
-        # Full-auto waives the contested-polish stop: the staged -P is approved
-        # with a distinct note and the run continues. publish's own gates still
-        # run, so an objectively bad -P is still refused downstream.
-        _auto_approve(ctx, rel, note="auto (e2e, contested)")
-        waivers.append(f"contested polish for {winner}")
-    elif rc == 3:
-        stop(f"polish is contested for {winner} - review 05_pass2/{winner}-P.md and approve it, or run fix-gate; then publish", 3)
+    if _polish_current(ctx, winner):
+        print(f"run: skipping polish - {rel} is current and verified (polish stamp matches)")
+        if _polish_report_contested(ctx, winner):
+            if not gated:
+                _auto_approve(ctx, rel, note="auto (e2e, contested)")
+                waivers.append(f"contested polish for {winner}")
+            elif not approvals.is_approved(ctx, rel):
+                stop(f"polish is contested for {winner} - review 05_pass2/{winner}-P.md and approve it, or run fix-gate; then publish", 3)
+        else:
+            _auto_approve(ctx, rel)
+        rc = 0
     else:
-        stop(f"polish failed for {winner} (rc={rc})", rc)
+        rc = run_nested(ctx, "polish", [winner])
+        if rc == 0:
+            _auto_approve(ctx, rel)
+        elif rc == 3 and not gated:
+            # Full-auto waives the contested-polish stop: the staged -P is approved
+            # with a distinct note and the run continues. publish's own gates still
+            # run, so an objectively bad -P is still refused downstream.
+            _auto_approve(ctx, rel, note="auto (e2e, contested)")
+            waivers.append(f"contested polish for {winner}")
+        elif rc == 3:
+            stop(f"polish is contested for {winner} - review 05_pass2/{winner}-P.md and approve it, or run fix-gate; then publish", 3)
+        else:
+            stop(f"polish failed for {winner} (rc={rc})", rc)
 
     # -- foreword (only a brief with a context note requires it) -----------------
     brief = t / "02_brief" / "brief.md"

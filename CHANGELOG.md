@@ -7,6 +7,15 @@ derived from [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **A resumed `run` skips polish when the winner's polish stamp is current.**
+  After a post-polish stop (a reader-probe or shadow refusal at publish), `run`
+  re-entered `polish` and re-bought fix-polish, the full regression and the
+  re-critique for a `-P` whose evidence was already stamped and verified. The
+  resume now reuses the current `-P` (same exact stamp check publish performs)
+  and only re-enters polish when the stamp is stale or missing. A resumed run
+  also leaves an approved, current critique list untouched instead of
+  re-merging the carried list over the same cached critic runs.
+
 - **Reader questions must be grounded in the attached passage.** The
   `reader-questions` prompt now forbids importing prior knowledge of the work,
   its characters or its plot, and requires every `MUST SAY` fact to be stated or
