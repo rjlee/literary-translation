@@ -319,6 +319,8 @@ PHASES = (
     Phase("read", "after", "<path> [--gate]",
           help_text="reader test: source+brief -> questions; a non-producing model answers them",
           budget=_budget_read),
+    Phase("cost-report", "after", "",
+          help_text="write 09_final/cost-report.md/.json from RUNLOG (no model calls)"),
     # -- finalise ------------------------------------------------------------
     Phase("idiom-audit", "finalise", "<alias>",
           help_text="calibrated two-judge whole-text audit for stiff English and calques; "

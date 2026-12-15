@@ -170,10 +170,14 @@ def pick(ctx, args):
                 print(f"  re-run: literary-translation {ctx.textslug} gate", file=sys.stderr)
                 raise SystemExit(1)
     pairs_dir = t / "05_pass2" / "_jury" / "pairs"
+    pair_marker = pairs_dir / "_panel-unreliable.json"
     if _glob_files(pairs_dir / "*.md"):
         _require_shared_stamp(ctx, t, "pairs", "pairwise verdicts", "pairs")
+        pair_evidence = list(_glob_files(pairs_dir / "*.md"))
+        if pair_marker.is_file():
+            pair_evidence.append(str(pair_marker))
         if deps.evidence_current(ctx, "pairs", "pairwise verdict", brief, qfile, src,
-                                *candidates, *_glob_files(pairs_dir / "*.md")) != 0:
+                                *candidates, *pair_evidence) != 0:
             raise SystemExit(1)
     for a in aliases:
         skip_baseline = os.environ.get("SKIP_BASELINES") == "1" and a.endswith("-Z")
@@ -233,6 +237,7 @@ def pick(ctx, args):
         "--mapping", str(map_path),
         "--gate", str(gate_dir),
         "--pairs", str(pairs_dir),
+        *(["--panel-unreliable"] if pair_marker.is_file() else []),
         "--judges", " ".join(ctx.roster.judges),
         "--factqa", str(t / "06_qa" / "factqa"),
         "--require-factqa",
@@ -546,6 +551,7 @@ def rank(ctx, args):
                         f.unlink()
                     except Exception:
                         pass
+                (pairs_dir / "_panel-unreliable.json").unlink(missing_ok=True)
                 (t / ".deps" / "pairs.json").unlink(missing_ok=True)
             print(f"== rank: pick (round {rnd}) ==")
             buf = io.StringIO()

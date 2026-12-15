@@ -197,7 +197,8 @@ def idiom_audit(ctx, args):
                 # survives and a judge cannot pass on a discarded attempt's text.
                 rc = 0
                 for _attempt in (1, 2):
-                    call.run(ctx, j, prompt, str(out), str(fsrc), str(ftgt))
+                    call.run(ctx, j, prompt, str(out), str(fsrc), str(ftgt),
+                             purpose="retry" if _attempt > 1 else None)
                     rc = checks.run_scores("idiom-calib", [str(out), str(fkey), str(ftgt),
                                                            "--label", f"{fixture} {j}"])
                     if rc == 0:
@@ -873,7 +874,7 @@ def _polish_refine_loop(ctx, alias, p, src, qfile, brief, glos, cand, model,
         out_round = t / "07_fixes" / f"{alias}.polished-round{entry['round']}.md"
         try:
             call.run(ctx, model, "fix-polish", str(out_round), str(src), str(p_file),
-                     str(recrit_new), str(brief), str(glos), str(qfile))
+                     str(recrit_new), str(brief), str(glos), str(qfile), purpose="rework")
         except SystemExit:
             stop = "fixer output malformed - kept last clean -P"
             break
@@ -1004,7 +1005,7 @@ def polish(ctx, args):
         rr = t / "07_fixes" / "reader-report.md"
         call.run(ctx, model, "fix-polish", str(out), str(src), str(cand),
               str(t / "07_fixes" / "critique.md"), str(brief), str(glos), str(qfile),
-              *([str(rr)] if rr.is_file() else []))
+              *([str(rr)] if rr.is_file() else []), purpose="polish")
     # Strict split: one FIXLOG entry per listed P-number, no FIXLOG/P-line leak.
     # Staged through helpers.stage_text so the meta-note pre-strip applies here
     # too — the raw fixer output is otherwise handed to the check-fixlog splitter
@@ -1163,6 +1164,22 @@ def publish(ctx, args):
         if not roster_ok:
             _stderr("  roster does not match the live roster")
         raise SystemExit(2)
+    # A change-review FAIL means the polish fixer introduced a flagged
+    # addition/overcorrection/loss. It is a regression gate, not a note: the
+    # Verne B run published crotales->castanets this way because the review was
+    # advisory only. Refuse until the -P is fixed (polish --recheck re-runs the
+    # review and re-binds the stamp).
+    review_flags = t / "07_fixes" / "_hot" / f"{p}.review-flags.md"
+    if review_flags.is_file():
+        try:
+            first = review_flags.read_text(encoding="utf-8", errors="replace").splitlines()[0]
+        except Exception:
+            first = ""
+        if "(FAIL)" in first:
+            _stderr("publish refused: the polish change review FAILED (see "
+                    + str(review_flags.relative_to(t)) + "); fix the flagged spans in "
+                    + rel + " and re-run polish --recheck")
+            raise SystemExit(2)
     # The idiom audit is hard-blocking: a text whose stiff English or calques
     # nothing measured is not publishable. Publish refuses when the audit is
     # missing, stale, uncalibrated, OPEN, or a FIXED span survived.
@@ -1494,5 +1511,10 @@ def publish(ctx, args):
         audit_lines.append("- translator's foreword published with the target (09_final/foreword.md)")
     with open(final_dir / "audit.md", "a", encoding="utf-8") as fh:
         fh.write("\n".join(audit_lines) + "\n")
+    from .. import runlog
+    try:
+        runlog.write_report(ctx)
+    except Exception as e:
+        print(f"publish: could not write cost report ({e})", file=sys.stderr)
     print(f"published polished {alias} -> {tgt}")
     return 0

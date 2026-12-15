@@ -178,7 +178,7 @@ texts/<slug>/
   APPROVALS.tsv               content-addressed human sign-offs (last row wins)
 ```
 
-`RUNLOG.tsv` lives at the repo root (not per text) and appends one row per model call.
+`RUNLOG.tsv` lives at the repo root (not per text) and appends one row per model call. The first six columns are the legacy contract (timestamp, model, prompt, outfile, tokens, cost); newer rows append typed columns: `run=<invocation-id> phase=<canonical-phase> purpose=<call|retry|repair|polish|rework> in= out= reasoning= cache_read= cache_write= status=ok|failed err=`. `cost-report` writes `09_final/cost-report.md` and `.json` (phase totals, token breakdown, per-invocation totals and repeated-output paths); publish refreshes it automatically after a successful publish.
 
 The suffixed files in `05_pass2/` carry the pipeline's history in their names:
 
@@ -412,10 +412,11 @@ means a judge could not emit a complete verdict set and is not counted. Two of t
 judges abstaining returns CONTESTED, never PASS. The calib verdict is what `rank`
 checks before it will trust the gate.
 
-**`polish-calib`** — diagnostic only: does the advisory change review catch planted
+**`polish-calib`** — diagnostic only: does the change review catch planted
 faults? It is never a gate; its verdicts are not reproducible enough to gate on.
-(The change review is the advisory pass in polish that lists added/overcorrected
-wording — diagnostic, not a gate.)
+(The change review lists added/overcorrected/lost wording in the polish diff.
+A FAIL is blocking: publish refuses a -P whose change-review flags say FAIL until
+the spans are fixed and `polish --recheck` passes; PASS/CONTESTED remain notes.)
 
 ### 4.6 Rank and pick
 
@@ -472,7 +473,7 @@ Stepwise phases exist for individual control: `gate`, `pick`, `fix-gate`, `pairs
 per-candidate record; verdicts are judged fresh per candidate and re-checked at pick
 time. Freshness is per candidate, not wholesale.
 
-**`pairs`** — pairwise verdicts: for two candidates, which one is better, per judge. These are the evidence `pick` uses to rank the strong candidates above the rest.
+**`pairs`** — pairwise verdicts: for two candidates, which one is better, per judge. These are the evidence `pick` uses to rank the strong candidates above the rest. With three or more candidates it first buys one probe pair in both display orders; if order-consistency on that probe is below the 50% floor, it stops buying more pairs and records `_panel-unreliable.json` so `pick` escalates from the gate-health ranking instead of spending the full slate on position noise.
 
 **`fix-gate`** — re-gate a flagged candidate: stages the repair as `-F` and records the repair's provenance. A contested repair drops the old verdicts (gate, align, fact-QA) so the next gate judges the new prose.
 
@@ -512,7 +513,7 @@ regression (gate + coverage + terms + fact-QA), then, on a FAIL, one auto-repair
 approval), 2 failed (publish refuses).
 - `--reuse` re-stages the existing fixer output (regression only, no new prose).
 - `--recheck` verifies the -P exactly as it exists on disk — no fixer call, no re-staging, so a hand-edited -P is verified in place and its stamp re-bound.
-- The regression prints (and records) the verdict; the advisory change review lists added/overcorrected wording but never changes the exit code.
+- The regression prints (and records) the verdict; the change review lists added/overcorrected/lost wording. A FAIL blocks publish (the -P must be fixed and `polish --recheck` run); `polish` itself still reports the finding without changing its exit code.
 - The refinement loop (`POLISH_MAX_ROUNDS`, default 1 = the single cycle above) re-critiques the -P and, while new findings remain and the `POLISH_MAX_CALLS` budget holds, reworks it (regression re-checked each round); an approved -P is never reworked. Per-round history (findings + diff) lands in the report's cycles section.
 
 **`foreword`** — drafts `09_final/foreword.md`, the translator's note, published with the target. The check requires every quote in the foreword to be present in the published text.
@@ -560,7 +561,7 @@ Four mechanisms, none of them optional, keep a run honest:
 1. **Approvals** — `APPROVALS.tsv`, one row per approval, last row wins. Each row binds a file path to the sha of its bytes. Editing an approved file lapses the approval; `require_approved` refuses with the exact shell message.
 2. **Dependency stamps** — `.deps/*.json` record what a phase consumed (inputs) and a hash of the artefact it produced. A stale stamp — an input changed since the phase ran — refuses the phase that reads it (or re-runs the phase that wrote it). The `dep-check` check is what `check`, `gate`, `pick` and `publish` all run. In plain terms: stamps say "this verdict was computed from these exact inputs", so a stale verdict can never masquerade as fresh.
 3. **Deterministic checks** — `scores.py` is the in-process deterministic check suite, wired through `checks.py`. The important ones: `check-brief` (with `--idiom-inventory`), `check-audience`, `check-questions`, `check-foreword`, `shadow-diff`, `rulings-check`, `inventions-check`, `policy-check`, `gate-status`, `calib-gate-failed`, `ruling-quoted`, `voice-consistency`, `tokens-diff`, `reader-gaps`, `idiom-calib`, `idiom-merge`, `idiom-link`, `idiom-gate`, `verify`, `pick`, `flags`, `typeset` — all exit codes and outputs byte-pinned by `tests/test_scores.py`.
-4. **The run log** — `RUNLOG.tsv` (repo root) appends one row per model call: timestamp, model, prompt, output file, tokens, cost. It is the audit trail for the whole run.
+4. **The run log** — `RUNLOG.tsv` (repo root) appends one row per model call: timestamp, model, prompt, output file, tokens, cost plus invocation id, canonical phase, purpose, input/output/reasoning/cache token parts and ok/failed status. `09_final/cost-report.md` (and `.json`) summarises spend by phase and invocation and flags repeated output paths. It is the cost and audit trail for the whole run.
 
 `check` is the compiled-in-one-command summary of all of this readiness evidence — the runbook's three shell one-liners — and is the required verification before `rank`.
 

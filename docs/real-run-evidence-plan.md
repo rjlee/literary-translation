@@ -97,6 +97,20 @@ per round) as the signal. That measures the loop's bookkeeping, not prose
 quality — weaker, and dimension 5 becomes unavailable. Prefer the two-run
 design.
 
+**Amendment 2026-12-15 — controlled variant protocol.** The first Verne A/B
+pair (2026-12-12/15) regenerated prep, brief and binding for variant B, so the
+two runs were not a controlled comparison of `POLISH_MAX_ROUNDS` alone. A
+usable B-loop measurement must hold everything except the knob fixed:
+
+- one approved brief, glossary/binding, question set and source (no re-prep);
+- one candidate generation (one producer pass1/pass2) and one gate/rank outcome;
+- branch from the same unpolished winner (or the same `-P` baseline, using
+  `polish --recheck`/`seed` as appropriate), with only `POLISH_MAX_ROUNDS`
+  differing;
+- record each invocation's `run=<id>` from `RUNLOG.tsv` and the resulting
+  `09_final/cost-report.json`, so the loop's incremental calls/tokens and the
+  surviving text are attributable to the loop.
+
 Cost and time, from runbook §8: on the opencode-go block the marginal cost is
 zero; time is the constraint. A 206-word canary alone took 70 minutes; a
 1,000-word text 2–3 hours. Two ~400–550-word runs are plausibly a full day of

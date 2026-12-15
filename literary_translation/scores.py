@@ -6502,6 +6502,10 @@ def cmd_pick(argv):
     ap.add_argument("--min-prob", type=float, default=0.75)
     ap.add_argument("--force-escalate", action="store_true",
                     help="force ESCALATE (used when the calibration gate is not trusted)")
+    ap.add_argument("--panel-unreliable", action="store_true",
+                    help="the pairs phase stopped after its reliability probe failed; "
+                         "aggregate the partial pairs for statistics and escalate on the "
+                         "order-consistency floor instead of demanding missing pairs")
     ap.add_argument("--judges", default="",
                     help="space/comma separated judge aliases expected in every pairwise file")
     ap.add_argument("--require-factqa", action="store_true",
@@ -6595,7 +6599,13 @@ def cmd_pick(argv):
     pairs = [p for p in pair_files(a.pairs) if p[0] in clean and p[1] in clean]
     judge_list = a.judges.replace(",", " ").split() if a.judges else []
     judges = sorted(set(judge_list)) if judge_list else sorted({j for _, _, j, _ in pairs})
-    if judges:
+    if a.panel_unreliable and pairs:
+        # The pairs phase bought one probe pair in both orders and stopped
+        # because its order-consistency was below the floor. Aggregate what was
+        # bought: decide() returns ESCALATE on the same floor, and the sheet's
+        # gate-health ranking supplies the advisory/auto choice.
+        need = []
+    elif judges:
         # The full planned set: every unordered pair in both display orders, for
         # every judge. A single surviving order is not a covered pair; ranking on
         # it would auto-select from one judgment.

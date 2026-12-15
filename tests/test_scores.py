@@ -2305,7 +2305,8 @@ class TestPickSubprocess(unittest.TestCase):
             self.pair(w, l, j, "A"); self.pair(l, w, j, "B")
 
     def pick(self, *aliases, terms=None, binding=None, force=False, judges=None,
-             require_factqa=False, align=None, out_summary=None, mode=None):
+             require_factqa=False, align=None, out_summary=None, mode=None,
+             panel_unreliable=False):
         args = ["pick", "--gate", self.gate, "--pairs", self.pairs, "--factqa", self.fq,
                 "--cand", self.cand, "--questions", self.q, "--out-sheet", self.sheet,
                 "--out-shortlist-dir", self.bws]
@@ -2325,6 +2326,8 @@ class TestPickSubprocess(unittest.TestCase):
             args.append("--require-factqa")
         if align:
             args += ["--align", align]
+        if panel_unreliable:
+            args.append("--panel-unreliable")
         r = run_scores(*args, *aliases)
         sheet = open(self.sheet, encoding="utf-8").read() if os.path.exists(self.sheet) else ""
         return r, sheet
@@ -2345,6 +2348,19 @@ class TestPickSubprocess(unittest.TestCase):
         self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
         self.assertIn("need pairs: a b", r.stdout)
         self.assertIn("Pairwise judgments missing", sheet)
+
+    def test_panel_unreliable_uses_partial_pairs_and_escalates_on_floor(self):
+        for a in ("a", "b"):
+            self.cand_file(a); self.gate_yes(a)
+        # one probe pair both orders; the judge picks position A both times,
+        # so the two orders disagree and the order-consistency floor escalates
+        for j in ("mm", "mimo"):
+            self.pair("a", "b", j, "A"); self.pair("b", "a", j, "A")
+        r, sheet = self.pick("a", "b", judges=["mm", "mimo"], panel_unreliable=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("ESCALATE", sheet)
+        self.assertIn("judges not reliable", sheet)
+        self.assertIn("Escalation ranking", sheet)
 
     def test_missing_judge_is_not_a_covered_pair(self):
         for a in ("a", "b"):

@@ -423,6 +423,73 @@ class TestCallsForText(unittest.TestCase):
             (2, 0.75))
 
 
+class TestRunlogInstrumentation(unittest.TestCase):
+    """Extended RUNLOG columns, per-invocation ids and the cost summary."""
+
+    def test_token_parts_are_recorded_separately_and_absent_channels_blank(self):
+        events = [
+            {"type": "step_finish", "part": {
+                "tokens": {"input": 100, "output": 20, "reasoning": 7,
+                           "cache": {"read": 30, "write": 4}}, "cost": 0.02}},
+        ]
+        parts = call._jq_token_parts(events)
+        self.assertEqual(parts, {"input": "100", "output": "20", "reasoning": "7",
+                                 "cache_read": "30", "cache_write": "4"})
+        self.assertEqual(call._jq_token_parts([]),
+                         {"input": "", "output": "", "reasoning": "",
+                          "cache_read": "", "cache_write": ""})
+
+    def test_append_row_adds_details_without_changing_base_columns(self):
+        import contextlib
+        import io
+        import tempfile
+        from types import SimpleNamespace
+        from literary_translation import runlog
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "texts" / "book").mkdir(parents=True)
+            ctx = SimpleNamespace(root=root, textslug="book", t=root / "texts" / "book",
+                                  roster=SimpleNamespace(single_mode=False))
+            runlog.append_row(ctx, "example/j", "prompts/idiom-audit.md",
+                              "texts/book/x.md", "42", "0.1",
+                              details={"run": "r1", "purpose": "retry",
+                                       "status": "ok", "input": "30", "output": "12"})
+            line = (root / "RUNLOG.tsv").read_text(encoding="utf-8").splitlines()[0]
+            cols = line.split("\t")
+            self.assertEqual(cols[1:4], ["example/j", "prompts/idiom-audit.md", "texts/book/x.md"])
+            self.assertEqual(cols[4:6], ["tokens=42", "cost=0.1"])
+            self.assertIn("phase=idiom-audit", cols)
+            self.assertIn("run=r1", cols)
+            self.assertIn("purpose=retry", cols)
+            self.assertIn("in=30", cols)
+            self.assertIn("out=12", cols)
+            rows = runlog.rows_for_text(root, "book")
+            s = runlog.summarize(rows)
+            self.assertEqual(s["calls"], 1)
+            self.assertEqual(s["tokens"], 42)
+            self.assertIn("idiom-audit", s["by_phase"])
+            md = runlog.render_report(s)
+            self.assertIn("## By invocation", md)
+            self.assertIn("| idiom-audit | 1 | 42 |", md)
+
+    def test_repeated_output_is_reported_as_rebuy_signal(self):
+        from literary_translation import runlog
+        rows = [
+            {"phase": "fix-polish", "out_resolved": "/x/p.md", "tokens": 10,
+             "cost": 0.0, "input": 0, "output": 0, "reasoning": 0,
+             "cache_read": 0, "cache_write": 0, "status": "ok", "run": "r1",
+             "time": "2026-01-01T00:00:00Z"},
+            {"phase": "fix-polish", "out_resolved": "/x/p.md", "tokens": 15,
+             "cost": 0.0, "input": 0, "output": 0, "reasoning": 0,
+             "cache_read": 0, "cache_write": 0, "status": "ok", "run": "r2",
+             "time": "2026-01-01T00:01:00Z"},
+        ]
+        s = runlog.summarize(rows)
+        self.assertEqual(len(s["repeated"]), 1)
+        self.assertEqual(s["repeated"][0]["call"], 2)
+        self.assertIn("Repeated outputs", runlog.render_report(s))
+
+
 class TestRetryPolicy(unittest.TestCase):
     """review 2026-12-08 finding 6: a launch failure (rc=127) is an environment
     fault, not a transient one — retrying buys the same broken launch twice, and

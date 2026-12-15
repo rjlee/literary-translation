@@ -74,7 +74,8 @@ def judge_call(ctx, judge, prompt, outfile, *attachments, reasoning_effort=None)
     m = ctx.roster.engine_model(judge)
     for try_ in (1, 2):
         try:
-            call.run(ctx, m, prompt, outfile, *attachments, reasoning_effort=reasoning_effort)
+            call.run(ctx, m, prompt, outfile, *attachments, reasoning_effort=reasoning_effort,
+                     purpose="retry" if try_ > 1 else None)
             return 0
         except SystemExit as e:
             rc = e.code if isinstance(e.code, int) and e.code > 0 else 1
@@ -150,7 +151,8 @@ def model_call(ctx, model, prompt, outfile, *attachments, reasoning_effort=None)
     import os
     for try_ in (1, 2, 3):
         try:
-            call.run(ctx, model, prompt, outfile, *attachments, reasoning_effort=reasoning_effort)
+            call.run(ctx, model, prompt, outfile, *attachments, reasoning_effort=reasoning_effort,
+                     purpose="retry" if try_ > 1 else None)
             return 0
         except SystemExit as e:
             rc = e.code if isinstance(e.code, int) and e.code > 0 else 1

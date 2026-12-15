@@ -441,3 +441,18 @@ def factqa(ctx, args):
 
     print(f"fact-QA answers in {t}/06_qa/ - diff answers-source vs answers-backtranslated")
     return 0
+
+
+@register("cost-report")
+def cost_report(ctx, args):
+    """Write 09_final/cost-report.md + .json from RUNLOG for this text.
+
+    Reads only recorded call rows; makes no model calls. The JSON is the
+    machine-readable companion (per-phase and per-invocation totals, token
+    breakdown, repeated output paths).
+    """
+    from .. import runlog
+    summary, md, js = runlog.write_report(ctx)
+    print(f"cost report: {md} ({summary['calls']} calls, {summary['tokens']} tokens)")
+    print(f"cost report json: {js}")
+    return 0

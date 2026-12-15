@@ -7,6 +7,27 @@ derived from [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **RUNLOG now records invocation, purpose and token parts; cost report added.**
+  New rows keep the first six columns and append `run=<invocation-id>`,
+  canonical `phase=`, `purpose=` (`call|retry|repair|polish|rework`), separate
+  `in= out= reasoning= cache_read= cache_write=`, and `status=ok|failed` (failed
+  calls are logged too instead of vanishing). `literary-translation <slug>
+  cost-report` writes `09_final/cost-report.md` and `.json` with per-phase and
+  per-invocation totals plus repeated-output paths; publish refreshes it.
+
+- **Publish refuses a polish change-review FAIL.** The change review caught the
+  Verne B run's `crotales -> castanets` regression, but as an advisory note it
+  did not stop publication. `publish` now refuses when the hot review-flags file
+  says `(FAIL)`; fix the flagged spans and run `polish --recheck`.
+
+- **Pairwise buying stops after a failed reliability probe.** With three or
+  more gate-PASS candidates, `pairs` buys one probe pair in both display orders
+  first; if order-consistency is below 50%, it records
+  `_panel-unreliable.json` and skips the remaining pairs. `pick` aggregates the
+  probe evidence and escalates on the same floor, leaving the gate-health
+  ranking to recommend the candidate instead of spending the full slate on
+  position noise.
+
 - **A resumed `run` skips polish when the winner's polish stamp is current.**
   After a post-polish stop (a reader-probe or shadow refusal at publish), `run`
   re-entered `polish` and re-bought fix-polish, the full regression and the

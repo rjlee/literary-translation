@@ -16,7 +16,7 @@ import shutil
 import sys
 from pathlib import Path
 
-from .. import approvals, checks, deps, helpers, call
+from .. import approvals, checks, deps, helpers, call, scores
 from ._registry import register
 
 
@@ -976,7 +976,7 @@ def gate(ctx, args):
             out = t / "07_fixes" / f"{a}.fixed.md"
             try:
                 call.run(ctx, model, "fix-gate", str(out), str(src), str(f), str(flags),
-                       str(brief), str(glos), str(terms))
+                       str(brief), str(glos), str(terms), purpose="repair")
             except SystemExit as e:
                 # Preserve the exact exit code (timeouts propagate as 124/137) but
                 # make the failure legible: the previous behaviour exited silently
@@ -1116,9 +1116,15 @@ def pairs(ctx, args):
         str(brief), str(qfile), str(src),
         *_fd_paths(t, "05_pass2/*-[ABFZ].md"))
     (pd / "_in").mkdir(parents=True, exist_ok=True)
+    marker = pd / "_panel-unreliable.json"
     als = args
+    probed = False
     for i in range(len(als)):
+        if marker.is_file():
+            break
         for j in range(i + 1, len(als)):
+            if marker.is_file():
+                break
             for order in ("ab", "ba"):
                 if order == "ab":
                     x, y = als[i], als[j]
@@ -1153,12 +1159,35 @@ def pairs(ctx, args):
                     helpers.judge_verdict(ctx, judge, "judge-pair", str(out), helpers.RX_PAIR, 1,
                                           str(brief), helpers.qq_only_questions(qfile), str(in_file),
                                           reasoning_effort=False)
+            if not probed and len(als) > 2:
+                # Buy one unordered pair in both display orders first. If the
+                # panel's order-consistency on that probe is already below the
+                # decision floor (0.5), more pairs are position noise: stop
+                # buying and let pick escalate from the gate-health ranking.
+                # With only two candidates the probe is the whole slate; no
+                # calls can be skipped, so no marker is needed.
+                probed = True
+                pfiles = scores.pair_files(str(pd))
+                stats = scores.agreement_stats(pfiles)
+                oc = stats.get("order_consistency")
+                if oc is not None and oc < 0.5:
+                    marker.write_text(json.dumps({
+                        "reason": "panel order-consistency below floor on probe",
+                        "order_consistency": oc,
+                        "position_a_rate": stats.get("position_a_rate"),
+                        "judge_agreement": stats.get("judge_agreement"),
+                        "probe_pair": [als[i], als[j]],
+                    }, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+                    print(f"pairs: panel order-consistency {oc:.0%} below the 50% floor on "
+                          f"{als[i]} vs {als[j]} - skipping remaining pairwise calls")
+                    break
     print(f"pairwise verdicts in {pd}/")
     deps.dep_record_required(
         ctx, "pairs",
         str(brief), str(qfile), str(src),
         *_fd_paths(t, "05_pass2/*-[ABFZ].md"),
-        *_glob_paths(str(pd / "*.md")))
+        *_glob_paths(str(pd / "*.md")),
+        *([str(marker)] if marker.is_file() else []))
     return 0
 
 
@@ -1239,7 +1268,7 @@ def fix_gate(ctx, args):
                 approvals.require_approved(ctx, "03_glossary/inventions.md")
                 inv = [str(inventions)]
             call.run(ctx, model, "fix-gate", str(out), str(src), str(t / "05_pass2" / f"{a}.md"),
-                   str(flags), str(brief), str(glos), str(terms), *inv)
+                   str(flags), str(brief), str(glos), str(terms), *inv, purpose="repair")
             # A repair must not rename a pinned invention back to whatever it prefers.
             # a pilot run: the fixer replaced "Don Key" with "Brock Head", so the repair failed
             # Q01 and the run lost the only gate-PASS candidate.

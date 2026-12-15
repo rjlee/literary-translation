@@ -1642,6 +1642,8 @@ class TestOrchestration(unittest.TestCase):
             "FAKE_FACTQA_DIR": str(FD)})
         self.assertEqual(r.rc, 0, r.text)
         self.assertTrue((text / ".deps" / "polish.json").is_file())
+        self.assertTrue((text / "09_final" / "cost-report.md").is_file())
+        self.assertTrue((text / "09_final" / "cost-report.json").is_file())
         # a clean polish that never re-ran a verdict must not record the
         # optional -r2 evidence as null
         import json
@@ -1678,6 +1680,16 @@ class TestOrchestration(unittest.TestCase):
                       (text / "09_final" / "polish-report.md").read_text(encoding="utf-8"))
         self.assertEqual((text / "05_pass2" / "ds-A-P.md").read_text(encoding="utf-8").splitlines()[0],
                          "candidate polished text")
+        # a change-review FAIL is a publish refusal, not an advisory note
+        r = self.run_cli("fin8", "publish", "ds-A", env={
+            "FAKE_READER_ANSWERS": "RQ1|ANSWER: it is a thing|BASIS: candidate polished text"})
+        self.assertEqual(r.rc, 2, r.text)
+        self.assertIn("change review FAILED", r.text)
+        # the next clean review clears the refusal (and polish --reuse still passes)
+        r = self.run_cli("fin8", "polish", "ds-A", "--reuse")
+        self.assertEqual(r.rc, 0, r.text)
+        self.assertIn("CHANGE-REVIEW PASS",
+                      (text / "09_final" / "polish-report.md").read_text(encoding="utf-8"))
         # a fixer that prefixes a meta-header must have it stripped at staging
         text2 = text
         fixlog = self._fin8_fixlog(text)
@@ -3460,6 +3472,30 @@ class TestOrchestration(unittest.TestCase):
         r = self.run_cli("pairs26", "pairs", "ds-A", "ds-B")
         self.assertFalse((pd26 / "stale__pair--mm.md").exists(),
                          "pairs kept a verdict after a candidate changed")
+
+    def test_75b_pairs_probe_skips_remaining_pairs_when_panel_unreliable(self):
+        import json
+        text = self.text("pairs27")
+        for d in ("00_source", "02_brief", "06_qa", "05_pass2"):
+            (text / d).mkdir(parents=True, exist_ok=True)
+        (text / "00_source" / "source.txt").write_text("Source francais.\n", encoding="utf-8")
+        (text / "02_brief" / "brief.md").write_text("# brief\n", encoding="utf-8")
+        (text / "06_qa" / "questions-quality.md").write_text("Q01|QG|names kept.\n", encoding="utf-8")
+        for a in ("ds-A", "ds-B", "fable-A"):
+            (text / "05_pass2" / f"{a}.md").write_text(f"candidate {a}\n", encoding="utf-8")
+        pd = text / "05_pass2" / "_jury" / "pairs"
+        # Fake judge always picks position A: both orders disagree, so the
+        # first unordered pair trips the order-consistency floor.
+        r = self.run_cli("pairs27", "pairs", "ds-A", "ds-B", "fable-A")
+        self.assertEqual(r.rc, 0, r.text)
+        self.assertIn("below the 50% floor", r.text)
+        marker = pd / "_panel-unreliable.json"
+        self.assertTrue(marker.is_file())
+        data = json.loads(marker.read_text(encoding="utf-8"))
+        self.assertIsNotNone(data["order_consistency"])
+        self.assertLess(data["order_consistency"], 0.5)
+        # 3 candidates x 2 orders x 3 judges would be 18; the probe bought 6.
+        self.assertEqual(len(list(pd.glob("*.md"))), 6)
 
     # 76 -- stale fact-QA chain refused by pick ───────────────────────────────
 

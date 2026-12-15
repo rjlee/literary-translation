@@ -436,6 +436,35 @@ def _step_tokens(tokens_obj):
     return sum(nums)
 
 
+def _jq_token_parts(events):
+    """Per-channel token totals from step_finish events.
+
+    The RUNLOG total is useful for budgeting; evaluating where the tokens went
+    (attachments vs reasoning vs cached prefix) needs the parts separately.
+    Absent channels stay blank rather than pretending to be zero.
+    """
+    keys = (("input", ("input",)), ("output", ("output",)),
+            ("reasoning", ("reasoning",)),
+            ("cache_read", ("cache", "read")), ("cache_write", ("cache", "write")))
+    sums = {name: 0 for name, _ in keys}
+    seen = set()
+    for ev in events:
+        if not isinstance(ev, dict) or ev.get("type") != "step_finish":
+            continue
+        part = ev.get("part")
+        tokens = part.get("tokens") if isinstance(part, dict) else None
+        if not isinstance(tokens, dict):
+            continue
+        for name, path in keys:
+            value = tokens
+            for key in path:
+                value = value.get(key) if isinstance(value, dict) else None
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                sums[name] += value
+                seen.add(name)
+    return {name: (_fmt_num(sums[name]) if name in seen else "") for name, _ in keys}
+
+
 def _jq_totals(events):
     tokens = []
     costs = []
@@ -462,7 +491,27 @@ def _fmt_num(n):
     return f"{n:.10g}"
 
 
-def run(ctx, model, prompt, out, *attachments, timeout=None, reasoning_effort=None):
+_PROCESS_RUN_ID = None
+
+
+def process_run_id():
+    """Stable id for this pipeline invocation (one resume attempt, one CLI run).
+
+    A resume is a new process and gets a new id, so RUNLOG rows from retries,
+    later attempts, and superseded work can be separated without guessing from
+    timestamps. LT_RUN_ID overrides for callers that want to group processes.
+    """
+    global _PROCESS_RUN_ID
+    env = (os.environ.get("LT_RUN_ID") or "").strip()
+    if env:
+        return env
+    if _PROCESS_RUN_ID is None:
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        _PROCESS_RUN_ID = f"{stamp}-{os.getpid()}"
+    return _PROCESS_RUN_ID
+
+
+def run(ctx, model, prompt, out, *attachments, timeout=None, reasoning_effort=None, purpose=None):
     """Run one model call. Raises SystemExit(1) on failure, exactly like the shell's generic runner.
 
     ``reasoning_effort`` is the phase-scoped knob made per-call:
@@ -550,9 +599,14 @@ def run(ctx, model, prompt, out, *attachments, timeout=None, reasoning_effort=No
     # best-effort tree guard (skipped outside a git repo)
     before = _snapshot_tree(root, out_rel)
 
+    loggable = False
+    logged = False
+    fail_reason = ""
+    events = []
     tmp_dir = Path(tempfile.mkdtemp(prefix=".call-tmp."))
     tmp_out = tmp_dir / "out.json"
     try:
+        loggable = True
         argv_list = engine_argv_prefix() + [
             "run", "--agent", agent, "-m", model,
             "--format", "json", prompt_text]
@@ -594,6 +648,7 @@ def run(ctx, model, prompt, out, *attachments, timeout=None, reasoning_effort=No
             if raw:
                 print(raw, end="", file=sys.stderr)
             # Propagate the timeout (124) / kill (137) exit codes exactly like the shell.
+            fail_reason = f"engine exit {rc}"
             raise SystemExit(rc if rc > 0 else 1)
 
         events = []
@@ -616,6 +671,7 @@ def run(ctx, model, prompt, out, *attachments, timeout=None, reasoning_effort=No
             print(f"provider/model error for prompt {prompt}:", file=sys.stderr)
             for m in error_msgs:
                 print(m, file=sys.stderr)
+            fail_reason = "provider error: " + "; ".join(error_msgs)
             raise SystemExit(1)
 
         # atomic write: sibling temp file beside the destination, then rename
@@ -634,6 +690,7 @@ def run(ctx, model, prompt, out, *attachments, timeout=None, reasoning_effort=No
                     print(tmp_out.read_text(encoding="utf-8", errors="replace"), end="", file=sys.stderr)
                 except Exception:
                     pass
+                fail_reason = "empty output"
                 raise SystemExit(1)
             # os.replace, not os.rename: on Windows rename refuses an existing
             # destination, so every artefact overwrite failed with WinError 183.
@@ -646,6 +703,7 @@ def run(ctx, model, prompt, out, *attachments, timeout=None, reasoning_effort=No
             print(f"call: could not write output artefact {out} ({e})", file=sys.stderr)
             if artefact_exists:
                 print(f"call: an artefact exists at {out_path} (written by an earlier run or a race)", file=sys.stderr)
+            fail_reason = f"write failed: {e}"
             raise SystemExit(1)
         finally:
             if tmp_dest is not None:
@@ -673,9 +731,32 @@ def run(ctx, model, prompt, out, *attachments, timeout=None, reasoning_effort=No
         # failure (the artefact is already in place).
         tokens, cost = _jq_totals(events)
         from .runlog import append_row
+        details = {
+            "run": process_run_id(),
+            "purpose": purpose or os.environ.get("LT_CALL_PURPOSE") or "call",
+            "status": "ok",
+            **_jq_token_parts(events),
+        }
         try:
-            append_row(ctx, model, prompt, out_arg, tokens, cost)
+            append_row(ctx, model, prompt, out_arg, tokens, cost, details=details)
         except Exception as e:
             print(f"call: RUNLOG row not appended ({e})", file=sys.stderr)
+        logged = True
     finally:
+        if loggable and not logged:
+            # A failed call spent provider time/quota too; record it so the cost
+            # report counts attempts, not just successful outputs. Best-effort.
+            try:
+                from .runlog import append_row
+                tokens, cost = _jq_totals(events) if events else ("", "")
+                details = {
+                    "run": process_run_id(),
+                    "purpose": purpose or os.environ.get("LT_CALL_PURPOSE") or "call",
+                    "status": "failed",
+                    "err": fail_reason or "failed",
+                    **(_jq_token_parts(events) if events else {}),
+                }
+                append_row(ctx, model, prompt, out_arg, tokens, cost, details=details)
+            except Exception:
+                pass
         shutil.rmtree(tmp_dir, ignore_errors=True)
