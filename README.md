@@ -17,12 +17,14 @@ It is the Python implementation of an earlier shell pipeline — same artefacts,
 same prompts, same CLI contract — now the active implementation, grown past
 that port while staying compatible with it.
 
-> **Status: 1.0.0 — the offline suite is green; no live text run has been
-> certified.** The unittest suite exercises every phase and the deterministic
-> checks (`python3 -m unittest discover -s tests`). The tests make no network
-> calls — every engine is mocked. The pipeline is built and tested, not
-> certified against a real source text: a full run against a real source is a
-> manual step, not a CI gate.
+> **Status: 1.0.0 — the offline suite is green; two live full-auto evidence
+> runs are recorded in
+> [docs/eval-2026-12-12-verne-opencodego.md](docs/eval-2026-12-12-verne-opencodego.md).**
+> The unittest suite exercises every phase and the deterministic checks
+> (`python3 -m unittest discover -s tests`). The tests make no network calls —
+> every engine is mocked. A live run against a real source is a manual step,
+> not a CI gate; the recorded Verne pair was full-auto and scored post hoc, not
+> a gated certification.
 
 ## Setup
 
@@ -144,13 +146,28 @@ literary-translation <slug> rank                          # gate → factqa-all 
 # 8. Finalise the winner
 literary-translation <slug> idiom-audit <alias>            # calibrated idiomaticity audit (before critique)
 literary-translation <slug> critique <alias>
-literary-translation <slug> polish <alias>
-literary-translation <slug> publish <alias>               # four publication gates; refuses unverified
+literary-translation <slug> polish <alias>                 # polish + full regression (see --recheck)
+literary-translation <slug> publish <alias>               # publication gates; refuses unverified
+literary-translation <slug> cost-report                    # per-phase/invocation token + repeat report
 ```
 
 Every human-gated stage prints the exact command to resume and stops until you
 approve it. `prep`, `rank` and `publish` are the choreography wrappers; phases
 may also be run individually.
+
+**Polish and verification gates.** `idiom-audit` is a calibrated hard gate:
+its findings must be closed by the polish list or an approved pin, and publish
+refuses a missing, stale or open audit. `polish` runs the full regression for
+the staged `-P` and records a change review of the diff; a change-review FAIL
+cannot publish (fix the flagged spans, then run `polish --recheck`, which
+verifies the `-P` as it exists on disk without a fixer call). The bounded
+refinement loop (`POLISH_MAX_ROUNDS`, default 1) re-critiques and reworks the
+`-P` while findings remain; a rework whose regression is unclean **or** whose
+change review FAILs is rolled back to the previous `-P`, so a failed round
+cannot become the kept text. `--reuse` re-stages from cached fixer output;
+`--recheck` verifies hand-edits in place. `publish` refreshes the cost report
+(`09_final/cost-report.md/.json`) from `RUNLOG.tsv`; `cost-report` writes it
+without model calls.
 
 **Or drive it end-to-end.** `run` walks the same chain, auto-approving the human
 sign-offs through the real content-addressed machinery (recorded in
@@ -160,9 +177,16 @@ contested polish, a pending `09_final/tokens-allow.txt` and shadow dispositions
 (KEEP TARGET per disagreement), each noted distinctly — and publishes at the end
 through publish's own gates. On an ESCALATE caused by unreliable pairwise judges,
 full-auto adopts the decision sheet's advisory gate-health recommendation; other
-ESCALATE reasons still stop. Deterministic gates are never waived —
-contradiction checks, calibration, gate/pick, critique, polish and publish's own
-gates all run, and any failure stops the run.
+ESCALATE reasons still stop. With three or more gate-PASS candidates, pairwise
+judging probes one pair in both display orders first and stops buying the
+remaining slate when the panel's order-consistency is below 50%, so position
+noise is not purchased twice.
+Deterministic gates are never waived — contradiction checks, calibration,
+gate/pick, critique, polish and publish's own gates all run, and any failure
+stops the run. A resumed `run` reuses current produce/gate/rank/idiom-audit/
+critique/polish evidence instead of re-buying it; canary is skipped once produce
+is current, and the reader question/probe caches are keyed to the target and
+question set.
 
 ```bash
 literary-translation <slug> run                # full-auto: publish at the end (judgment stops waived, noted)
@@ -253,6 +277,25 @@ French). Every slug-bearing phase prints the provenance — e.g. `source: French
 [docs/pipeline-overview.md](docs/pipeline-overview.md#part-7--the-source-language)
 for the full story.
 
+### Polish loop and cost instrumentation
+
+| Knob | Default | Meaning |
+|---|---|---|
+| `POLISH_MAX_ROUNDS` | `1` | re-critique/rework cycles in `polish`; `2` or more opts into the bounded refinement loop. An invalid value is refused before any model call. |
+| `POLISH_MAX_CALLS` | `400` | model-call budget for a `polish` invocation (counted from the phase start in `RUNLOG.tsv`). |
+| `POLISH_ADVISORY` | `0` | in single-cycle mode, run the advisory re-critique after the cycle (`1` enables; the refinement loop subsumes it). |
+
+`RUNLOG.tsv` keeps its legacy first six columns and appends per-call
+instrumentation to new rows: `run=<invocation-id>`, canonical `phase=`,
+`purpose=` (`call|retry|repair|polish|rework`), separate token channels
+(`in= out= reasoning= cache_read= cache_write=`) and `status=ok|failed`.
+Failed calls are logged too. `09_final/cost-report.md` / `.json` (written by
+`cost-report` and refreshed at publish) summarises tokens by phase and
+invocation and lists repeated output paths, exposing resume re-buys. The
+pre-registered real-run evidence protocol and the first scored record are in
+[docs/real-run-evidence-plan.md](docs/real-run-evidence-plan.md) and
+[docs/eval-2026-12-12-verne-opencodego.md](docs/eval-2026-12-12-verne-opencodego.md).
+
 ### Single-model mode
 
 `LT_SINGLE=1` is a deliberate one-voice panel (for example
@@ -302,7 +345,7 @@ literary_translation/            the Python package
   deps.py              .deps/*.json dependency stamps
   checks.py            in-process dispatch to the deterministic checks (scores.py)
   approvals.py         content-addressed checkpoint approvals (APPROVALS.tsv)
-  runlog.py            RUNLOG.tsv append + the run summary block
+  runlog.py            RUNLOG.tsv append (legacy columns + instrumentation details) + run summary
   context.py           a resolved Context (src, brief, qfile, roster, t)
   helpers.py           model/judge calls, caches, regression, verdict guards
   scores.py            the deterministic check suite in this repository
@@ -320,8 +363,10 @@ texts/                 not shipped (gitignored) — private per-text artefacts; 
 ### Compatibility (unchanged)
 
 - **Artefacts**: `RUNLOG.tsv`, `APPROVALS.tsv`, `.deps/*.json`, `_jury/*.md`
-  filenames, `-F/-P/-Z` suffixes and `MAPPING.keep-private` — byte-identical to
-  the shell pipeline.
+  filenames, `-F/-P/-Z` suffixes and `MAPPING.keep-private` — compatible with
+  the shell pipeline. `RUNLOG.tsv` keeps its first six columns for legacy
+  readers and appends key=value instrumentation to new rows (invocation,
+  phase, purpose, token channels, status).
 - **Checkpoint approvals**: content-addressed; editing an approved file lapses
   the approval.
 - **Dependency stamps**: a stale stamp refuses the phase that reads it (or
@@ -342,6 +387,9 @@ commit, and are reviewed like any other part of the port.
 - [docs/new-text-runbook.md](docs/new-text-runbook.md) — the operational order for a new text
 - [docs/software-review-prompt.md](docs/software-review-prompt.md) — the review prompt to hand a
   fresh reviewer
+- [docs/real-run-evidence-plan.md](docs/real-run-evidence-plan.md) — pre-registered rubric and decision rules for real-text evidence runs
+- [docs/eval-2026-12-12-verne-opencodego.md](docs/eval-2026-12-12-verne-opencodego.md) — the first scored real A/B run (Verne, opencode-go)
+- [docs/quality-improvements-plan.md](docs/quality-improvements-plan.md) — quality levers and their status
 
 ## Status
 
