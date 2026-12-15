@@ -2617,6 +2617,46 @@ class TestPickSubprocess(unittest.TestCase):
         self.assertIn("judges not reliable", sheet)
         self.assertIn("order-consistency 0%", sheet)
 
+    def test_escalation_ranking_flags_cleanest_gate_record(self):
+        # Position-biased panel -> ESCALATE. The escalation still gets one stable
+        # advisory recommendation: the candidate with the cleanest gate record,
+        # regardless of the noisy pairwise ordering.
+        self.cand_file("a"); self.cand_file("b")
+        self.gate_yes("b")
+        tmpfile(self.gate, "a--mm.md", "Q01|No|first read bad\nQ02|Yes|\n")
+        tmpfile(self.gate, "a--mimo.md", "Q01|Yes|\nQ02|Yes|\n")
+        for j in ("mm", "mimo"):
+            tmpfile(self.gate, f"a--{j}-r2.md", "Q01|Yes|cleared\nQ02|Yes|\n")
+        for j in ("mm", "mimo"):
+            self.pair("a", "b", j, "A"); self.pair("b", "a", j, "A")
+        r, sheet = self.pick("a", "b", out_summary=self.summary)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("**ESCALATE**", sheet)
+        self.assertNotIn("AUTO-SELECT", sheet)
+        self.assertIn("## Escalation ranking (gate health, advisory)", sheet)
+        self.assertIn("Recommended operator choice (gate health, advisory): b", sheet)
+        self.assertRegex(sheet, r"\| 1 \| b \| PASS \|[^\n]*RECOMMENDED \|")
+        s = self.read_summary()
+        er = s["decision"]["escalation_ranking"]
+        self.assertEqual([x["alias"] for x in er], ["b", "a"])
+        self.assertTrue(er[0]["recommended"])
+
+    def test_escalation_ranking_ties_break_on_pairwise_strength(self):
+        # Same gate record: the pairwise strength decides the advisory order.
+        for a in ("a", "b", "c"):
+            self.cand_file(a); self.gate_yes(a)
+        # a beats b, b beats c, a beats c consistently; then force ESCALATE.
+        for j in ("mm", "mimo"):
+            self.unanimous("a", "b", judges=(j,))
+            self.unanimous("b", "c", judges=(j,))
+            self.unanimous("a", "c", judges=(j,))
+        r, sheet = self.pick("a", "b", "c", force=True, out_summary=self.summary)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("forced escalation", sheet)
+        s = self.read_summary()
+        er = s["decision"]["escalation_ranking"]
+        self.assertEqual([x["alias"] for x in er], ["a", "b", "c"])
+
     def test_pinned_loanword_stays_hard_when_a_different_word_is_used(self):
         # The counterpart: "crotales" is the glossary's required loanword, and
         # "hand cymbals" is a different word, not an inflection. It must still

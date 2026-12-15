@@ -440,6 +440,10 @@ wording — diagnostic, not a gate.)
    below the floor, pick refuses with a 'judges not reliable' reason and escalates,
    because a ranking computed from position noise cannot certify, and the sheet
    still prints the statistics above the ranking so the operator sees why it fired.
+   An escalated sheet also carries an advisory gate-health ranking (gate-PASS
+   candidates ordered by recorded hard checks, pairwise strength only as a
+   tie-break) with one flagged `Recommended operator choice`; it does not
+   auto-select.
    It writes the decision sheet
    (`05_pass2/decision-sheet.md`) — AUTO-SELECT (a winner) or ESCALATE (a human decides)
    — and is told when to escalate (missing pairs, contested adjudication), which the

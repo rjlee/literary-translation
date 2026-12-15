@@ -1419,6 +1419,55 @@ def fault_ledger(row):
     return ledger, ", ".join(bits) or "no recorded fault"
 
 
+def escalation_ranking(rows, ranking, baselines):
+    """Deterministic gate-health order of gate-PASS candidates on ESCALATE.
+
+    Advisory only: it does not turn an escalation into an auto-select. When the
+    pairwise ranking is refused (position noise, forced calibration escalation),
+    the operator still needs a stable first choice; this orders the gate-PASS
+    candidates by their recorded hard checks, using pairwise strength only as a
+    last-resort tie-break. Returns a list of row dicts augmented with
+    ``escalation_rank``, ``escalation_recommended`` and the health tuple used.
+    """
+    def term_gap(cell):
+        try:
+            a, b = str(cell).split("/")
+            return max(0, int(b) - int(a))
+        except (ValueError, TypeError):
+            return 0
+
+    def health(r):
+        nm = str(r.get("names") or "")
+        names = 0 if nm in ("", "ok", "-") else max(0, nm.count(",") + 1)
+        return (
+            len(r.get("fails") or []),
+            len(r.get("contested") or []),
+            len(r.get("factqa") or []),
+            len(r.get("flips") or {}),
+            len(r.get("detail") or {}),
+            term_gap(r.get("terms", "0/0")),
+            names,
+            len(r.get("coverage_detail") or {}),
+            len(r.get("consistency") or []),
+            len((r.get("stylo") or {}).get("flags") or []),
+        )
+
+    pw_strength = {r["alias"]: r.get("strength", 0.0) for r in ranking or []}
+    cand = [r for r in rows if r["status"] == "PASS" and r["alias"] not in baselines]
+    if len(cand) < 2:
+        return []
+    ordered = sorted(cand, key=lambda r: (health(r), -pw_strength.get(r["alias"], 0.0),
+                                          r["alias"]))
+    out = []
+    for i, r in enumerate(ordered, 1):
+        item = dict(r)
+        item["escalation_rank"] = i
+        item["escalation_recommended"] = (i == 1)
+        item["escalation_health"] = health(r)
+        out.append(item)
+    return out
+
+
 def pick_fallback(rows, baselines):
     """The least-faulted candidate when none passes the gate, or None.
 
@@ -1496,7 +1545,7 @@ def decide(clean, strength, outs, per_judge_strength, baselines, min_prob=0.75, 
 
 
 def write_sheet(path, questions, rows, ranking, stats, conv, winner, reason, shortlist,
-                need_pairs, baselines, suspect_terms=(), fallback=None):
+                need_pairs, baselines, suspect_terms=(), fallback=None, escalation=None):
     qg = sum(1 for _, t, _ in questions if t == "QG")
     qq = sum(1 for _, t, _ in questions if t == "QQ")
     L = []
@@ -1586,6 +1635,28 @@ def write_sheet(path, questions, rows, ranking, stats, conv, winner, reason, sho
             L.append(f"| {r['alias']} | {ledger[0]} | {ledger[1]} | {ledger[2]} | "
                      f"{ledger[3]} | {ledger[4]} |")
         L.append("")
+    if not winner and not fallback and escalation:
+        prank = {r["alias"]: i + 1 for i, r in enumerate(ranking or [])}
+        L.append("## Escalation ranking (gate health, advisory)\n")
+        L.append("The pairwise ranking is not trusted, so gate-PASS candidates are ordered "
+                 "by their recorded hard checks (fails, contested, residual fact-QA misses, "
+                 "verdict flips, gate notes, term gaps, names/coverage gaps, divergent terms, "
+                 "stylometry flags); pairwise strength breaks a tie. Advisory only - "
+                 "ESCALATE still needs the operator's `--winner`.\n")
+        L.append("| rank | alias | gate | fact-QA | flips | gate notes | terms | stylo | pairwise rank | flag |")
+        L.append("|---|---|---|---|---|---|---|---|---|---|")
+        for r in escalation:
+            fq = "-" if r.get("factqa") is None else (",".join(f"Q{n}" for n in r["factqa"]) or "0")
+            if r.get("factqa") and r.get("fq_status"):
+                fq += {"PASS": " (cleared)", "FAIL": " (confirmed)",
+                       "CONTESTED": " (split)"}[r["fq_status"]]
+            flips = ",".join(f"Q{n:02d}" for n in r.get("flips", {})) or "-"
+            L.append(f"| {r['escalation_rank']} | {r['alias']} | {r['status']} | {fq} | "
+                     f"{flips} | {len(r.get('detail') or {})} | {r.get('terms', '-')} | "
+                     f"{','.join((r.get('stylo') or {}).get('flags', [])) or '-'} | "
+                     f"{prank.get(r['alias'], '-')} | "
+                     f"{'RECOMMENDED' if r['escalation_recommended'] else '-'} |")
+        L.append("")
     L.append("## Verdict\n")
     if winner and fallback:
         L.append(f"**AUTO-SELECT (fallback): {winner}**  \nReason: {reason}\n")
@@ -1593,6 +1664,9 @@ def write_sheet(path, questions, rows, ranking, stats, conv, winner, reason, sho
         L.append(f"**AUTO-SELECT: {winner}**  \nReason: {reason}\n")
     else:
         L.append(f"**ESCALATE**  \nReason: {reason}\n")
+        if escalation:
+            L.append("Recommended operator choice (gate health, advisory): "
+                     f"{escalation[0]['alias']}\n")
         if shortlist:
             L.append("Tie-break read (single rater, source hidden): " + ", ".join(shortlist) + "\n")
     with open(path, "w", encoding="utf-8") as f:
@@ -1601,7 +1675,8 @@ def write_sheet(path, questions, rows, ranking, stats, conv, winner, reason, sho
 
 
 def write_summary(path, mode, questions, rows, gate_dir, pairs, stats,
-                 ranking, winner, reason, shortlist, need_pairs, fallback):
+                 ranking, winner, reason, shortlist, need_pairs, fallback,
+                 escalation=None):
     """Machine-readable companion to the decision sheet (``--out-summary``).
 
     A deterministic dump of the verdict evidence pick already consumed, so an
@@ -1674,6 +1749,12 @@ def write_summary(path, mode, questions, rows, gate_dir, pairs, stats,
             "need_pairs": need_pairs,
             "fallback": [{"alias": row["alias"], "faults": list(ledger)}
                          for ledger, row in fallback],
+            "escalation_ranking": [{
+                "rank": r["escalation_rank"],
+                "alias": r["alias"],
+                "recommended": r["escalation_recommended"],
+                "health": list(r["escalation_health"]),
+            } for r in (escalation or [])],
         },
     }
     d = os.path.dirname(path)
@@ -6626,11 +6707,14 @@ def cmd_pick(argv):
         shortlist = [r["alias"] for r in ranking if r["alias"] not in baselines][:3]
 
     conv = convergence({k: v for k, v in texts.items() if k not in baselines and v})
+    escalation = ([] if winner or fallback else
+                  escalation_ranking(rows, ranking, baselines))
     write_sheet(a.out_sheet, qs, rows, ranking, stats, conv, winner, reason, shortlist,
-                need, baselines, suspect, fallback=fallback)
+                need, baselines, suspect, fallback=fallback, escalation=escalation)
     if a.out_summary:
         write_summary(a.out_summary, a.mode, qs, rows, a.gate, pairs, stats,
-                      ranking, winner, reason, shortlist, need, fallback)
+                      ranking, winner, reason, shortlist, need, fallback,
+                      escalation=escalation)
 
     if a.out_shortlist_dir and shortlist:
         os.makedirs(a.out_shortlist_dir, exist_ok=True)

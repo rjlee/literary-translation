@@ -7,6 +7,17 @@ derived from [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **An escalated pick now carries one automatic gate-health recommendation.**
+  When `pick` refuses the pairwise ranking (judges below the reliability floor,
+  or forced calibration escalation), the decision sheet adds an advisory
+  `## Escalation ranking (gate health)` table ordering gate-PASS candidates by
+  their recorded hard checks (fails, contested, residual fact-QA misses,
+  verdict flips, gate notes, term/name/coverage gaps, divergent terms, stylo
+  flags; pairwise strength only as tie-break) and flags
+  `Recommended operator choice`. The verdict stays `ESCALATE` (the operator's
+  `--winner` is still required); the verdict summary records the same ranking
+  under `decision.escalation_ranking`.
+
 - **A resumed `run` skips canary once produce is current.** Re-entering canary
   after produce could re-read the first draft's now-clean gate verdicts and
   plant a fresh fault set through `mutate` - a paid calibration call for a
