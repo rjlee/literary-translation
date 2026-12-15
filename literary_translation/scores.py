@@ -30,6 +30,11 @@ Subcommands:
                  remove P-entries whose quoted English span is not locatable in
                  the candidate (phantom findings) and renumber the survivors;
                  prints every drop with its reason; exit 2 on unreadable inputs
+  pins-present   <text> --questions Q [--brief B]
+                 advisory: every rendering the approved questions or brief
+                 rulings pin must still occur in <text>; prints one MISSING
+                 line per absent pin with its authority label; never refuses
+                 (exit 2 only on unreadable inputs)
   typeset        <in> [<out>] [--indent N] [--check]
                  deterministic presentation pass: curly quotes, no blank-line runs, one
                  final newline, paragraph-convention indent; idempotent, no model
@@ -5594,6 +5599,77 @@ def cmd_drop_unlocated(argv):
     print(f"drop-unlocated: kept {n - len(dropped)} of {n} entries")
 
 
+def _pin_segments(lit):
+    """Checkable segments of one pinned literal: ellipsis-split, folded to
+    words-not-markup, punctuation-trimmed, short fragments skipped. Mirrors
+    check-critique's quote-presence rule so a pin is held to the standard the
+    critique list is held to. An empty list means the literal carries nothing
+    long enough to check either way."""
+    segs = []
+    for seg in re.split(r"\.\.\.|…", lit):
+        s = _norm_quote(seg).strip(" \t\"'.;,!:?")
+        if len(s) >= 4:
+            segs.append(s)
+    return segs
+
+
+def cmd_pins_present(argv):
+    """pins-present <text> --questions Q [--brief B]
+
+    Advisory presence check for every rendering an approved question or brief
+    ruling pins: each pinned literal must still occur in <text>. The failure
+    class is recorded twice in docs/eval-2026-12-12-verne-opencodego.md: the
+    planted finger-cymbals omission was seen by one judge in three (m8), and
+    Verne B published "castanets" where its binding demanded the crotales
+    rendering - target-side substitutions are invisible to source alignment,
+    and judges read for fluency. A string-presence test cannot be charmed by
+    fluent prose: it answers exactly one question per pin, mechanically.
+
+    Polarity is already handled upstream: qg_pinned_literals and
+    _idiom_pin_lines exclude quoted forms marked as things to avoid, and
+    waived rulings never pin. Matching folds typography and markup
+    (_norm_quote) and skips fragments under 4 characters, the repo's standing
+    rule for what proves nothing either way. Nothing here refuses: findings
+    print as MISSING lines with their authority label and a present/checked
+    summary; exit 0 for any readable input, exit 2 only when an input cannot
+    be read (an empty read must never masquerade as "everything missing")."""
+    ap = argparse.ArgumentParser(prog="scores.py pins-present")
+    ap.add_argument("text")
+    ap.add_argument("--questions", required=True)
+    ap.add_argument("--brief")
+    a = ap.parse_args(argv)
+    paths = [a.text, a.questions] + ([a.brief] if a.brief else [])
+    for p in paths:
+        if not os.path.isfile(p):
+            print(f"pins-present: cannot read {p}", file=sys.stderr)
+            sys.exit(2)
+    text_n = _norm_quote(read(a.text))
+    pins = [(f"Q{qn:02d}", lit) for qn, lit in qg_pinned_literals(read(a.questions))]
+    if a.brief:
+        # _idiom_pin_lines -> ruling_ids read the brief themselves; passing
+        # pre-read content would silently match nothing (house convention:
+        # drop-unlocated and check-critique pass the path too)
+        pins += [(f"R{rid}", lit) for rid, lit in _idiom_pin_lines(a.brief)]
+    checked, missing = 0, []
+    for label, lit in pins:
+        segs = _pin_segments(lit)
+        if not segs:
+            continue
+        checked += 1
+        if not all(s in text_n for s in segs):
+            missing.append((label, lit))
+    if not checked:
+        print("pins-present: no pinned renderings - nothing to check")
+        return
+    for label, lit in missing:
+        print(f'pins-present: MISSING {label}: "{lit}"')
+    if missing:
+        print(f"pins-present: {checked - len(missing)} of {checked} pinned "
+              f"rendering(s) present - review the MISSING lines above")
+    else:
+        print(f"pins-present: all {checked} pinned rendering(s) present")
+
+
 def cmd_check_verdicts(argv):
     """check-verdicts <verdict-file> <questions>
 
@@ -7244,6 +7320,8 @@ def main():
         cmd_drop_critique(argv)
     elif sub == "drop-unlocated":
         cmd_drop_unlocated(argv)
+    elif sub == "pins-present":
+        cmd_pins_present(argv)
     elif sub == "check-verdicts":
         cmd_check_verdicts(argv)
     elif sub == "check-ids":

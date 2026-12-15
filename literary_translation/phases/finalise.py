@@ -1318,6 +1318,19 @@ def publish(ctx, args):
         _stderr("publish refused: 06_qa/questions-quality.md has no QG question; the regression would pass vacuously")
         raise SystemExit(2)
     approvals.require_approved(ctx, "06_qa/questions-quality.md")
+    # Advisory: every rendering the approved questions (and brief rulings) pin
+    # must still be present in the polished text - a fixer obeying a different
+    # critique entry can delete one without any other check seeing it (Verne B
+    # shipped "castanets" where its binding demanded crotales; a planted
+    # finger-cymbals omission was seen by one judge in three). Warns only,
+    # never refuses: the operator judges the finding, exactly like
+    # coverage-backstop.
+    pin_args = [str(t / rel), "--questions", str(qfile)]
+    if brief.is_file():
+        pin_args += ["--brief", str(brief)]
+    if checks.run_scores("pins-present", pin_args) != 0:
+        _stderr("publish: WARNING - the pinned-rendering check could not run; "
+                "review the question pins by hand before trusting this text")
     if helpers.factqa_guard(ctx, str(src), str(brief)) != 0:
         raise SystemExit(2)
     # The regression is only a check if its inputs exist.

@@ -1576,6 +1576,51 @@ class TestOrchestration(unittest.TestCase):
         disp = (text / "07_fixes" / "idiom" / "dispositions.md").read_text(encoding="utf-8")
         self.assertRegex(disp, r"(?m)^IDIOM01\|FIXED\|P2\b")
 
+    def test_publish_warns_on_missing_pin_without_refusing(self):
+        """pins-present is advisory by contract: a required rendering that did
+        not survive polish must NOT block publish, but the warning has to name
+        the pin. Failure class per docs/eval-2026-12-12-verne-opencodego.md
+        section 8: Verne B shipped castanets where its binding demanded
+        crotales, and a planted finger-cymbals omission was seen by one judge
+        in three - judges read for fluency, a presence check cannot."""
+        text = self._fin8_seed("fin8s")
+        CD = text / "crit-s"
+        CD.mkdir(parents=True, exist_ok=True)
+        # Q01 pins a gloss the polish never carried; Q02 pins wording the -P
+        # holds ("candidate polished text"). Neither marker word above is a
+        # polarity trigger, so both quotes are pins, not avoided forms. Set
+        # before any phase runs: the polish stamp binds the question set.
+        q = text / "06_qa" / "questions-quality.md"
+        q.write_text('Q01|QG|keep the aside "phantom gloss" intact.\n'
+                     'Q02|QG|leave the phrase "polished text" standing.\n',
+                     encoding="utf-8")
+        self.approve("fin8s", "06_qa/questions-quality.md")
+        # "winner text" is in the seeded candidate, so the entry survives intake
+        (CD / "run-1.txt").write_text(
+            'P1|TOO LITERAL|"winner text" vs \u00ab le texte \u00bb - flat; direction: re-solve\n',
+            encoding="utf-8")
+        r = self.run_cli("fin8s", "critique", "ds-A", env={
+            "CRITIC_RUNS": "1", "CRITIC2": "", "FAKE_CRITIQUE_DIR": str(CD)})
+        self.assertEqual(r.rc, 0, r.text)
+        self.approve("fin8s", "07_fixes/critique.md")
+        r = self.run_cli("fin8s", "polish", "ds-A", env={
+            "FAKE_VERDICT": "candidate polished text\nFIXLOG\nP1 - re-translated"})
+        self.assertEqual(r.rc, 0, r.text)
+        self.approve("fin8s", "05_pass2/ds-A-P.md")
+        # the seeded brief carries a context note: publish needs a foreword too
+        r = self.run_cli("fin8s", "foreword")
+        self.assertEqual(r.rc, 0, r.text)
+        self.approve("fin8s", "09_final/foreword.md")
+        r = self.run_cli("fin8s", "publish", "ds-A", env={
+            "FAKE_READER_ANSWERS": "RQ1|ANSWER: it is a thing|BASIS: candidate polished text"})
+        self.assertEqual(r.rc, 0, r.text)  # advisory: warns, never refuses
+        self.assertIn('MISSING Q01: "phantom gloss"', r.text)
+        self.assertIn("1 of 2 pinned rendering(s) present", r.text)
+        self.assertNotIn("MISSING Q02", r.text)
+        # the warning changed nothing about the publication itself
+        self.assertIn("candidate polished text",
+                      (text / "09_final" / "target.md").read_text(encoding="utf-8"))
+
     # 55 -- publish refusals through the shadow/reader gates + reuse ---------
 
     def test_54b_critique_reuse_remerges_stored_runs_without_a_model_call(self):

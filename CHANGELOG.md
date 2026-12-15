@@ -7,6 +7,23 @@ derived from [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **`scores.py pins-present <text> --questions Q [--brief B]` — advisory
+  pinned-rendering presence check, wired into publish.** Every rendering an
+  approved question or brief ruling pins ("finger-cymbals", not "castanets")
+  must still occur in the text; each absent pin prints one MISSING line with
+  its authority label (Qn/Rn) and a present/checked summary. Polarity lives
+  upstream (`qg_pinned_literals`, `_idiom_pin_lines` exclude avoided forms and
+  waived rulings), matching folds typography and markup via `_norm_quote`, and
+  fragments under four characters are skipped, the repo's standing rule. Nothing
+  refuses: exit 0 with findings, exit 2 only on unreadable inputs; publish warns
+  if the check cannot run and publishes regardless. The failure class is
+  recorded twice in `docs/eval-2026-12-12-verne-opencodego.md`: the planted
+  finger-cymbals omission was seen by one judge in three (m8), and Verne B
+  published castanets where its binding demanded crotales - target-side
+  substitutions are invisible to source alignment and judges read for fluency,
+  while a presence check cannot be charmed. From the 2026-12-15 eval-record
+  review, not from `docs/similar-projects-review.md`.
+
 - **`scores.py drop-unlocated <critique> <candidate>` — phantom-finding
   validation at critique intake, wired into both list-construction paths.** A
   critique entry whose quoted English is not locatable in the candidate sends

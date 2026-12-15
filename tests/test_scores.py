@@ -4824,6 +4824,125 @@ class TestObjectionKeys(unittest.TestCase):
         self.assertFalse(scores.objections_overlap((), ()))
 
 
+# ---------- advisory pinned-rendering presence check (eval-record candidate) ----------
+
+class TestPinsPresent(unittest.TestCase):
+    """The pins-present advisory: every rendering the approved questions or
+    brief rulings pin must still occur in the text. Failure class recorded in
+    docs/eval-2026-12-12-verne-opencodego.md: m8's finger-cymbals omission was
+    seen by one judge in three, and Verne B published castanets where its
+    binding demanded crotales. Never refuses: exit 0 with findings, exit 2 only
+    on unreadable inputs."""
+
+    def setUp(self):
+        self.d = tempfile.mkdtemp()
+        self.text = tmpfile(self.d, "text.md",
+                            "The old miller ate baked chestnuts by the river.")
+
+    def run_it(self, text=None, questions=None, brief=None):
+        args = [text or self.text, "--questions",
+                questions or tmpfile(self.d, "q.md", "")]
+        if brief:
+            args += ["--brief", brief]
+        return run_scores("pins-present", *args)
+
+    def q(self, name, text):
+        return tmpfile(self.d, name, text)
+
+    def test_present_and_missing_pins_reported_never_refuses(self):
+        q = self.q("q1.md",
+                   'Q01|QG|keep "baked chestnuts" exactly.\n'
+                   'Q02|QG|use "finger-cymbals" here.\n')
+        r = self.run_it(questions=q)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn('MISSING Q02: "finger-cymbals"', r.stdout)
+        self.assertIn("1 of 2 pinned rendering(s) present", r.stdout)
+        self.assertNotIn("MISSING Q01", r.stdout)
+
+    def test_all_present_summarises_clean(self):
+        q = self.q("q2.md",
+                   'Q01|QG|keep "baked chestnuts" exactly.\n'
+                   'Q02|QG|keep "by the river" exactly.\n')
+        r = self.run_it(questions=q)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("all 2 pinned rendering(s) present", r.stdout)
+        self.assertNotIn("MISSING", r.stdout)
+
+    def test_avoided_forms_are_not_pins(self):
+        # Polarity lives upstream in qg_pinned_literals: a quoted form marked
+        # "not" is the fault to avoid, never a required rendering.
+        q = self.q("q3.md", 'Q01|QG|not "boiled chestnuts" - render plainly.\n')
+        r = self.run_it(questions=q)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("nothing to check", r.stdout)
+
+    def test_brief_pins_carry_r_labels_and_waivers_skip(self):
+        b = self.q("b.md",
+                   "- [R01] Render \u00ab ses crotales \u00bb as \"baked chestnuts\".\n"
+                   "- [R02] waived: use \"free renderings\" anywhere.\n")
+        r = self.run_it(questions=self.q("q4.md", ""), brief=b)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("all 1 pinned rendering(s) present", r.stdout)
+        # the ruled rendering absent from the text is reported under its R label
+        r2 = self.run_it(text=tmpfile(self.d, "t2.md", "nothing relevant here."),
+                         questions=self.q("q5.md", ""), brief=b)
+        self.assertEqual(r2.returncode, 0, r2.stdout + r2.stderr)
+        self.assertIn('MISSING R1: "baked chestnuts"', r2.stdout)
+
+    def test_short_literals_prove_nothing_and_are_skipped(self):
+        q = self.q("q6.md", 'Q01|QG|keep "oh" and "we" exactly.\n')
+        r = self.run_it(questions=q)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("nothing to check", r.stdout)
+
+    def test_ellipsis_segments_all_required(self):
+        q = self.q("q7.md",
+                   'Q01|QG|keep "baked chestnuts...by the river" exactly.\n')
+        r = self.run_it(questions=q)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("all 1 pinned rendering(s) present", r.stdout)
+        # one missing segment fails the whole pin, like check-critique's rule
+        r2 = self.run_it(text=tmpfile(self.d, "t3.md",
+                                       "The old miller ate baked chestnuts."),
+                         questions=q)
+        self.assertEqual(r2.returncode, 0, r2.stdout + r2.stderr)
+        self.assertIn('MISSING Q01', r2.stdout)
+
+    def test_markup_case_and_trailing_punctuation_fold(self):
+        # Typography is presentation: italics, case, curly quotes and a
+        # trailing comma inside the quotation marks do not change the words.
+        t = tmpfile(self.d, "t4.md", "He heard the *crotales*, then silence.\n")
+        q = self.q("q8.md", 'Q01|QG|render as "crotales,"\n')
+        r = self.run_it(text=t, questions=q)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("all 1 pinned rendering(s) present", r.stdout)
+
+    def test_same_literal_under_two_questions_reports_each(self):
+        q = self.q("q9.md",
+                   'Q01|QG|keep "baked chestnuts" exactly.\n'
+                   'Q02|QG|also keep "baked chestnuts" exactly.\n')
+        r = self.run_it(text=tmpfile(self.d, "t5.md", "an empty stage."), questions=q)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        # the summary line mentions MISSING too; count only the findings
+        self.assertEqual(r.stdout.count("pins-present: MISSING"), 2, r.stdout)
+        self.assertIn("0 of 2 pinned rendering(s) present", r.stdout)
+
+    def test_non_qg_question_lines_pin_nothing(self):
+        q = self.q("q10.md", "# Questions\nSome prose mention of \"baked chestnuts\".\n")
+        r = self.run_it(questions=q)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("nothing to check", r.stdout)
+
+    def test_unreadable_inputs_exit_2(self):
+        nope = os.path.join(self.d, "nope.md")
+        for args in ([nope, "--questions", self.q("q11.md", 'Q01|QG|keep "x y z w".\n')],
+                     [self.text, "--questions", nope],
+                     [self.text, "--questions", self.q("q12.md", ""), "--brief", nope]):
+            r = run_scores("pins-present", *args)
+            self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+            self.assertIn("cannot read", r.stderr)
+
+
 # ---------- edit-guards on fixer-staged replacements (candidate 3) ----------
 
 class TestEditGuards(unittest.TestCase):
