@@ -1118,7 +1118,19 @@ def publish(ctx, args):
         _stderr("publish refused: LT_SINGLE=1 - a one-voice panel cannot certify a translation")
         _stderr("  the polished text stays unpublished; re-run with a real panel to publish")
         raise SystemExit(2)
-    alias = args[0] if args else ""
+    alias = ""
+    auto_dispositions = False
+    for a in args:
+        if a == "--auto-dispositions":
+            auto_dispositions = True
+        elif a.startswith("--"):
+            print(f"publish: unknown option '{a}'", file=sys.stderr)
+            raise SystemExit(1)
+        elif not alias:
+            alias = a
+        else:
+            print(f"publish: unexpected argument '{a}'", file=sys.stderr)
+            raise SystemExit(1)
     if not alias:
         print(f"publish needs the winner alias: literary-translation {ctx.textslug} publish <alias>")
         raise SystemExit(1)
@@ -1377,6 +1389,40 @@ def publish(ctx, args):
     disp = t / "08_shadow" / "dispositions.md"
     has_diff = shadow_diff.is_file() and any("| DIFF |" in line
                                              for line in shadow_diff.read_text(encoding="utf-8").splitlines())
+    auto_disp_used = False
+    if has_diff and auto_dispositions:
+        # Full-auto accepts the target on every shadow disagreement. Existing
+        # human dispositions are preserved; any KEEP SHADOW / BOTH WRONG line
+        # still refuses below. Missing DIFF rows get an explicit KEEP TARGET
+        # line, and the resulting file is recorded as an auto approval.
+        diff_ids = []
+        for line in shadow_diff.read_text(encoding="utf-8").splitlines():
+            mm = re.match(r"^\|\s*(\d+)\s*\|\s*DIFF\s*\|", line)
+            if mm:
+                diff_ids.append(int(mm.group(1)))
+        existing_text = disp.read_text(encoding="utf-8", errors="replace") if disp.is_file() else ""
+        existing_ids = {int(mm.group(1)) for mm in re.finditer(
+            r"(?m)^Q(\d+)\s*\|\s*(?:KEEP TARGET|KEEP SHADOW|BOTH WRONG)\s*\|", existing_text, re.I)}
+        bad = re.search(r"(?im)^Q\d+\s*\|\s*(?:KEEP SHADOW|BOTH WRONG)\s*\|", existing_text)
+        if not bad:
+            missing_ids = [n for n in diff_ids if n not in existing_ids]
+            changed = False
+            if not disp.is_file() or missing_ids:
+                if not disp.is_file():
+                    existing_text = ""
+                add = "".join(
+                    f"Q{n}|KEEP TARGET|auto (e2e): full-auto accepts the target on shadow disagreement\n"
+                    for n in missing_ids)
+                if existing_text and not existing_text.endswith("\n"):
+                    existing_text += "\n"
+                disp.parent.mkdir(parents=True, exist_ok=True)
+                disp.write_text(existing_text + add, encoding="utf-8")
+                changed = True
+            if changed or not approvals.is_approved(ctx, "08_shadow/dispositions.md"):
+                approvals.approve(ctx, "08_shadow/dispositions.md", note="auto (e2e, shadow-dispositions)")
+                deps.dep_record_required(ctx, "dispositions", shadow_diff, disp)
+                auto_disp_used = True
+                print("publish: auto-accepted shadow dispositions (KEEP TARGET; full-auto)")
     if has_diff and not disp.is_file():
         next_file.unlink(missing_ok=True)
         _stderr("publish refused: disposition every shadow disagreement in 08_shadow/dispositions.md:")
@@ -1442,6 +1488,8 @@ def publish(ctx, args):
         audit_lines.append(f"- {tokens_note} (09_final/tokens-diff.md)")
     audit_lines.append("- reader probe GATE passed (06_qa/reader-gaps.md)")
     audit_lines.append("- shadow consensus GATE passed (08_shadow/shadow-diff.md)")
+    if auto_disp_used:
+        audit_lines.append("- shadow dispositions auto-accepted in full-auto (08_shadow/dispositions.md)")
     if (final_dir / "foreword.md").is_file():
         audit_lines.append("- translator's foreword published with the target (09_final/foreword.md)")
     with open(final_dir / "audit.md", "a", encoding="utf-8") as fh:

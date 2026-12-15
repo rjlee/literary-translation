@@ -1723,6 +1723,23 @@ class TestOrchestration(unittest.TestCase):
                          "candidate polished text")
         self.assertIn("protected-token diff vs previous target: clean",
                       (text / "09_final" / "audit.md").read_text(encoding="utf-8"))
+        # full-auto accepts shadow disagreements as KEEP TARGET dispositions
+        disp = text / "08_shadow" / "dispositions.md"
+        disp.unlink(missing_ok=True)
+        (text / ".deps" / "dispositions.json").unlink(missing_ok=True)
+        (text / ".deps" / "shadowdiff.json").unlink(missing_ok=True)
+        (FD / "counter").unlink(missing_ok=True)
+        (FD / "f-1.txt").write_text("Q1: red\n", encoding="utf-8")
+        (FD / "f-2.txt").write_text("Q1: blue\n", encoding="utf-8")
+        r = self.run_cli("fin8", "publish", "ds-A", "--auto-dispositions", env={
+            "FAKE_READER_ANSWERS": "RQ1|ANSWER: it is a thing|BASIS: candidate polished text",
+            "FAKE_FACTQA_DIR": str(FD)})
+        self.assertEqual(r.rc, 0, r.text)
+        self.assertIn("KEEP TARGET", disp.read_text(encoding="utf-8"))
+        self.assertIn("auto (e2e, shadow-dispositions)",
+                      (text / "APPROVALS.tsv").read_text(encoding="utf-8"))
+        self.assertIn("shadow dispositions auto-accepted",
+                      (text / "09_final" / "audit.md").read_text(encoding="utf-8"))
 
     def _recheck_seed(self, slug):
         """A self-contained winner-finalisation fixture for --recheck."""
@@ -5074,23 +5091,30 @@ class TestRunPhase(unittest.TestCase):
         self.assertIn("--winner not-a-real-alias is not a gate-PASS candidate", r.text)
         self.assertFalse((self.tx / "05_pass2" / "not-a-real-alias-P.md").exists())
 
-    def test_run_escalate_sheet_stops_without_hint(self):
+    def test_run_full_auto_picks_gate_health_recommendation_on_escalate(self):
         # The three producers' pairwise verdicts split on position (every judge
-        # picks the first-listed translation, in both display orders), so no
-        # candidate clears the win-probability bar and the sheet ESCALATEs.
-        # Without a --winner hint the run hard-stops there - before any waiver
-        # or publish - even in full-auto mode: the winner stays a human
-        # decision.
+        # picks the first-listed translation, in both display orders), so the
+        # sheet ESCALATEs on judges-not-reliable. Full-auto adopts the
+        # gate-health recommendation from the escalated sheet.
+        import re
         CD, PD = self._polish_fixtures()
-        env = self._base_env(FAKE_CRITIQUE_DIR=str(CD), FAKE_POLISH_DIR=str(PD))
+        env = self._base_env(
+            FAKE_CRITIQUE_DIR=str(CD), FAKE_POLISH_DIR=str(PD),
+            FAKE_READER_QUESTIONS="RQ1|Q: what colour?|MUST SAY: red|KEY: red",
+            FAKE_READER_ANSWERS="RQ1|ANSWER: red|BASIS: red",
+            READ_REGEN="1")
         r = self._run(env=env)
-        self.assertEqual(r.rc, 3, r.text)
-        self.assertIn("the decision sheet says ESCALATE", r.text)
+        self.assertEqual(r.rc, 0, r.text)
+        self.assertIn("full-auto picked the gate-health recommendation", r.text)
+        self.assertIn("run: waivers used:", r.text)
+        self.assertIn("escalation pick", r.text)
         sheet = (self.tx / "05_pass2" / "decision-sheet.md").read_text(encoding="utf-8")
         self.assertIn("**ESCALATE**", sheet)
         self.assertNotIn("AUTO-SELECT", sheet)
-        self.assertFalse((self.tx / "09_final" / "target.md").exists())
-        self.assertNotIn("waivers used", r.text)
+        m = re.search(r"Recommended operator choice \(gate health, advisory\):\s*(\S+)", sheet)
+        self.assertIsNotNone(m)
+        self.assertIn(f"gate-health recommendation {m.group(1)}", r.text)
+        self.assertTrue((self.tx / "09_final" / "target.md").is_file())
 
     def test_run_gated_escalate_sheet_stops_without_hint(self):
         # The same hard stop under --gated: the winner decision is never waived,
@@ -5136,6 +5160,22 @@ class TestRunPhase(unittest.TestCase):
             _parse_args(["--winner"])
         with self.assertRaises(SystemExit):
             _parse_args(["--winner", "bogus/alias with spaces"])
+        import tempfile
+        from literary_translation.phases.run import _escalation_recommendation_from_sheet
+        with tempfile.TemporaryDirectory() as td:
+            text = Path(td) / "rec"
+            (text / "05_pass2").mkdir(parents=True)
+            sh = text / "05_pass2" / "decision-sheet.md"
+            sh.write_text(
+                "**ESCALATE**  \nReason: judges not reliable: order-consistency 0.44 below 0.50\n\n"
+                "Recommended operator choice (gate health, advisory): bp-A\n",
+                encoding="utf-8")
+            self.assertEqual(_escalation_recommendation_from_sheet(text), "bp-A")
+            sh.write_text(
+                "**ESCALATE**  \nReason: a zero-shot baseline leads the ranking\n\n"
+                "Recommended operator choice (gate health, advisory): bp-A\n",
+                encoding="utf-8")
+            self.assertIsNone(_escalation_recommendation_from_sheet(text))
         # sheet recovery
         with tempfile.TemporaryDirectory() as td:
             text = Path(td) / "t"

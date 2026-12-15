@@ -156,10 +156,13 @@ may also be run individually.
 sign-offs through the real content-addressed machinery (recorded in
 `APPROVALS.tsv` with the note `auto (e2e)`, lapsing on edit like any other
 approval). The default is full-auto: it also waives the judgment stops — a
-contested polish and a pending `09_final/tokens-allow.txt`, each noted distinctly
-— and publishes at the end through publish's own gates. Deterministic gates are
-never waived — contradiction checks, calibration, gate/pick, critique, polish and
-publish's own gates all run, and any failure stops the run.
+contested polish, a pending `09_final/tokens-allow.txt` and shadow dispositions
+(KEEP TARGET per disagreement), each noted distinctly — and publishes at the end
+through publish's own gates. On an ESCALATE caused by unreliable pairwise judges,
+full-auto adopts the decision sheet's advisory gate-health recommendation; other
+ESCALATE reasons still stop. Deterministic gates are never waived —
+contradiction checks, calibration, gate/pick, critique, polish and publish's own
+gates all run, and any failure stops the run.
 
 ```bash
 literary-translation <slug> run                # full-auto: publish at the end (judgment stops waived, noted)

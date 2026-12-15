@@ -10,15 +10,18 @@ publish's own gates all run, and any failure stops the run with the exact
 command that unblocks the pipeline.
 
 By default `run` is full-auto: it also waives the judgment stops — a contested
-polish and a pending tokens-allow list are auto-approved with a distinct
-"auto (e2e, ...)" note, a closing waiver summary reports them, and the run
-publishes at the end through publish's own gates. `--gated` restores the
-step-by-step approval path: authoring sign-offs are still auto-approved, but a
-contested polish and a pending tokens-allow list stop the run for a human
-decision, and the run hands the publish command to the operator instead of
-running it. A decision sheet that ESCALATES (no AUTO-SELECT winner) is never
-waived in either mode — the winner stays a human decision and the run stops
-with the refusal.
+polish, a pending tokens-allow list and shadow dispositions (KEEP TARGET for
+each disagreement) are auto-approved with a distinct "auto (e2e, ...)" note, a
+closing waiver summary reports them, and the run publishes at the end through
+publish's own gates. When pairwise judging escalates because the judges are not
+order-consistent, full-auto adopts the advisory gate-health recommendation from
+the decision sheet; every other ESCALATE (missing pairs, unresolved contested
+evidence, calibration failure, a baseline lead) still stops the run.
+`--gated` restores the step-by-step approval path: authoring sign-offs are still
+auto-approved, but a contested polish, shadow dispositions and a pending
+tokens-allow list stop the run for a human, an ESCALATE winner is never
+resolved automatically, and the run hands the publish command to the operator
+instead of running it.
 """
 from __future__ import annotations
 
@@ -88,6 +91,44 @@ def _gate_pass_aliases(text):
         if m:
             out.append(m.group(1))
     return out
+
+
+def _escalation_recommendation_from_sheet(t):
+    """The gate-health recommendation when the sheet escalated on judge reliability.
+
+    Only the unreliable-pairwise-judges escalation is eligible for full-auto:
+    the gate-health ranking was added for exactly that case, where the
+    pairwise ordering is position noise rather than judgment. Other ESCALATE
+    reasons (missing pairs, contested evidence, calibration failure, a baseline
+    lead) remain human decisions.
+    """
+    sheet = t / "05_pass2" / "decision-sheet.md"
+    try:
+        text = sheet.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    if "**ESCALATE**" not in text:
+        return None
+    reason = re.search(r"\*\*ESCALATE\*\*[^\n]*\n\s*Reason:\s*([^\n]+)", text)
+    if not reason or not reason.group(1).strip().lower().startswith("judges not reliable:"):
+        return None
+    m = re.search(r"^Recommended operator choice \(gate health, advisory\):\s*([A-Za-z0-9_.-]+)\s*$",
+                  text, re.M)
+    return m.group(1) if m else None
+
+
+def _approval_note(ctx, rel):
+    """The latest recorded note for an approval row, or ''."""
+    tsv = ctx.t / "APPROVALS.tsv"
+    note = ""
+    try:
+        for line in tsv.read_text(encoding="utf-8").splitlines():
+            parts = line.split("\t")
+            if len(parts) >= 4 and parts[0] == rel:
+                note = parts[3]
+    except OSError:
+        pass
+    return note
 
 
 def _winner_from_sheet(t):
@@ -273,8 +314,19 @@ def run(ctx, args):
         stop("rank failed (see the rank output above and 05_pass2/decision-sheet.md)", rc)
     sheet_winner, why, gate_pass = _winner_from_sheet(t)
     winner, note, stop_msg, stop_rc = _resolve_winner(sheet_winner, winner_hint, gate_pass, why)
+    auto_pick = False
+    if winner is None and not gated and winner_hint is None and sheet_winner is None:
+        rec = _escalation_recommendation_from_sheet(t)
+        if rec is not None and rec in gate_pass:
+            winner = rec
+            auto_pick = True
+            note = (f"the decision sheet ESCALATES on unreliable pairwise judges; full-auto picked "
+                    f"the gate-health recommendation {rec} (the sheet's gate table confirms it is "
+                    "gate-PASS)")
     if winner is None:
         stop(stop_msg, stop_rc)
+    if auto_pick:
+        waivers.append(f"escalation pick {winner} (gate-health ranking)")
     if note:
         print(f"run: {note}")
 
@@ -346,9 +398,15 @@ def run(ctx, args):
     if rc != 0:
         stop("shadow failed (see the shadow output above)", rc)
 
-    rc = run_nested(ctx, "publish", [winner])
+    pub_args = [winner]
+    if not gated:
+        pub_args.append("--auto-dispositions")
+    rc = run_nested(ctx, "publish", pub_args)
     if rc != 0:
         stop(f"publish refused the run (see the output above) - fix the refusal, then run: {publish_cmd}", rc)
+    if not gated and _approval_note(ctx, "08_shadow/dispositions.md").startswith("auto (e2e"):
+        if "shadow dispositions" not in waivers:
+            waivers.append("shadow dispositions")
     if waivers:
         print("run: waivers used: " + "; ".join(waivers))
     return 0

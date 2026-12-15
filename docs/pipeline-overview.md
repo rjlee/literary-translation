@@ -263,15 +263,20 @@ actually does, and the important parts.
 **`run`** — the one-command, end-to-end pipeline: prep → sweep → canary → produce
 → gate/mutate → rank → idiom-audit → critique → polish, then shadow → publish.
 The default is full-auto: it publishes at the end through publish's own gates and
-waives the judgment stops — a contested polish and a pending `tokens-allow.txt`,
-each recorded with a distinct `auto (e2e, ...)` note.
+waives the judgment stops — a contested polish, a pending `tokens-allow.txt` and
+shadow dispositions (KEEP TARGET per DIFF), each recorded with a distinct
+`auto (e2e, ...)` note.
 Human sign-offs are auto-approved through the real content-addressed machinery
 (`APPROVALS.tsv`, note `auto (e2e)`, lapsing on edit), while every deterministic
 gate — contradiction checks, calibration, gate/pick, critique, polish and
 publish's own gates — still runs; any failure stops the run with the exact command
-to unblock it. Shadow dispositions are never auto-approved.
-`--gated` restores the approval stops (a contested polish and a pending
-tokens-allow need a human, and the run hands off the publish command).
+to unblock it. When `pick` ESCALATEs because the pairwise judges are not
+order-consistent, full-auto adopts the advisory gate-health recommendation from
+the decision sheet; other ESCALATE reasons (missing pairs, contested evidence,
+calibration failure, baseline lead) still stop.
+`--gated` restores the approval stops (a contested polish, shadow dispositions and
+a pending tokens-allow need a human, an ESCALATE is never auto-resolved, and the
+run hands off the publish command).
 `--winner <alias>` asserts the winner when the decision sheet ESCALATES (honoured
 only for a gate-PASS candidate, and refused when the sheet's AUTO-SELECT names a
 different candidate).
@@ -442,8 +447,9 @@ wording — diagnostic, not a gate.)
    still prints the statistics above the ranking so the operator sees why it fired.
    An escalated sheet also carries an advisory gate-health ranking (gate-PASS
    candidates ordered by recorded hard checks, pairwise strength only as a
-   tie-break) with one flagged `Recommended operator choice`; it does not
-   auto-select.
+   tie-break) with one flagged `Recommended operator choice`; `pick` does not
+   auto-select, but a full-auto `run` adopts that recommendation only for the
+   judges-not-reliable escalation.
    It writes the decision sheet
    (`05_pass2/decision-sheet.md`) — AUTO-SELECT (a winner) or ESCALATE (a human decides)
    — and is told when to escalate (missing pairs, contested adjudication), which the
@@ -480,7 +486,7 @@ time. Freshness is per candidate, not wholesale.
 
 **`factqa`** — fact-QA a final target: questions from the source, answers from the target, compared. This is the fact-QA evidence that `pick`/`polish` check at publish time.
 
-**`shadow`** — the independent re-translation, drafted with `SHADOW_MODEL` (never a producer/judge family — an explicit setting, never silently defaulted). The shadow answers the source fact questions from its own independent text and from the candidate target, and the two answer sets are diffed (`shadow-diff.md`); every DIFF — each question the two answer sets disagree on — is then dispositioned by a person in `08_shadow/dispositions.md`. Publish re-runs this against the published text.
+**`shadow`** — the independent re-translation, drafted with `SHADOW_MODEL` (never a producer/judge family — an explicit setting, never silently defaulted). The shadow answers the source fact questions from its own independent text and from the candidate target, and the two answer sets are diffed (`shadow-diff.md`); every DIFF — each question the two answer sets disagree on — is then dispositioned in `08_shadow/dispositions.md` by a person, or as `KEEP TARGET` with an `auto (e2e, shadow-dispositions)` approval when publish is called from full-auto `run` (`--auto-dispositions`). Publish re-runs this against the published text.
 
 **`read`** — the reader test: source + brief → reader questions (drafted by the question drafter); a non-producing model answers the questions from the English target alone (it must not see the source). `read --gate` turns an unanswered question into a hard failure (exit 3) — publish uses this. Reader annotations can be dropped at `07_fixes/reader-report.md` and are a first-class input for critique and polish.
 
@@ -519,7 +525,7 @@ publication gates — all four must pass:
 2. the **reader probe** (`read --gate` — every source fact question is answered
    from the target alone; a missing answer fails publish),
 3. the **shadow consensus** (every DIFF dispositioned in
-   `08_shadow/dispositions.md`),
+   `08_shadow/dispositions.md`; full-auto may auto-accept them as KEEP TARGET),
 4. the **idiom gate** (every calibrated audit finding is closed by a polish entry or
    ruled by an approved pin; a missing, stale or OPEN audit refuses).
 

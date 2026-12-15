@@ -15,8 +15,23 @@ derived from [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   verdict flips, gate notes, term/name/coverage gaps, divergent terms, stylo
   flags; pairwise strength only as tie-break) and flags
   `Recommended operator choice`. The verdict stays `ESCALATE` (the operator's
-  `--winner` is still required); the verdict summary records the same ranking
+  `--winner` is still required unless full-auto `run` adopts it for the
+  judges-not-reliable escalation); the verdict summary records the same ranking
   under `decision.escalation_ranking`.
+
+- **Full-auto `run` adopts the gate-health recommendation on a judge-reliability
+  ESCALATE.** When the decision sheet escalates because pairwise judges are not
+  order-consistent, `run` (not `--gated`, and not with an explicit `--winner`)
+  takes the sheet's `Recommended operator choice`, notes the pick, records the
+  waiver and continues. Other ESCALATE causes (missing pairs, unresolved
+  contested evidence, calibration failure, a baseline lead) still stop.
+
+- **Full-auto `run` auto-accepts shadow dispositions as KEEP TARGET.** `publish
+  --auto-dispositions` (used only by full-auto `run`) writes any missing
+  `Q<n>|KEEP TARGET|...` lines for current shadow DIFFs without overwriting
+  existing dispositions, auto-approves the file with the distinct note `auto
+  (e2e, shadow-dispositions)`, rebinds its stamp, and records the waiver. Manual
+  `publish` and `--gated` still require the human disposition/approval.
 
 - **A resumed `run` skips canary once produce is current.** Re-entering canary
   after produce could re-read the first draft's now-clean gate verdicts and

@@ -201,7 +201,7 @@ PHASES = (
     # -- orchestrate -------------------------------------------------------
     Phase("run", "orchestrate",
           "[--gated] [--no-canary] [--winner <alias>]",
-          help_text="run the pipeline end-to-end, auto-approving human sign-offs and publishing at the end (deterministic gates still run; --gated restores the approval stops and hands off the publish command)",
+          help_text="run the pipeline end-to-end, auto-approving human sign-offs (including shadow dispositions in full-auto) and publishing at the end; a judges-not-reliable ESCALATE adopts the gate-health recommendation (--gated restores the approval stops and hands off the publish command)",
           summary=False),
     # -- preflight -----------------------------------------------------------
     Phase("health", "preflight",
@@ -334,8 +334,8 @@ PHASES = (
           help_text="self-driven winner polish",
           next_hint=_hint_polish,
           budget=_budget_polish),
-    Phase("publish", "finalise", "<alias>",
-          help_text="re-run the regression and four publication gates",
+    Phase("publish", "finalise", "<alias> [--auto-dispositions]",
+          help_text="re-run the regression and four publication gates (--auto-dispositions accepts shadow DIFFs as KEEP TARGET)",
           next_hint=_hint_publish),
     Phase("idiom-check", "finalise", "<alias>",
           help_text="SUPERSEDED by idiom-audit: advisory re-rating of the critique's UNIDIOMATIC COLLOCATION phrases; never gates (kept for a second opinion)"),

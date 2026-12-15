@@ -45,8 +45,13 @@ finishes with independent cross-model evidence. Nothing reaches
    decision; run the phase, show the artefact, ask. The one exception is the
    `run` wrapper, which the user invokes explicitly for the end-to-end path:
    it records machine sign-offs (note "auto (e2e)"), and by default waives the
-   judgment stops (contested polish, pending tokens-allow) and auto-publishes.
-   `--gated` restores the approval stops, and an ESCALATE winner is never waived.
+   judgment stops (contested polish, pending tokens-allow, shadow dispositions
+   auto-accepted as KEEP TARGET) and auto-publishes. In full-auto, an ESCALATE
+   caused by unreliable/position-biased pairwise judges adopts the advisory
+   gate-health recommendation from the decision sheet; every other ESCALATE
+   (missing pairs, unresolved contested evidence, calibration failure, baseline
+   lead) still stops. `--gated` restores the approval stops and never resolves
+   an ESCALATE automatically.
 3. **Never bypass a refusal.** A refusal is a gate. Fix what it names or stop and
    ask. Do not edit the artefact underneath a gate to get past it.
 4. **Never edit an approved or stamped artefact** (approvals are
