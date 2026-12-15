@@ -987,11 +987,15 @@ def gate(ctx, args):
                       f"{a}-F not staged - the gate cannot rebuild this repair; "
                       "check the fixer output/prompt and re-run gate", file=sys.stderr)
                 raise
-            if helpers.stage_text(ctx, str(out), "", str(a_f)) == 0:
+            rc_stage = helpers.stage_text(ctx, str(out), "", str(a_f))
+            if rc_stage == 0:
                 fixsha.write_text(f"{flags_sha}\n", encoding="utf-8")
                 fixtext.write_text(f"{approvals.sha256_of(a_f)}\n", encoding="utf-8")
                 staged_f.append(f"{a}-F")
                 print(f"fixed candidate staged: {a_f}")
+            elif rc_stage == 4:
+                print(f"auto fix-gate: {a} rework rejected by edit-guards; -F not staged",
+                      file=sys.stderr)
             else:
                 print(f"auto fix-gate: {a} fixer output malformed; -F not staged", file=sys.stderr)
         else:
@@ -1335,7 +1339,8 @@ def fix_gate(ctx, args):
                 stage = t / "05_pass2" / f"{a}-F.md"
                 if a.endswith("-F"):
                     stage = t / "05_pass2" / f"{a}.md"
-                if helpers.stage_text(ctx, str(out), "", str(stage)) == 0:
+                rc_stage = helpers.stage_text(ctx, str(out), "", str(stage))
+                if rc_stage == 0:
                     sa = stage.name[:-3]
                     # The staged text is new prose: every verdict about the previous
                     # generation is stale. gate_judge_one keeps a structurally valid
@@ -1389,6 +1394,8 @@ def fix_gate(ctx, args):
                         (hot / f"{base}.fixed-text.sha").unlink(missing_ok=True)
                     shutil.rmtree(cfd, ignore_errors=True)
                     print(f"fixed candidate staged: {stage} (re-gate: literary-translation {ctx.textslug} gate; re-pick)")
+                elif rc_stage == 4:
+                    print(f"{a}: rework rejected by edit-guards; not staged", file=sys.stderr)
                 else:
                     print(f"{a}: fixer output malformed; not staged", file=sys.stderr)
         else:

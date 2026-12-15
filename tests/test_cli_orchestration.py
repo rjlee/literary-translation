@@ -2248,6 +2248,86 @@ class TestOrchestration(unittest.TestCase):
         self.assertIn("still dragging", p_text)
         self.assertNotIn("SHOULD NEVER BE STAGED", p_text)
 
+    def test_polish_loop_edit_guards_reject_leaky_rework(self):
+        # The round-2 rework copies a >=6-word run of the French source verbatim
+        # into the English -P: scores.py's edit-guards reject it at the staging
+        # seam, the loop restores the last clean -P and stops. docs/similar-
+        # projects-review.md, candidate 3. POLISH_MAX_ROUNDS=3 so neither the
+        # cap nor the call budget can preempt the rejection. (unique slug: see
+        # the comment in test_polish_loop_deadlock)
+        text = self._seed_polish_cycle("loopL")
+        # A source carrying a long French run for the leak to copy: the seed's
+        # two-word source cannot produce a GUARD_LEAK_RUN-sized match.
+        (text / "00_source" / "source.txt").write_text(
+            "Le vieux jardinier marchait le long du fleuve chaque soir quand la brune montait.\n",
+            encoding="utf-8")
+        CD = text / "crit"
+        CD.mkdir(parents=True, exist_ok=True)
+        # Round-1 re-critique: a new finding against the -P the fixer will stage
+        # ("rewritten here" is present in it and absent from the approved list).
+        for i in (1, 2):
+            (CD / f"run-{i}.txt").write_text(
+                'P1|RHYTHM|"rewritten here" vs « le texte » - stilted\n', encoding="utf-8")
+        # Round-2 re-critique: a DIFFERENT span, still present in the round-1
+        # rework, so the recurrence detector does not fire and the loop proceeds
+        # to the second rework - the one the guards will reject.
+        for i in (3, 4):
+            (CD / f"run-{i}.txt").write_text(
+                'P1|RHYTHM|"old rendering" vs « la phrase » - stiff\n', encoding="utf-8")
+        PD = text / "pol"
+        PD.mkdir(parents=True, exist_ok=True)
+        (PD / "fix-1.txt").write_text(
+            "the winner text was rewritten here\nFIXLOG\nP1 - re-translated\n", encoding="utf-8")
+        (PD / "fix-2.txt").write_text(
+            "the winner stands fully corrected beyond the old rendering\nFIXLOG\nP1 - re-translated\n",
+            encoding="utf-8")
+        # The rejected rework: keeps the required term but copies nine consecutive
+        # source words verbatim into the English text.
+        (PD / "fix-3.txt").write_text(
+            "the winner stands corrected - le vieux jardinier marchait le long du fleuve chaque soir\n"
+            "FIXLOG\nP1 - re-translated\n", encoding="utf-8")
+        r = self.run_cli("loopL", "polish", "ds-A", env={
+            "POLISH_MAX_ROUNDS": "3", "FAKE_CRITIQUE_DIR": str(CD), "FAKE_POLISH_DIR": str(PD)})
+        self.assertEqual(r.rc, 0, r.text)
+        report = (text / "09_final" / "polish-report.md").read_text(encoding="utf-8")
+        self.assertIn("stop: edit-guards rejected the rework - kept last clean -P", report)
+        self.assertIn("edit-guards rejected", r.text)
+        # All three fixer files were consumed; the third was rejected, not staged.
+        self.assertEqual((PD / "counter").read_text(encoding="utf-8"), "3", r.text)
+        self.assertEqual((CD / "counter").read_text(encoding="utf-8"), "4", r.text)
+        # The kept -P is the round-1 rework; the leak never reached disk.
+        p_text = (text / "05_pass2" / "ds-A-P.md").read_text(encoding="utf-8")
+        self.assertIn("stands fully corrected beyond the old rendering", p_text)
+        self.assertNotIn("le vieux jardinier", p_text)
+
+    def test_polish_standalone_rejects_leaky_stage_and_keeps_old_p(self):
+        # Single-cycle polish (the POLISH_MAX_ROUNDS=1 default): a fixer output
+        # that copies the source verbatim into the -P is refused at staging, the
+        # previous -P survives untouched (check-fixlog has already overwritten
+        # it by the time the guards fire, so the seam restores it) and the
+        # phase exits 1 naming the rejection. (unique slug: see
+        # test_polish_loop_deadlock)
+        text = self._seed_polish_cycle("loopM")
+        (text / "00_source" / "source.txt").write_text(
+            "Le vieux jardinier marchait le long du fleuve chaque soir quand la brune montait.\n",
+            encoding="utf-8")
+        # A previous -P exists, so the stage replaces it and the guards judge
+        # the delta between the two.
+        p_file = text / "05_pass2" / "ds-A-P.md"
+        prev_p = "the winner text was rewritten here and stands complete and correct\n"
+        p_file.write_text(prev_p, encoding="utf-8")
+        PD = text / "pol"
+        PD.mkdir(parents=True, exist_ok=True)
+        (PD / "fix-1.txt").write_text(
+            "the winner stands corrected - le vieux jardinier marchait le long du fleuve chaque soir\n"
+            "FIXLOG\nP1 - re-translated\n", encoding="utf-8")
+        r = self.run_cli("loopM", "polish", "ds-A", env={"FAKE_POLISH_DIR": str(PD)})
+        self.assertEqual(r.rc, 1, r.text)
+        self.assertIn("edit-guards rejected the staged text", r.text)
+        self.assertIn("nothing staged", r.text)
+        # The rejected replacement never reached disk; the old -P is intact.
+        self.assertEqual(p_file.read_text(encoding="utf-8"), prev_p)
+
     def test_polish_loop_call_budget(self):
         # POLISH_MAX_CALLS=2: the initial fixer + regression calls already exhaust
         # the budget, so the loop stops after the round-1 re-critique with the -P

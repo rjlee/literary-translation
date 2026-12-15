@@ -945,7 +945,8 @@ def _polish_refine_loop(ctx, alias, p, src, qfile, brief, glos, cand, model,
         if rc_stage != 0:
             if before is not None:
                 p_file.write_text(before, encoding="utf-8")
-            stop = "fixer output malformed - kept last clean -P"
+            stop = ("edit-guards rejected the rework - kept last clean -P" if rc_stage == 4
+                    else "fixer output malformed - kept last clean -P")
             break
         # Regression re-check on the reworked -P.
         helpers.clear_polished_verdicts(ctx, p)
@@ -1082,7 +1083,11 @@ def polish(ctx, args):
                            require_log=True,
                            fixlog_out=str(t / "07_fixes" / f"{alias}.fixlog.md"))
     if rc != 0:
-        _stderr("polish: fixer output malformed - nothing staged (fix the model output or re-run polish)")
+        if rc == 4:
+            _stderr("polish: edit-guards rejected the staged text - nothing staged "
+                    "(the violations above name the fault; fix the text or re-run polish)")
+        else:
+            _stderr("polish: fixer output malformed - nothing staged (fix the model output or re-run polish)")
         raise SystemExit(1)
     if reuse and old_p is not None:
         new_p = p_file.read_text(encoding="utf-8") if p_file.is_file() else None
@@ -1116,7 +1121,8 @@ def polish(ctx, args):
                     continue
             except SystemExit:
                 pass
-            _stderr("polish: auto-repair did not apply (nothing flagged, or malformed fixer output)")
+            _stderr("polish: auto-repair did not apply (nothing flagged, malformed "
+                    "fixer output, or the edit-guards rejected the repair)")
         break
     # Bind the regression to this exact -P. A missing stamp makes publish refuse,
     # so this is not optional — refuse loudly rather than report a clean -P.

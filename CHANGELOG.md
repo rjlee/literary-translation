@@ -19,6 +19,23 @@ derived from [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   alone would generate false assurance. From
   `docs/similar-projects-review.md`, candidate 2.
 
+- **`scores.py edit-guards <before> <after> <source>` — deterministic quality
+  guards on a fixer-staged replacement, wired into the staging seam every
+  repair path goes through.** A fixer rewrites whole texts rather than patching
+  spans, so the guards judge the diff the fixer actually wrote: silent deletion
+  (below a 0.4x token floor), newly written runs of >= 6 words matching the
+  source verbatim, and — for the French profile — a rewrite whose new words are
+  dominated by French function words (> 38%, Tolmach's measured threshold) all
+  refuse the stage (exit 1, one labelled line per violation; exit 2 on
+  missing/unreadable/empty inputs). Runs already present in the previous text
+  are exempt — re-emphasising existing prose is not new writing — so untouched
+  passages (titles, epigraphs, pinned names) can never trip a leak flag.
+  Non-French profiles skip the filler rule loudly rather than guessing; an
+  unusable input warns and does not block the stage. Tolmach's
+  trailing-repetition rule is deliberately not ported — our edits are
+  whole-text, and consecutive-duplicate detection lives in coverage-backstop.
+  From `docs/similar-projects-review.md`, candidate 3.
+
 ### Changed
 
 - **The polish refinement loop stops on a recurring objection instead of
@@ -39,6 +56,17 @@ derived from [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   instead of spending another gate + fact-QA round to learn the same thing.
   Invocation-local state; the persistent one-repair-per-run ledger semantics
   are unchanged. From `docs/similar-projects-review.md`, candidate 1.
+
+- **Repair staging can refuse an edit.** `polish` reworks, `fix-gate` repairs
+  and the gate's auto-repair all stage through `helpers.stage_text`; a staged
+  replacement that trips the edit-guards is refused and the destination keeps
+  its previous content — the stage restores it, because the fixer-output split
+  has already written the replacement by the time the guards judge it — and the
+  polish refinement loop records the rejection as its stop reason
+  (`edit-guards rejected the rework - kept last clean -P`). Purely additive
+  stopping power: it never approves anything, and a first write (no previous
+  text to replace) is unguarded by design. From
+  `docs/similar-projects-review.md`, candidate 3.
 
 ### Fixed
 

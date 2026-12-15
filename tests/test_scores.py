@@ -4701,5 +4701,155 @@ class TestObjectionKeys(unittest.TestCase):
         self.assertFalse(scores.objections_overlap((), ()))
 
 
+# ---------- edit-guards on fixer-staged replacements (candidate 3) ----------
+
+class TestEditGuards(unittest.TestCase):
+    """Deterministic quality guards on what a fixer actually wrote.
+
+    The guards judge the DELTA between the text being replaced and the staged
+    replacement, against the source it translates: silent deletion, verbatim
+    source leakage and a French function-word skeleton in the new words all
+    refuse the stage. See the section comment above cmd_edit_guards in
+    scores.py for why only delta tokens are judged."""
+
+    SRC = ("Le vieux jardinier marchait le long du fleuve chaque soir "
+           "quand la brune montait.\n")
+
+    def setUp(self):
+        self.d = tempfile.mkdtemp()
+
+    def _run(self, before, after, source=None):
+        b = tmpfile(self.d, "before.txt", before)
+        a = tmpfile(self.d, "after.txt", after)
+        s = tmpfile(self.d, "source.txt", self.SRC if source is None else source)
+        return run_scores("edit-guards", b, a, s)
+
+    def test_clean_rewrite_passes(self):
+        r = self._run("The old gardener tended the banks every evening when the river rose.",
+                      "Each night the aged gardener walked the riverbank as the water climbed.")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("ok", r.stdout)
+
+    def test_silent_deletion_rejected(self):
+        r = self._run("word " * 20, "gone")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("shrink", r.stdout)
+
+    def test_verbatim_source_leak_rejected(self):
+        r = self._run("The old gardener walked the bank.",
+                      "The old gardener walked the bank while le vieux jardinier "
+                      "marchait le long du fleuve chaque soir.")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("leak", r.stdout)
+        self.assertIn("le vieux jardinier marchait le long", r.stdout)
+
+    def test_insertion_only_leak_is_caught(self):
+        # Regression: difflib reports an insert with an EMPTY before-range; the
+        # delta must be taken from the after-range or pure additions slip past
+        # every rule. This is the shape a fixer produces when it appends a
+        # copied source passage without touching the rest.
+        base = "The old gardener walked the bank."
+        r = self._run(base, base + " Le vieux jardinier marchait le long du fleuve.")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("leak", r.stdout)
+
+    def test_leak_already_in_previous_text_is_exempt(self):
+        # A run the fixer did not newly write - it was already in the previous
+        # text - is not new leakage: re-emphasising existing prose is allowed.
+        run = "le vieux jardinier marchait le long du fleuve"
+        before = f"The garden thrived. {run} every single evening."
+        after = f"The garden thrived greatly. {run} every single evening."
+        r = self._run(before, after)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_french_function_word_skeleton_rejected(self):
+        r = self._run("The garden was quiet.",
+                      "dans le jardin les oiseaux chantaient et la eau brillait sous le soleil")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("filler", r.stdout)
+
+    def test_small_delta_is_not_judged_for_filler(self):
+        # Below GUARD_FILLER_MIN_TOKENS the filler share is noise, not evidence:
+        # three French words appended to an English sentence do not reject.
+        r = self._run("The cat slept.", "The cat slept le chat dort")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_missing_input_exits_2(self):
+        r = run_scores("edit-guards", os.path.join(self.d, "nope"),
+                       os.path.join(self.d, "nope2"), os.path.join(self.d, "nope3"))
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("missing", r.stderr)
+
+    def test_empty_source_exits_2(self):
+        a = tmpfile(self.d, "a.txt", "anything at all here")
+        b = tmpfile(self.d, "b.txt", "something else here")
+        s = tmpfile(self.d, "s.txt", "   \n")
+        r = run_scores("edit-guards", b, a, s)
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("no content", r.stderr)
+
+    def test_non_french_profile_skips_filler_guard(self):
+        # In-process: the active profile is module state, so this cannot go
+        # through the subprocess helper. The leak rule still applies under a
+        # non-French profile; only the filler judgement is skipped, loudly.
+        import contextlib
+        import io
+        from types import SimpleNamespace
+        spanish = SimpleNamespace(article_regex=r"(el|la)", stop_words=frozenset({"el", "la"}),
+                                  source_name="Spanish")
+        scores.set_profile(spanish)
+        try:
+            b = tmpfile(self.d, "nb.txt", "The garden was quiet.")
+            a = tmpfile(self.d, "na.txt", "dans le jardin les oiseaux chantaient et la eau brillait")
+            s = tmpfile(self.d, "ns.txt", self.SRC)
+            buf = io.StringIO()
+            code = 0
+            with contextlib.redirect_stdout(buf):
+                try:
+                    scores.cmd_edit_guards([b, a, s])
+                except SystemExit as e:
+                    code = e.code
+            out = buf.getvalue()
+            self.assertEqual(code, 0, out)
+            self.assertIn("filler guard skipped", out)
+            self.assertNotIn("filler:", out)
+        finally:
+            scores.set_profile(None)
+
+    def test_guard_tokens_fold_accents_and_split_apostrophes(self):
+        toks = scores._guard_tokens("École de l'arbre! ÇA va?")
+        for expected in ("ecole", "de", "l", "arbre", "ca", "va"):
+            self.assertIn(expected, toks)
+
+    def test_guard_delta_returns_after_ranges(self):
+        # The opcodes carry both sides; the guards judge only what was WRITTEN,
+        # so the returned ranges index the AFTER list. An insert has an empty
+        # before-range - judging that instead would miss pure additions.
+        self.assertEqual(scores._guard_delta(["a", "b", "c"], ["a", "x", "y", "z"]), [(1, 4)])
+        self.assertEqual(scores._guard_delta(["a"], ["a", "b", "c"]), [(1, 3)])
+        self.assertEqual(scores._guard_delta(["a", "b"], ["a", "b"]), [])
+
+    def test_guard_french_words_pinned_to_language_data(self):
+        # GUARD_FRENCH_WORDS is derived from languages.py's French data minus
+        # the English-collision words, plus two documented additions. Pin the
+        # derivation so neither side can drift silently.
+        import unicodedata
+        sys.path.insert(0, str(REPO))
+        from literary_translation import languages as L
+
+        def fold(t):
+            t = unicodedata.normalize("NFD", t)
+            return re.sub(r"[\u0300-\u036f]", "", t).casefold()
+
+        excluded = {"a", "car", "son", "ton", "as", "plus", "non", "oui", "encore",
+                    "fait", "dit", "vers"}
+        additions = {"ma", "nos"}  # absent from the frequency table, no collision
+        src_data = {fold(w) for w in set(L._FRENCH_FREQ) | set(L._FRENCH_STOP)}
+        self.assertEqual(scores.GUARD_FRENCH_WORDS, (src_data - excluded) | additions)
+        # Members are stored accent-folded; a member whose folded form differs
+        # could never match a tokenised text.
+        self.assertEqual([w for w in sorted(scores.GUARD_FRENCH_WORDS) if fold(w) != w], [])
+
+
 if __name__ == "__main__":
     unittest.main()

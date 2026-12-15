@@ -327,6 +327,140 @@ class TestStageText(unittest.TestCase):
         self.assertEqual(rc, 2)
 
 
+class TestStageTextEditGuards(unittest.TestCase):
+    """The staging seam runs scores.py's edit-guards on a replacement of an
+    existing destination (candidate 3 of docs/similar-projects-review.md) and
+    restores the destination when they reject: check-fixlog has already written
+    the rejected text by then, so "not staged" only holds if the seam puts the
+    previous version back."""
+
+    SRC = ("Le vieux jardinier marchait le long du fleuve chaque soir "
+           "quand la brune montait.\n")
+    PREV = "the winner text was rewritten here and stands complete\n"
+    REJECTING = ("the winner stands corrected - le vieux jardinier marchait "
+                 "le long du fleuve chaque soir\nFIXLOG\nP1 - re-translated\n")
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.t = Path(self._tmp.name)
+        self.src = self.t / "source.txt"
+        self.src.write_text(self.SRC, encoding="utf-8")
+        self.ctx = SimpleNamespace(t=self.t, textslug="guard-seam", src_file=lambda: self.src)
+        self.dest = self.t / "05_pass2" / "ds-P.md"
+        self.dest.parent.mkdir(parents=True, exist_ok=True)
+        self.out = self.t / "fixer-out.md"
+        self.out.write_text(self.REJECTING, encoding="utf-8")
+        # Filled by the fake while the guard dispatch is live: the previous-text
+        # temp file is deleted before stage_text returns, so its content must be
+        # captured at call time.
+        self.guard_before = None
+
+    def _fake_run_scores(self, calls, guard_rc=1):
+        """A fake run_scores that mimics check-fixlog writing --out, and records
+        every dispatch so the seam's decisions can be asserted. The write uses
+        plain open() so a test that patches Path.write_text (to force a failed
+        restore) does not break the fixture itself."""
+
+        def fake(sub, argv):
+            calls.append((sub, list(argv)))
+            if sub == "check-fixlog":
+                # The splitter writes the staged replacement over the destination.
+                out = argv[argv.index("--out") + 1]
+                with open(out, "w", encoding="utf-8") as fh:
+                    fh.write(Path(argv[0]).read_text(encoding="utf-8"))
+                return 0
+            if sub == "edit-guards":
+                self.guard_before = Path(argv[0]).read_text(encoding="utf-8")
+                return guard_rc
+            return 0
+
+        return fake
+
+    def test_guard_rejection_restores_the_previous_text(self):
+        self.dest.write_text(self.PREV, encoding="utf-8")
+        calls = []
+        err = io.StringIO()
+        with mock.patch.object(helpers.checks, "run_scores", self._fake_run_scores(calls)):
+            with contextlib.redirect_stderr(err):
+                rc = helpers.stage_text(self.ctx, str(self.out), "", str(self.dest))
+        self.assertEqual(rc, 4)
+        self.assertIn("edit-guards rejected", err.getvalue())
+        # The rejected text never survives on disk: the previous version is back.
+        self.assertEqual(self.dest.read_text(encoding="utf-8"), self.PREV)
+        # The guards judged the delta between the previous text and the staged
+        # replacement, against the source.
+        guard_calls = [(s, a) for s, a in calls if s == "edit-guards"]
+        self.assertEqual(len(guard_calls), 1)
+        _, gargv = guard_calls[0]
+        self.assertEqual(gargv[1], str(self.dest))
+        self.assertEqual(gargv[2], str(self.src))
+        self.assertEqual(self.guard_before, self.PREV)
+
+    def test_failed_restore_is_reported_loudly(self):
+        # A refused stage whose restore hits an OSError must say so: otherwise
+        # callers believe "not staged" while the rejected text sits on disk.
+        self.dest.write_text(self.PREV, encoding="utf-8")
+        calls = []
+        err = io.StringIO()
+        with mock.patch.object(helpers.checks, "run_scores", self._fake_run_scores(calls)):
+            with mock.patch.object(Path, "write_text", side_effect=OSError("disk full")):
+                with contextlib.redirect_stderr(err):
+                    rc = helpers.stage_text(self.ctx, str(self.out), "", str(self.dest))
+        self.assertEqual(rc, 4)  # the rejection stands regardless
+        self.assertIn("could not restore", err.getvalue())
+        # Restore failed, so the rejected replacement is what sits on disk -
+        # which is exactly why the warning must name the mess.
+        self.assertIn("le vieux jardinier", self.dest.read_text(encoding="utf-8"))
+
+    def test_unusable_guard_input_fails_open(self):
+        # scores' rc 2 (missing/unreadable input) is an environment fault, not a
+        # defect in the edit: the stage proceeds.
+        self.dest.write_text(self.PREV, encoding="utf-8")
+        calls = []
+        with mock.patch.object(helpers.checks, "run_scores",
+                               self._fake_run_scores(calls, guard_rc=2)):
+            rc = helpers.stage_text(self.ctx, str(self.out), "", str(self.dest))
+        self.assertEqual(rc, 0)
+        # Fail-open means the staged replacement stays put (no restore).
+        self.assertNotEqual(self.dest.read_text(encoding="utf-8"), self.PREV)
+        self.assertIn("le vieux jardinier", self.dest.read_text(encoding="utf-8"))
+
+    def test_no_source_file_skips_the_guards(self):
+        self.dest.write_text(self.PREV, encoding="utf-8")
+        calls = []
+        ctx = SimpleNamespace(t=self.t, textslug="guard-seam", src_file=lambda: None)
+        err = io.StringIO()
+        with mock.patch.object(helpers.checks, "run_scores", self._fake_run_scores(calls)):
+            with contextlib.redirect_stderr(err):
+                rc = helpers.stage_text(ctx, str(self.out), "", str(self.dest))
+        self.assertEqual(rc, 0)
+        self.assertEqual([s for s, _ in calls], ["check-fixlog"])
+        self.assertIn("no source file found", err.getvalue())
+
+    def test_no_context_skips_the_guards(self):
+        # ctx=None cannot resolve a source file: skip loudly, never block.
+        self.dest.write_text(self.PREV, encoding="utf-8")
+        calls = []
+        err = io.StringIO()
+        with mock.patch.object(helpers.checks, "run_scores", self._fake_run_scores(calls)):
+            with contextlib.redirect_stderr(err):
+                rc = helpers.stage_text(None, str(self.out), "", str(self.dest))
+        self.assertEqual(rc, 0)
+        self.assertEqual([s for s, _ in calls], ["check-fixlog"])
+        self.assertIn("no text context available", err.getvalue())
+
+    def test_first_write_never_invokes_the_guards(self):
+        # Nothing to protect on a first write: no previous text exists to diff
+        # against, so the guards are skipped entirely.
+        calls = []
+        with mock.patch.object(helpers.checks, "run_scores", self._fake_run_scores(calls)):
+            rc = helpers.stage_text(self.ctx, str(self.out), "", str(self.dest))
+        self.assertEqual(rc, 0)
+        self.assertEqual([s for s, _ in calls], ["check-fixlog"])
+        self.assertTrue(self.dest.is_file())
+
+
 class TestCandStampFailure(unittest.TestCase):
     """review 2026-12-08 finding 5: a failed stamp write must abort at the write
     site, not surface later as a confusing MISSING/STALE rejection that blames

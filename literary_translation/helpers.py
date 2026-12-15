@@ -834,16 +834,34 @@ def _strip_leading_meta(path):
 
 def stage_text(ctx, model_output, list_path, dest, require_log=False, fixlog_out=None):
     """Stage a fixer's output: meta-strip the raw file, split it via check-fixlog,
-    and write the staged text (+ FIXLOG) out.
+    write the staged text (+ FIXLOG) out, then run the deterministic edit-guards.
 
     Every staging path goes through here so the meta-note pre-strip — the one
     failure mode the fixer output reliably produced — is applied at the seam,
     not per-caller. ``fixlog_out`` is passed through to check-fixlog's
     --fixlog-out (the polish phase keeps the FIXLOG).
-    """
+
+    When the destination already holds a previous version (a repair replacing an
+    existing candidate or -P), the staged replacement is additionally judged by
+    scores.py's edit-guards against that version and the source text: silent
+    deletion, verbatim source leakage, or a French function-word skeleton in the
+    newly written words refuses the stage. Rejection returns 4 (callers treat
+    any non-zero as "do not stage"); the destination is restored to its
+    previous content before returning, so "not staged" holds for every caller
+    even though check-fixlog has already written the replacement. The rejection
+    line names the cause on stderr. A first write has nothing to protect and
+    skips the guards, as does a context with no resolvable source — an
+    environment fault must not block staging of an otherwise valid edit."""
     import os
     prepared = _strip_leading_meta(model_output)
+    prev = None
     try:
+        dest_path = Path(dest)
+        if dest_path.is_file():
+            try:
+                prev = dest_path.read_text(encoding="utf-8")
+            except OSError:
+                prev = None
         argv = [prepared]
         if list_path:
             argv.append(list_path)
@@ -852,13 +870,60 @@ def stage_text(ctx, model_output, list_path, dest, require_log=False, fixlog_out
             argv += ["--fixlog-out", fixlog_out]
         if require_log:
             argv.append("--require-log")
-        return checks.run_scores("check-fixlog", argv)
+        rc = checks.run_scores("check-fixlog", argv)
+        if rc == 0 and prev is not None:
+            rc = _stage_edit_guards(ctx, prev, dest)
+            if rc == 4:
+                # check-fixlog has already written the rejected replacement over
+                # the previous text; put it back so the stage never leaves a
+                # refused edit on disk. A failed restore is reported loudly: the
+                # violation line above names the fault, this names the mess.
+                try:
+                    Path(dest).write_text(prev, encoding="utf-8")
+                except OSError as e:
+                    print(f"stage: WARNING - could not restore {dest} after the guard "
+                          f"rejection ({e}); the rejected replacement is on disk",
+                          file=sys.stderr)
+        return rc
     finally:
         if prepared != model_output:
             try:
                 os.unlink(prepared)
             except Exception:
                 pass
+
+
+def _stage_edit_guards(ctx, prev_text, dest):
+    """Judge a staged replacement of ``dest`` with edit-guards. Returns 0 when
+    clean or deliberately skipped, 4 when the guards rejected the edit (the
+    caller must not stage). Fail-open on unusable inputs (scores' rc 2): a
+    missing or unreadable input is an environment fault, not a defect in the
+    edit, and every production caller has verified its inputs before staging."""
+    if ctx is None:
+        print("stage: edit-guards skipped - no text context available", file=sys.stderr)
+        return 0
+    src = ctx.src_file()
+    if src is None:
+        print("stage: edit-guards skipped - no source file found", file=sys.stderr)
+        return 0
+    fd, prev_path = tempfile.mkstemp(prefix="lt-guard-prev-", suffix=".txt")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(prev_text)
+        rc = checks.run_scores("edit-guards", [prev_path, dest, str(src)])
+        if rc == 1:
+            print(f"stage: edit-guards rejected {dest} - not staged (violations above)",
+                  file=sys.stderr)
+            return 4
+        if rc == 2:
+            print("stage: edit-guards could not run (inputs unusable) - not blocking the stage",
+                  file=sys.stderr)
+        return 0
+    finally:
+        try:
+            os.unlink(prev_path)
+        except OSError:
+            pass
 
 
 def verify_polished(ctx, alias_p, qfile):

@@ -42,6 +42,11 @@ Subcommands:
   coverage-backstop <source> <target>
                  advisory structural coverage check (paragraph parity,
                  length-ratio band, repeated blocks); informs, never gates
+  edit-guards   <before> <after> <source>
+                 deterministic quality guards on a fixer-staged replacement:
+                 silent deletion, verbatim source leakage and French
+                 function-word skeletons in the newly written words refuse
+                 the stage; exit 1 on violations, 2 on unusable inputs
   idiom-candidates <critique> <out> [--category CAT]
                  extract the quoted spans of the idiomaticity entries (IDIOMnn|phrase)
   idiom-report   <verdicts> <candidates> <out>
@@ -83,6 +88,7 @@ import math
 import os
 import re
 import sys
+import unicodedata
 from collections import Counter
 from datetime import datetime, timezone
 
@@ -6580,6 +6586,162 @@ def cmd_coverage_backstop(argv):
           "(advisory - judge-marked alignment remains the coverage authority)")
 
 
+# --- edit-guards on fixer-staged repairs (docs/similar-projects-review.md, candidate 3) ---
+# Tolmach refuses a proposed edit when pure string checks say the replacement is
+# worse than what it replaces: source-language leakage into the replacement,
+# silent deletion, repeated filler. Our fixers rewrite whole texts rather than
+# patching spans, so the guards judge what the fixer ACTUALLY WROTE: the diff
+# between the text being replaced and the staged text. Two consequences shape
+# the rules:
+#   - only delta tokens are judged, so passages the fixer left alone (legitimate
+#     French titles, epigraphs, pinned names) can never trigger a leak flag;
+#   - a delta n-gram that already appeared in the previous text is likewise
+#     exempt: re-emphasising an existing phrase is not new leakage.
+# Deliberately NOT ported: Tolmach's trailing-repetition rule - their patches are
+# span-anchored, ours are whole-text, and consecutive-duplicate detection lives
+# in coverage-backstop. A rejected edit only ever refuses to stage; it never
+# approves anything, so the guards are additive stopping power.
+# Exit codes follow house convention: 0 clean, 1 on violations (one labelled line
+# each), 2 when the inputs are unusable (missing file, empty source).
+
+GUARD_LEAK_RUN = 6          # prozetta/Tolmach: >= 6 consecutive folded words shared with the source
+GUARD_SHRINK_FLOOR = 0.4    # Tolmach: a replacement below 0.4x the original is a silent deletion
+GUARD_FILLER_SHARE = 0.38   # Tolmach, measured over 12,506 paragraphs: > 38% function words
+GUARD_FILLER_MIN_TOKENS = 4  # tiny deltas are noise; do not judge a filler share on them
+
+# French function words for the filler-skeleton guard. Derived from this repo's
+# own language data (languages.py's French frequency-table keys plus the French
+# stop-word profile), minus every member that collides with an ordinary English
+# word - counting those would flag legitimate English. Three derivational notes,
+# all pinned by drift tests in tests/test_scores.py:
+#   - members are written in their ACCENT-FOLDED form, because _guard_tokens
+#     strips accents before comparing ("être" matches as "etre");
+#   - collisions excluded outright: "a" (folds from "à"), "car", "son", "ton",
+#     "as", "plus", "non", "oui", "dit", "fait", "vers" (English: a line of
+#     poetry), and "encore" (common enough in English prose that a stray hit
+#     would erode trust in the guard);
+#   - "ma" and "nos" are deliberate additions beyond the source data: the
+#     frequency table simply omits them, and neither collides with English.
+# What remains is the grammatical skeleton (articles, pronouns, prepositions,
+# auxiliaries, conjunctions) - exactly what a leaked French sentence is made of.
+GUARD_FRENCH_WORDS = frozenset("""
+ai au aux avoir avait avec alors aussi bien ca ce cela chez comme dans de des
+donc dont du elle elles en entre est et etait etre il ils je la le les lui
+leur leurs mais ma meme mes moi moins mon ne notre nos nous ont ou pas par
+peut pour quand que qui quoi sa ses se si sont sans sous sur suis tes toi
+tout tous toute toutes tres tu un une uns votre vos vous
+""".split())
+
+_GUARD_MARK_RE = re.compile(r"[\u0300-\u036f]")  # combining marks left by NFD
+
+
+def _guard_tokens(text):
+    """Folded word tokens for guard comparisons: NFD-normalised, accents
+    stripped, case-folded, punctuation-delimited. 'École' == 'ecole';
+    "l'arbre" -> ['l', 'arbre']; digits kept as tokens."""
+    folded = unicodedata.normalize("NFD", text or "")
+    folded = _GUARD_MARK_RE.sub("", folded).casefold()
+    return re.findall(r"\w+", folded, flags=re.UNICODE)
+
+
+def _guard_ngrams(tokens, n):
+    """The n-word windows of a token list (empty when shorter than n)."""
+    if len(tokens) < n:
+        return []
+    return [tuple(tokens[i:i + n]) for i in range(len(tokens) - n + 1)]
+
+
+def _guard_delta(before_tokens, after_tokens):
+    """(start, end) spans of `after_tokens` the fixer actually wrote.
+
+    Opcodes carry both sides; the guard judges only what was WRITTEN, so the
+    returned ranges index the AFTER list - for "insert" that is the whole new
+    stretch (the before range is empty), for "replace" it is the swapped-in
+    tokens. autojunk is off deliberately: the default heuristic treats frequent
+    elements as junk and would hide diffs concentrated on common words - exactly
+    where a leaked skeleton lives."""
+    sm = difflib.SequenceMatcher(None, before_tokens, after_tokens, autojunk=False)
+    return [(j1, j2) for tag, _i1, _i2, j1, j2 in sm.get_opcodes()
+            if tag in ("replace", "insert")]
+
+
+def cmd_edit_guards(argv):
+    """edit-guards <before> <after> <source>
+
+    Deterministic quality gates on a fixer-staged edit: the staged text replaces
+    <before>, judged against the <source> it translates. Refuses (exit 1, one
+    labelled line per violation) on silent deletion, on newly written runs of
+    >= GUARD_LEAK_RUN words matching the source verbatim, or — for a French
+    profile — on a rewrite whose newly written tokens are dominated by French
+    function words. Exit 2 on missing/unreadable inputs or an empty source.
+    See the section comment above for why only delta tokens are judged."""
+    ap = argparse.ArgumentParser(prog="scores.py edit-guards")
+    ap.add_argument("before")
+    ap.add_argument("after")
+    ap.add_argument("source")
+    a = ap.parse_args(argv)
+    for p in (a.before, a.after, a.source):
+        if not os.path.exists(p):
+            print(f"edit-guards: missing {p}", file=sys.stderr)
+            sys.exit(2)
+    try:
+        before_text = read(a.before)
+        after_text = read(a.after)
+        source_text = read(a.source)
+    except OSError as e:
+        print(f"edit-guards: unreadable input: {e}", file=sys.stderr)
+        sys.exit(2)
+    if not source_text.strip():
+        print("edit-guards: source carries no content - nothing to judge", file=sys.stderr)
+        sys.exit(2)
+    before_tokens = _guard_tokens(before_text)
+    after_tokens = _guard_tokens(after_text)
+    source_tokens = _guard_tokens(source_text)
+    violations = []
+    # 1. Silent deletion: the rewrite dropped most of what was there.
+    if before_tokens and len(after_tokens) < GUARD_SHRINK_FLOOR * len(before_tokens):
+        violations.append(
+            f"shrink: staged text is {len(after_tokens)}/{len(before_tokens)} tokens "
+            f"({len(after_tokens) / len(before_tokens):.2f}x) - below the "
+            f"{GUARD_SHRINK_FLOOR} floor; silent deletion suspected")
+    # 2. Source leakage: newly written words reproducing the source verbatim.
+    # Runs already present in the previous text are exempt (not new writing).
+    delta_spans = _guard_delta(before_tokens, after_tokens)
+    src_grams = set(_guard_ngrams(source_tokens, GUARD_LEAK_RUN))
+    old_grams = set(_guard_ngrams(before_tokens, GUARD_LEAK_RUN))
+    leak_hits = []
+    for i1, i2 in delta_spans:
+        for g in _guard_ngrams(after_tokens[i1:i2], GUARD_LEAK_RUN):
+            if g in src_grams and g not in old_grams:
+                leak_hits.append(g)
+    if leak_hits:
+        violations.append(
+            f"leak: {len(leak_hits)} new run(s) of >= {GUARD_LEAK_RUN} words match the "
+            f"source verbatim; first: \"{' '.join(leak_hits[0])}\"")
+    # 3. Filler skeleton: the rewrite is mostly French grammar words. Only the
+    # French profile has a curated function-word list; other profiles skip this
+    # guard loudly rather than guessing.
+    if _ACTIVE_SOURCE_NAME.lower() != "french":
+        print("edit-guards: filler guard skipped (active profile is not French)")
+    else:
+        delta_tokens = [t for i1, i2 in delta_spans for t in after_tokens[i1:i2]]
+        if len(delta_tokens) >= GUARD_FILLER_MIN_TOKENS:
+            filler = sum(1 for t in delta_tokens if t in GUARD_FRENCH_WORDS)
+            share = filler / len(delta_tokens)
+            if share > GUARD_FILLER_SHARE:
+                violations.append(
+                    f"filler: {filler}/{len(delta_tokens)} newly written tokens are French "
+                    f"function words ({share:.0%} > {GUARD_FILLER_SHARE:.0%}) - the source "
+                    "skeleton is leaking into the rewrite")
+    if violations:
+        print(f"edit-guards: REJECTED {len(violations)} violation(s)")
+        for v in violations:
+            print(f"  - {v}")
+        sys.exit(1)
+    print(f"edit-guards: ok ({len(after_tokens)} tokens compared, "
+          f"{sum(i2 - i1 for i1, i2 in delta_spans)} rewritten)")
+
+
 def cmd_polish_review(argv):
     """polish-review --changes <f> --dir <verdicts> --alias <a> [--out-flags <f>]
 
@@ -7094,6 +7256,8 @@ def main():
         cmd_tokens_diff(argv)
     elif sub == "coverage-backstop":
         cmd_coverage_backstop(argv)
+    elif sub == "edit-guards":
+        cmd_edit_guards(argv)
     elif sub == "idiom-candidates":
         cmd_idiom_candidates(argv)
     elif sub == "idiom-report":

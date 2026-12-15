@@ -212,13 +212,19 @@ Recorded with reasons, because each looks attractive in isolation:
 
 ## Suggested next step
 
-Candidates 1 (deadlock detection) and 2's language-agnostic half (coverage
-backstop, advisory) are **implemented** — see CHANGELOG under [Unreleased]
-(2026-12-15): recurring-objection stops in the polish refinement loop and the
-rank contested-repair path, plus `scores.py coverage-backstop`. The remaining
-candidates below were evaluated and left unadopted for now (each with reasons
-above); candidate 3 (edit-guards on repair spans) is the natural next if this
-list is revisited.
+Candidates 1 (deadlock detection), 2's language-agnostic half (coverage
+backstop, advisory) and 3 (edit-guards) are **implemented** — see CHANGELOG
+under [Unreleased] (2026-12-15): recurring-objection stops in the polish
+refinement loop and the rank contested-repair path, `scores.py
+coverage-backstop`, and `scores.py edit-guards` wired into the staging seam
+every repair path goes through. One adaptation to record: Tolmach's guards are
+span-anchored, ours judge whole-text rewrites, so they run on the DIFF the
+fixer actually wrote (runs already present in the previous text are exempt),
+and his trailing-repetition rule was deliberately not ported — consecutive-
+duplicate detection lives in coverage-backstop. The remaining candidates were
+evaluated and left unadopted for now (each with reasons above); candidate 4
+(finding-quote verification with counted rejections) is next in rank order if
+this list is revisited.
 
 ## Source links
 
