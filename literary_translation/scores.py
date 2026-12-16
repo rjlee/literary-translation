@@ -120,11 +120,21 @@ CONTRADICTION_RE = re.compile(
 # whether the label and reason agree; stripping quotes before the conclusion
 # test keeps the guard from abstaining a judge over the translation's own words.
 QUOTED_SPAN_RE = re.compile(r'"[^"\n]*"|“[^”\n]*”|«[^»\n]*»')
+# A judge that flags one fault often certifies the remainder in the same
+# sentence: "…; other pins (loins, counts, order) pass." That "pass" describes
+# the subset, not the whole text, and is not a label/reason contradiction. The
+# bare-word test treated it as one and abstained a correct qwen catch on a
+# calibration mutant (m8, 2026-12-16).
+SCOPED_PASS_RE = re.compile(
+    r"\b(?:other|remaining|rest|others?|everything\s+else)\b[^.;]*?\bpass(?:es|ed)?\b"
+    r"|\ball\s+(?:else|the\s+others?)\b[^.;]*?\bpass(?:es|ed)?\b", re.I)
 
 
 def reason_reads_as_pass(reason):
     """True when a non-Yes rationale concludes the text passes (quotes ignored)."""
-    return bool(CONTRADICTION_RE.search(QUOTED_SPAN_RE.sub(" ", reason or "")))
+    cleaned = QUOTED_SPAN_RE.sub(" ", reason or "")
+    cleaned = SCOPED_PASS_RE.sub(" ", cleaned)
+    return bool(CONTRADICTION_RE.search(cleaned))
 
 
 # --- recurring-objection detection (docs/similar-projects-review.md, candidate 1) ---
@@ -2230,6 +2240,11 @@ def binding_article_names(path):
     '**la Blanchotte**' is a do-not-drift name whose article is part of the
     name. '**le fils de la Blanchotte**' is a phrase, not a name, and is not
     returned: the English rendering is free to reorder it.
+
+    An entry that gives an explicit translated rendering without the article
+    ('**la Table** — "the Table"') is not an article-bearing literal: the
+    article is translated, so the English text cannot be required to contain
+    the French form. Its quoted rendering is what the gate pins.
     """
     if not path or not os.path.exists(path):
         return []
@@ -2239,7 +2254,14 @@ def binding_article_names(path):
         if mm:
             art = mm.group(1).strip().replace("\u2019", "'")
             proper = mm.group(2)
-            names.append(art + ("" if art.endswith("'") else " ") + proper)
+            name = art + ("" if art.endswith("'") else " ") + proper
+            qm = QUOTED_SPAN_RE.search(line[mm.end():])
+            if qm:
+                rendering = qm.group(0).lower()
+                if ("keep as is" not in rendering
+                        and name.lower() not in rendering):
+                    continue
+            names.append(name)
     return names
 
 

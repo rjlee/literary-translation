@@ -133,6 +133,19 @@ class TestParsers(unittest.TestCase):
         p2 = tmpfile(self.d, "b3.md", "1. **l\u2019Olympia** - typographic apostrophe.\n")
         self.assertEqual(scores.binding_article_names(p2), ["l'Olympia"])
 
+    def test_binding_article_names_skips_translated_rendering(self):
+        # '**la Table** — "the Table"' is explicitly rendered in English: the
+        # article is translated, so 'la Table' is not a literal name the
+        # candidate must contain (ri/ribemont 2026-12-16 false positive).
+        p = tmpfile(self.d, "b4.md",
+                    '17. **la Table** — "the Table"; personified as "she".\n'
+                    '18. **la Blanchotte** — keep as is.\n'
+                    '19. **l\'Olympia** — "l\'Olympia" (elided article kept).\n')
+        self.assertEqual(scores.binding_article_names(p),
+                         ["la Blanchotte", "l'Olympia"])
+        p2 = tmpfile(self.d, "b5.md", '1. **la Table** — "keep as is".\n')
+        self.assertEqual(scores.binding_article_names(p2), ["la Table"])
+
     def test_missing_binding_names(self):
         names = ["la Blanchotte", "l'Olympia"]
         self.assertEqual(scores.missing_binding_names(
@@ -3991,6 +4004,18 @@ class TestContradictoryVerdicts(unittest.TestCase):
     def test_quoted_passed_curly_and_guillemets_not_flagged(self):
         f = self.seed("mm", "Q01|No|“a cloud of gauze passed” vs « passé » - first-person shift\nQ02|Yes|ok\n")
         self.assertEqual(scores.contradictory_verdicts(self.QS, [f]), [])
+
+    def test_scoped_pass_on_other_pins_is_not_flagged(self):
+        # qwen's correct No on calibration mutant m8 (2026-12-16) ended
+        # "…; other pins (loins, counts, order) pass." — the pass belongs to
+        # the subset, not the whole text.
+        f = self.seed("qw", 'Q01|No|Required quotation missing: "hold a Bourse" instead of pinned "a few officials hold a stock exchange."; other pins (loins, blow, panes, counts, order) pass.\nQ02|Yes|ok\n')
+        self.assertEqual(scores.contradictory_verdicts(self.QS, [f]), [])
+        f2 = self.seed("qw2", "Q01|No|one clause dropped; the rest passes.\nQ02|Yes|ok\n")
+        self.assertEqual(scores.contradictory_verdicts(self.QS, [f2]), [])
+        # but an unqualified pass conclusion is still a contradiction
+        f3 = self.seed("qw3", "Q01|No|no clause-level additions or omissions - pass\nQ02|Yes|ok\n")
+        self.assertEqual(len(scores.contradictory_verdicts(self.QS, [f3])), 1)
 
     def test_maybe_with_pass_reason_is_flagged(self):
         f = self.seed("gem", "Q01|Maybe|no violation, satisfies the question\n")

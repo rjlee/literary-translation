@@ -103,6 +103,22 @@ derived from [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Two guard false positives that stopped the Ribemont-Dessaignes calibration
+  (2026-12-16).** `reason_reads_as_pass` treated any unquoted "pass" as the
+  judge concluding the whole text passes, so qwen3.8-flash's correct `No` on a
+  planted mutant ("…; other pins (loins, counts, order) pass.") was rejected,
+  re-asked, and abstained to all-`Maybe`, leaving the mutant at 1/3 instead of
+  the 2/3 majority; scoped subset clauses ("other … pass", "the rest passes",
+  "everything else passes") no longer count as contradictions, while an
+  unqualified "pass" still does. `binding_article_names` took every bold
+  article-plus-name glossary entry as a literal French form the English must
+  contain, so `**la Table** — "the Table"` was reported missing from a parent
+  that followed its own binding ("names=la Table", FALSE POSITIVE); an entry
+  whose quoted rendering explicitly translates the article is now exempt (its
+  quoted rendering remains the gate's pin), while "keep as is" and
+  no-rendering names like `la Blanchotte` stay literal. Both regressions
+  covered in `tests/test_scores.py`.
+
 - **Polish refuses a `-P` whose change review FAILED instead of steering toward
   an approval publish would turn down.** The stamp-bound "review the diff; to
   adopt" hint printed even when the hot review-flags file said `(FAIL)`, and
