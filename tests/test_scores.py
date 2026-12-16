@@ -3316,6 +3316,36 @@ class TestCheckCritique(unittest.TestCase):
         r = run_scores("check-critique", p, cand, "--questions", q)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
+    def test_common_word_pins_do_not_block_unrelated_entries(self):
+        # Q24 pins pronoun style ("one"/"you"); those common words occur inside
+        # ordinary quotes (and inside words: "young", "mentioned"), so they must
+        # not flag an entry that fixes a different span. Observed in the
+        # Ribemont run: five audit entries failed check-critique on Q24.
+        cand = tmpfile(self.d, "cand-common.md",
+                       "One doesn't mention the little young man's maps.")
+        q = tmpfile(self.d, "q-common.md",
+                    'Q24|QG|`on` rendered as impersonal "one"/"you" rather than "we".\n')
+        p = tmpfile(self.d, "crit-common.md",
+                    'P1|UNIDIOMATIC COLLOCATION|"One doesn\'t mention" vs '
+                    '\u00ab on ne mentionne pas \u00bb - x; direction: y\n'
+                    'P2|UNIDIOMATIC COLLOCATION|"the little young man" vs '
+                    '\u00ab le petit jeune homme \u00bb - x; direction: y\n')
+        r = run_scores("check-critique", p, cand, "--questions", q)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_pin_conflict_matches_whole_words_only(self):
+        # "versed in" is a real pin; it must not match inside "conversed in".
+        cand = tmpfile(self.d, "cand-conv.md",
+                       "He was conversed in Tartar customs.")
+        q = tmpfile(self.d, "q-conv.md",
+                    'Q22|QG|"au courant des m\u0153urs tartares" is "versed in", '
+                    'not "up to date with".\n')
+        p = tmpfile(self.d, "crit-conv.md",
+                    'P1|OVER-PARTICULARISING|"conversed in Tartar customs" vs '
+                    '\u00ab au courant des m\u0153urs tartares \u00bb - x\n')
+        r = run_scores("check-critique", p, cand, "--questions", q)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
     def test_drop_critique_removes_an_entry_that_removes_a_brief_pin_and_renumbers(self):
         # A brief ruling is as authoritative as a QG. The audit called the
         # crowning image a calque, but the change review said the plain verb
@@ -4954,6 +4984,27 @@ class TestPinsPresent(unittest.TestCase):
 
     def test_non_qg_question_lines_pin_nothing(self):
         q = self.q("q10.md", "# Questions\nSome prose mention of \"baked chestnuts\".\n")
+        r = self.run_it(questions=q)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("nothing to check", r.stdout)
+
+    def test_template_pins_with_placeholder_x_are_not_checked(self):
+        # "It was X who ..." is a grammatical pattern, not a rendering present
+        # in the text (Ribemont Q06). Requiring it warns at every publish.
+        q = self.q("q-tpl.md",
+                   'Q06|QG|In a cleft construction ("It was X who ...", '
+                   '"the X who ..."), the subject matches the French.\n'
+                   'Q01|QG|keep "baked chestnuts" exactly.\n')
+        r = self.run_it(questions=q)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertNotIn("MISSING Q06", r.stdout)
+        self.assertIn("all 1 pinned rendering(s) present", r.stdout)
+
+    def test_common_word_pins_are_not_required_literals(self):
+        # Pronoun-style QG decisions ("one"/"you", Ribemont Q24) are not
+        # literal renderings to require or protect by substring search.
+        q = self.q("q-words.md",
+                   'Q24|QG|`on` rendered as impersonal "one"/"you" rather than "we".\n')
         r = self.run_it(questions=q)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("nothing to check", r.stdout)

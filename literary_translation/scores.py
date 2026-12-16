@@ -3938,6 +3938,8 @@ def _idiom_pin_lines(brief):
             marks = list(polarity.finditer(clause))
             if not marks or marks[-1].group(1).lower() in negative:
                 continue
+            if not _pin_specific(lit):
+                continue
             out.append((rid, lit))
     return out
 
@@ -5365,6 +5367,39 @@ _QG_POLARITY = re.compile(
     re.I)
 
 
+# Single function words and pronouns are not usable as pin markers: they occur
+# in almost every sentence, so a quote containing "you" or "one" says nothing
+# about whether an entry targets the pinned rendering (and "you" sits inside
+# "young", "one" inside "mentioned"). Multi-word phrases and content words
+# stay. Addressed-rendering questions still bind the judges; only the
+# quote-presence guards skip these words.
+_QG_PIN_STOP = frozenset("""a an the and or but nor not no of in on at to for
+with from by as is are was were be been being am do does did have has had will
+would shall should can could may might must this that these those it its he him
+his she her hers they them their theirs we us our ours i me my mine you your
+yours one ones one's thou thee thy thine""".split())
+
+
+def _pin_specific(lit):
+    """True when a quoted literal can serve as a pin marker.
+
+    Common single words are skipped (see _QG_PIN_STOP), and so are grammatical
+    templates with a placeholder X and an ellipsis ("It was X who ..."): they
+    describe a construction, not a rendering present in the text."""
+    norm = _norm_quote(lit)
+    if "..." in norm and re.search(r"(?<![a-z])x(?![a-z])", norm):
+        return False
+    words = re.findall(r"[a-z0-9']+", norm)
+    if not words:
+        return False
+    return len(words) > 1 or words[0] not in _QG_PIN_STOP
+
+
+def _pin_whole_word(needle, hay):
+    """Whole-word occurrence of a normalised pin in normalised text."""
+    return re.search(r"(?<![a-z0-9'])" + re.escape(needle) + r"(?![a-z0-9'])", hay) is not None
+
+
 def qg_pinned_literals(questions_text):
     """The English renderings a QG question pins: its quoted literals that are not
     introduced as the thing to avoid.
@@ -5392,7 +5427,7 @@ def qg_pinned_literals(questions_text):
                         "not", "rather than", "instead of", "never", "no"}
                 if re.search(r"\bor\s*$", pre) and last_neg is not None:
                     neg = last_neg
-                if not neg:
+                if not neg and _pin_specific(qm.group(1)):
                     pins.append((qn, qm.group(1)))
                 last_neg = neg
     return pins
@@ -5415,7 +5450,8 @@ def critique_pin_conflicts(entry, pins, candidate_norm):
     out = []
     for label, lit in pins:
         ln = _norm_quote(lit)
-        if len(ln) >= 3 and ln in quoted and ln in candidate_norm:
+        if (len(ln) >= 3 and _pin_whole_word(ln, quoted)
+                and _pin_whole_word(ln, candidate_norm)):
             out.append((label, lit))
     return out
 

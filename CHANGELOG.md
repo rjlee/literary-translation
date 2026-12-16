@@ -103,6 +103,21 @@ derived from [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **QG pin conflicts no longer flag entries on common words or substrings
+  (Ribemont-Dessaignes run, 2026-12-16).** `critique_pin_conflicts` matched a
+  pinned literal anywhere inside an entry's quoted English, so Q24's pronoun
+  pins (`"you"`, `"one"`) flagged "the little young man" (`you` in `young`) and
+  "haven't yet mentioned" (`one` in `mentioned`): drop-critique wrongly removed
+  a valid critique entry and check-critique failed five valid audit-appended
+  entries (whose deletion would break idiom closure). Single function words and
+  pronouns in `qg_pinned_literals` / `_idiom_pin_lines` are now skipped as pin
+  markers, quoted grammatical templates with a placeholder X ("It was X who
+  …", Q06) are not required literal renderings, and pin presence in
+  `critique_pin_conflicts` is matched on whole words only ("versed in" cannot
+  match inside "conversed in"). The pins-present advisory consequently no
+  longer warns on template pins or pronouns either. Regressions covered in
+  `tests/test_scores.py`.
+
 - **Two guard false positives that stopped the Ribemont-Dessaignes calibration
   (2026-12-16).** `reason_reads_as_pass` treated any unquoted "pass" as the
   judge concluding the whole text passes, so qwen3.8-flash's correct `No` on a
