@@ -5232,6 +5232,23 @@ class TestRunPhase(unittest.TestCase):
                          encoding="utf-8")
         self.assertFalse(_appr.is_approved(ctx, "02_brief/brief.md"))
 
+    def test_run_stops_when_critique_list_fails_format_check(self):
+        # Full-auto waives the human sign-off, not a deterministic format check:
+        # a merged polish list that fails check-critique is written but not
+        # auto-approved, polish never starts, and the run stops with the remedy.
+        CD, PD = self._polish_fixtures()
+        (CD / "run-1.txt").write_text(
+            'P1|TOO LITERAL|"variant one" - flat; direction: re-solve\n',
+            encoding="utf-8")
+        env = self._base_env(FAKE_CRITIQUE_DIR=str(CD), FAKE_POLISH_DIR=str(PD))
+        r = self._run("--winner", "bp-A", env=env)
+        self.assertNotEqual(r.rc, 0, r.text)
+        self.assertIn("failed check-critique", r.text)
+        self.assertIn("check-critique FAIL", r.text)
+        self.assertTrue((self.tx / "07_fixes" / "critique.md").is_file())
+        self.assertNotIn("07_fixes/critique.md", self._auto_approvals())
+        self.assertFalse((self.tx / "05_pass2" / "bp-A-P.md").exists())
+
     def test_run_resume_skips_canary_after_produce(self):
         """A resume after produce must not re-enter canary and plant faults again."""
         CD, PD = self._polish_fixtures()

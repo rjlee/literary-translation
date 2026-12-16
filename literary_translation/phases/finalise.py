@@ -545,8 +545,23 @@ def critique(ctx, args):
     # the only path from finding to fix.
     rc = checks.run_scores("check-critique", [str(critique_md), str(cand), "--max", str(audit_cap)]
                            + qg_args)
+    check_fail = t / ".deps" / "critique-check-fail"
     if rc != 0:
         _stderr("critique: WARNING - the merged polish list failed format checks; fix or regenerate before approving")
+        # `run` auto-approves this list (human sign-off waived) only after a
+        # passing check: the warning is an operator stop in full-auto, not a
+        # sign-off. The marker is the deterministic handoff; cleared below on
+        # a passing check so a stale failure cannot block a later approval.
+        try:
+            check_fail.parent.mkdir(parents=True, exist_ok=True)
+            check_fail.write_text("check-critique FAIL\n", encoding="utf-8")
+        except OSError:
+            pass
+    else:
+        try:
+            check_fail.unlink(missing_ok=True)
+        except OSError:
+            pass
     if audit_args:
         closure_args = [str(audit), str(critique_md), str(brief)]
         if qfile.is_file():

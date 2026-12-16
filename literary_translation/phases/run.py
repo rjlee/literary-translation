@@ -456,6 +456,15 @@ def run(ctx, args):
         rc = run_nested(ctx, "critique", [winner])
         if rc != 0:
             stop(f"critique failed for {winner}", rc)
+        # check-critique is advisory in the manual phase (the operator reviews
+        # the list), but `run` is the operator here and waives that review only
+        # to auto-approve: a failing format check must stop rather than be
+        # signed off. The critique phase drops this marker on a passing check.
+        if (t / ".deps" / "critique-check-fail").is_file():
+            stop(f"the polish list failed check-critique (see the check-critique FAIL above) - "
+                 f"fix or regenerate 07_fixes/critique.md, then: literary-translation "
+                 f"{ctx.textslug} approve 07_fixes/critique.md (or re-run the critique phase) "
+                 f"and re-run", 2)
     _auto_approve(ctx, "07_fixes/critique.md")
 
     # -- polish -----------------------------------------------------------------

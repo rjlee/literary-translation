@@ -103,6 +103,17 @@ derived from [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Full-auto `run` no longer auto-approves a polish list that fails
+  check-critique (Ribemont-Dessaignes run, 2026-12-16).** The critique phase
+  warns on format problems (the manual operator reviews the list), but `run`
+  then auto-approved the list as a waived human sign-off and proceeded to
+  polish even after printing `check-critique FAIL`; on the Ribemont run this
+  let five conflicting entries through. The critique phase now writes a
+  `.deps/critique-check-fail` marker when the merged list fails check-critique
+  (cleared on a passing check), and `run` stops with the remedies instead of
+  approving when that marker is present. The manual `critique` command keeps
+  its warning-only contract. Covered by an orchestration test.
+
 - **QG pin conflicts no longer flag entries on common words or substrings
   (Ribemont-Dessaignes run, 2026-12-16).** `critique_pin_conflicts` matched a
   pinned literal anywhere inside an entry's quoted English, so Q24's pronoun
