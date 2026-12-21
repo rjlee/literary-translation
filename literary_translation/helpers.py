@@ -1346,6 +1346,53 @@ def polish_readvise(ctx, alias, alias_p, src, qfile, brief, glos):
     return 0
 
 
+def repair_change_review(ctx, alias_p, src, qfile, brief, glos):
+    """One repair pass on a -P whose change review FAILED. Returns 0/non-zero.
+
+    The change review flags additions, overcorrections and losses the polish
+    fixer introduced. This is the change-review counterpart of
+    :func:`repair_polished`: one fixer call on the flagged spans, staged through
+    the same append-only seam and edit-guards. The caller must re-run the
+    regression on the staged -P; the cached verdicts and flags are cleared here
+    only after a real staging, so a failed or no-op repair leaves the previous
+    text and its verdicts intact.
+    """
+    t = ctx.t
+    if not change_review_failed(t, alias_p):
+        return 1
+    flags = t / "07_fixes" / "_hot" / f"{alias_p}.review-flags.md"
+    if not flags.is_file():
+        return 1
+    eng = alias_p.split("-", 1)[0]
+    try:
+        model = ctx.roster.engine_model(eng)
+    except SystemExit:
+        return 1
+    p_file = t / "05_pass2" / f"{alias_p}.md"
+    try:
+        before = p_file.read_text(encoding="utf-8")
+    except Exception:
+        return 1
+    out = t / "07_fixes" / f"{alias_p}.review-repair.md"
+    call.run(ctx, model, "fix-review", str(out), str(src), str(p_file),
+             str(flags), str(brief), str(glos), str(qfile), purpose="repair")
+    if stage_text(ctx, str(out), None, str(p_file)) != 0:
+        return 1
+    try:
+        after = p_file.read_text(encoding="utf-8")
+    except Exception:
+        after = None
+    if after == before:
+        print("polish: change-review repair made no change - keeping the current -P and its flags",
+              file=sys.stderr)
+        return 1
+    # A staged replacement (or an unreadable post-stage file) invalidates the
+    # cached verdicts and flags; clear them before the caller re-runs regression,
+    # so no old verdict can be bound to the repaired text.
+    clear_polished_verdicts(ctx, alias_p)
+    return 0
+
+
 def repair_polished(ctx, alias_p, src, qfile, brief, glos):
     """One repair pass on a failed polished text. Returns 0/non-zero."""
     t = ctx.t

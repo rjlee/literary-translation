@@ -7,6 +7,18 @@ derived from [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Automatic change-review repair pass in `polish`.** When the polish
+  regression passes but the change review records a FAIL (added,
+  overcorrected, or lost wording in the `-P`), `polish` now makes one
+  `fix-review` repair call on the flagged spans, stages the result through
+  `helpers.stage_text` (edit-guards included), clears the cached verdicts and
+  re-runs the regression + change review. If the review passes, the repaired
+  `-P` is adopted; if the repair is malformed, rejected by the guards, a no-op,
+  or the review still FAILs, the normal refusal (exit 1 with the remedy) stays
+  in force. Skipped under `--reuse` and `--recheck` (those never buy new prose).
+  The pass mirrors the existing one-pass regression auto-repair; its FIXLOG is
+  recorded in the progress report.
+
 - **`scores.py pins-present <text> --questions Q [--brief B]` — advisory
   pinned-rendering presence check, wired into publish.** Every rendering an
   approved question or brief ruling pins ("finger-cymbals", not "castanets")

@@ -329,6 +329,13 @@ def main():
         else:
             text = "P1|TOO LITERAL|fallback"
 
+    elif "CHANGE-REVIEW FLAG LIST" in prompt_text:
+        # fix-review (the one auto-repair pass after a failed change review):
+        # a dedicated knob keeps the repaired text distinct from the initial
+        # fixer output, with FAKE_REPAIR_TEXT as the shared fallback.
+        text = os.environ.get("FAKE_REVIEW_REPAIR_TEXT") or os.environ.get(
+            "FAKE_REPAIR_TEXT") or os.environ.get("FAKE_VERDICT") or ""
+
     elif "FIX LIST naming specific passages" in prompt_text:
         # fix-gate (the one auto-repair pass in polish): a dedicated knob keeps the
         # repaired text distinct from the initial fixer output, so a test can prove

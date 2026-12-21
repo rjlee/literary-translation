@@ -151,15 +151,17 @@ def _usage_notes():
                     "  an approved pin; a missing, stale or OPEN audit refuses).\n"
                     "  A refusal leaves the previous target in place.\n"
                     "  polish runs the full regression, resolves fact-QA misses and one contested\n"
-                    "  gate rerun, and auto-repairs once: exit 0 clean, 3 contested (you decide at\n"
+                    "  gate rerun, and auto-repairs once (a regression FAIL or a change-review\n"
+                    "  FAIL): exit 0 clean, 3 contested (you decide at\n"
                     "  approval), 2 failed (publish refuses); --reuse re-stages the existing fixer\n"
                     "  output instead of calling the polisher again (regression only, no new prose).\n"
                     "  --recheck verifies the -P exactly as it exists on disk — no fixer call,\n"
                     "  no re-staging — so a hand-edited -P is re-verified in place and its\n"
                     "  stamp re-bound (the operator's hand-edits are never silently overwritten).\n"
-                    "  An advisory change review lists added/overcorrected wording in the report;\n"
-                    "  it does not change the exit code (its verdicts are not reproducible enough\n"
-                    "  to gate on; use polish-calib to see its recall/precision).",
+                    "  A change review lists added/overcorrected/lost wording in the diff.\n"
+                    "  A FAIL triggers one automatic fix-review repair pass; if the review\n"
+                    "  still FAILs, polish refuses (exit 1) and the -P cannot publish until\n"
+                    "  the spans are fixed and polish --recheck passes.",
     }
 
 

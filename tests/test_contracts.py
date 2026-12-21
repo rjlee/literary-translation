@@ -258,6 +258,13 @@ class TestJudgePromptContracts(unittest.TestCase):
         for v in ("C<number>|OK|", "C<number>|ADDED|", "C<number>|OVERCORRECTED|", "C<number>|LOST|"):
             self.assertIn(v, text)
 
+    def test_fix_review_prompt_asks_for_full_text_and_fixlog(self):
+        text = read_prompt("fix-review.md")
+        self.assertIn("CHANGE-REVIEW FLAG LIST", text)
+        self.assertIn("FULL corrected translation", text)
+        self.assertIn("FIXLOG", text)
+        self.assertIn("Do not edit any files", text)
+
     def spec(self, sh, name):
         m = re.search(rf'^{name}\s*=\s*"([^"]*)"', sh, re.M)
         self.assertIsNotNone(m, f"{name} default not found in literary_translation/roster.py")

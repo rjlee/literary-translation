@@ -509,11 +509,14 @@ polish path.
 
 **`polish`** — re-verifies the staged candidate (`05_pass2/<alias>-P.md`): the
 regression (gate + coverage + terms + fact-QA), then, on a FAIL, one auto-repair pass
-(a model re-drafts the flagged passages). Exit 0 clean, 3 contested (you decide at
+(a model re-drafts the flagged passages). A passing regression whose change review
+FAILs gets one automatic `fix-review` repair pass on the flagged spans; the result
+is staged under the edit-guards and regression + change review are re-run, and the
+ordinary refusal (exit 1) applies if the review still FAILs. Exit 0 clean, 3 contested (you decide at
 approval), 2 failed (publish refuses), 1 refused before adoption (see below).
 - `--reuse` re-stages the existing fixer output (regression only, no new prose).
 - `--recheck` verifies the -P exactly as it exists on disk — no fixer call, no re-staging, so a hand-edited -P is verified in place and its stamp re-bound.
-- The regression prints (and records) the verdict; the change review lists added/overcorrected/lost wording. A FAIL blocks publish (the -P must be fixed and `polish --recheck` run), so `polish` itself refuses with exit 1 and the remedy instead of printing the adopt hint — a `-P` publish will refuse never gets steered toward an approval. The polish stamp stays bound, so publish keeps refusing with its own precise reason rather than a stale-stamp error.
+- The regression prints (and records) the verdict; the change review lists added/overcorrected/lost wording. A FAIL triggers the one `fix-review` repair pass first; if it still FAILs, it blocks publish (the -P must be fixed and `polish --recheck` run), so `polish` refuses with exit 1 and the remedy instead of printing the adopt hint — a `-P` publish will refuse never gets steered toward an approval. The polish stamp stays bound, so publish keeps refusing with its own precise reason rather than a stale-stamp error.
 - The refinement loop (`POLISH_MAX_ROUNDS`, default 1 = the single cycle above) re-critiques the -P and, while new findings remain and the `POLISH_MAX_CALLS` budget holds, reworks it (regression re-checked each round); an approved -P is never reworked. A recurring objection stops the loop early: when a re-critique repeats a finding from an earlier round (same quoted passage), further rounds cannot settle what the rework could not, so the loop keeps the last clean -P for human review instead of spending the round/call budget (`deadlock: ...` stop reason). A rework that trips the edit-guards at staging — silent deletion, verbatim source leakage, or a French function-word skeleton in the newly written words — is rolled back like any failed round (`edit-guards rejected the rework - kept last clean -P`). A reworked -P whose change review FAILs is not kept: the loop restores the previous -P and stops (`change review FAIL - kept last clean -P`), since publish would refuse it. Per-round history (findings + diff) lands in the report's cycles section.
 
 **`foreword`** — drafts `09_final/foreword.md`, the translator's note, published with the target. The check requires every quote in the foreword to be present in the published text.

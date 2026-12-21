@@ -159,9 +159,12 @@ may also be run individually.
 its findings must be closed by the polish list or an approved pin, and publish
 refuses a missing, stale or open audit. `polish` runs the full regression for
 the staged `-P` and records a change review of the diff; a change-review FAIL
-is refused by `polish` itself (exit 1 with the remedy) and cannot publish — fix
-the flagged spans, then run `polish --recheck`, which verifies the `-P` as it
-exists on disk without a fixer call. The bounded
+triggers one automatic `fix-review` repair pass (staged through the same
+edit-guards, then regression and change review re-run; skipped under `--reuse`
+and `--recheck`); if the review still
+fails, `polish` itself refuses (exit 1 with the remedy) and the `-P` cannot
+publish — fix the flagged spans, then run `polish --recheck`, which verifies
+the `-P` as it exists on disk without a fixer call. The bounded
 refinement loop (`POLISH_MAX_ROUNDS`, default 1) re-critiques and reworks the
 `-P` while findings remain; a rework whose regression is unclean **or** whose
 change review FAILs is rolled back to the previous `-P`, so a failed round

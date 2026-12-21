@@ -43,6 +43,7 @@ FRENCH_PROMPT_SHA256 = {
     "fix-adequacy.md": "08380237ebb716b13e747607ec132f9f1223a91508bb35147644f3ee8b9f3aa1",
     "fix-gate.md": "ce54d3226a344c0297d1468fb1acd6d2c5591577b49dbb19f8c63dd2880b66dc",
     "fix-polish.md": "1fd1824c12c5e5621e59bfd6eadde26de238cd2b40c1f0674af40b075710188c",
+    "fix-review.md": "69a14bca6a39afcec03dc8a9c627a728c60306eb586224337e1b003f16ed6904",
     "fix-style.md": "f5580173875a9aab11ec364ab535cc212c0ce4c3eef84663b4db78e19f90429f",
     "fix-ucp.md": "7bc2ea9cc749543e9a5205336eef3a346175f9d7f25d7a5f3331fede1bd11f3b",
     "foreword.md": "1d1177c9e0a177ebdb9268a91dc808e33c9c48b7c89c8f987cf43f9e4066989e",

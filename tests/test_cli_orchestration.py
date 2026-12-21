@@ -2184,6 +2184,61 @@ class TestOrchestration(unittest.TestCase):
             "FAKE_READER_ANSWERS": "RQ1|ANSWER: it is a thing|BASIS: candidate polished text"})
         self.assertEqual(r.rc, 0, r.text)
         self.assertIn("CONTESTED", r.text)
+
+    def test_57b_polish_auto_repairs_change_review_fail(self):
+        # A change-review FAIL is a gate, not a dead end: the polish auto path
+        # buys one fix-review pass, re-stages under the edit-guards, re-runs the
+        # regression and accepts the repaired -P only when the review passes.
+        text = self._fin_seed("finR1", "candidate polished text")
+        RD = text / "rev"
+        RD.mkdir(parents=True, exist_ok=True)
+        for i in (1, 2, 3):
+            (RD / f"review-{i}.txt").write_text("FAIL\n", encoding="utf-8")
+        r = self.run_cli("finR1", "polish", "ds-A", env={
+            "FAKE_VERDICT": "candidate polished words\nFIXLOG\nP1 - re-translated\n",
+            "FAKE_REVIEW_REPAIR_TEXT": "candidate polished fixed\nFIXLOG\nC01 - reverted to the OLD wording\n",
+            "FAKE_REVIEW_DIR": str(RD)})
+        self.assertEqual(r.rc, 0, r.text)
+        p_text = (text / "05_pass2" / "ds-A-P.md").read_text(encoding="utf-8")
+        self.assertIn("candidate polished fixed", p_text)
+        self.assertNotIn("candidate polished words", p_text)
+        report = (text / "09_final" / "polish-report.md").read_text(encoding="utf-8")
+        self.assertIn("change review FAIL - one auto-repair pass", r.text)
+        self.assertIn("change-review auto-repair FIXLOG", report)
+        self.assertIn("C01 - reverted to the OLD wording", report)
+        self.assertIn("CHANGE-REVIEW PASS", report)
+
+    def test_57c_polish_change_review_repair_still_refuses_when_review_keeps_failing(self):
+        # A repair that stages cleanly but leaves the review FAILing must not be
+        # accepted: the normal refusal and exit 1 stay in force.
+        text = self._fin_seed("finR2", "candidate polished text")
+        r = self.run_cli("finR2", "polish", "ds-A", env={
+            "FAKE_VERDICT": "candidate polished words\nFIXLOG\nP1 - re-translated\n",
+            "FAKE_REVIEW_REPAIR_TEXT": "candidate still brash\nFIXLOG\nC01 - tried again\n",
+            "FAKE_REVIEW_JUDGE": "C01|ADDED|brash"})
+        self.assertEqual(r.rc, 1, r.text)
+        self.assertIn("polish refused: the change review FAILED", r.text)
+        self.assertNotIn("to adopt", r.text)
+        p_text = (text / "05_pass2" / "ds-A-P.md").read_text(encoding="utf-8")
+        self.assertIn("candidate still brash", p_text)
+
+    def test_57d_change_review_repair_noop_refuses_without_rebuying_verdicts(self):
+        text = self._fin_seed("finR3", "candidate polished text")
+        RD = text / "rev"
+        RD.mkdir(parents=True, exist_ok=True)
+        for i in (1, 2, 3):
+            (RD / f"review-{i}.txt").write_text("FAIL\n", encoding="utf-8")
+        r = self.run_cli("finR3", "polish", "ds-A", env={
+            "FAKE_VERDICT": "candidate polished words\nFIXLOG\nP1 - re-translated\n",
+            "FAKE_REVIEW_REPAIR_TEXT": "candidate polished words\nFIXLOG\nC01 - no change\n",
+            "FAKE_REVIEW_DIR": str(RD)})
+        self.assertEqual(r.rc, 1, r.text)
+        self.assertIn("change-review repair made no change", r.text)
+        self.assertEqual((RD / "counter").read_text(encoding="utf-8"), "3",
+                         "a no-op repair must not re-buy the review verdicts")
+        self.assertIn("candidate polished words",
+                      (text / "05_pass2" / "ds-A-P.md").read_text(encoding="utf-8"))
+
     # 58 -- polish cycles: single cap + advisory-only re-critique ------------
 
     def _seed_polish_cycle(self, slug):

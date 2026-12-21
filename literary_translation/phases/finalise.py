@@ -3,6 +3,7 @@
 Byte-for-byte ports of the three phases in the shell pipeline:
   - critique: independent critic runs merged into an approved polish list
   - polish:   re-translate the approved list passages, regress, auto-repair once
+              (regression or change-review FAIL)
   - publish:  regression + four gates (protected tokens, reader probe, shadow
               consensus, calibrated idiom audit) and the audit.md finale
 
@@ -630,7 +631,7 @@ def _carried_sections_of(path):
 
 
 def _polish_report_text(ctx, alias, p, vout, repaired, advisory_ran, rc_adv, advisory, report_path,
-                        loop_info=None):
+                        loop_info=None, review_repaired=0):
     """Build the polish-report text. ``report_path`` carries the previous report:
     any operator-written sections (hand-edits / final verification) are carried
     forward verbatim. ``loop_info`` (the refinement loop's per-round history)
@@ -669,6 +670,17 @@ def _polish_report_text(ctx, alias, p, vout, repaired, advisory_ran, rc_adv, adv
         rx_fix = re.compile(r"^[#>*_ ]*FIXLOG")
         started = False
         for line in repair_file.read_text(encoding="utf-8").splitlines():
+            if not started and rx_fix.search(line):
+                started = True
+            if started:
+                buf.write(line + "\n")
+    review_repair_file = t / "07_fixes" / f"{p}.review-repair.md"
+    if review_repaired == 1 and review_repair_file.is_file():
+        echo_out()
+        echo_out("## change-review auto-repair FIXLOG (one pass after a failed change review)")
+        rx_fix = re.compile(r"^[#>*_ ]*FIXLOG")
+        started = False
+        for line in review_repair_file.read_text(encoding="utf-8").splitlines():
             if not started and rx_fix.search(line):
                 started = True
             if started:
@@ -725,6 +737,8 @@ def _polish_report_text(ctx, alias, p, vout, repaired, advisory_ran, rc_adv, adv
     extra = ""
     if repaired == 1:
         extra = " (one auto-repair pass ran)"
+    if review_repaired == 1:
+        extra = f"{extra} (one change-review auto-repair pass ran)"
     if advisory > 0:
         extra = f"{extra} ({advisory} advisory finding(s), not applied)"
     if loop_info is None:
@@ -778,6 +792,7 @@ def _polish_recheck(ctx, alias, p, src, qfile, brief, glos):
     report_path = t / "09_final" / "polish-report.md"
     cand = t / "05_pass2" / f"{alias}.md"
     p_file = t / "05_pass2" / f"{p}.md"
+    (t / "07_fixes" / f"{p}.review-repair.md").unlink(missing_ok=True)
     helpers.clear_polished_verdicts(ctx, p)
     for d in ["05_pass2/_jury/gate", "05_pass2/_jury/align", "06_qa/factqa", "09_final"]:
         (t / d).mkdir(parents=True, exist_ok=True)
@@ -1098,6 +1113,7 @@ def polish(ctx, args):
     polish_start = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     p = f"{alias}-P"
     out = t / "07_fixes" / f"{alias}.polished.md"
+    (t / "07_fixes" / f"{p}.review-repair.md").unlink(missing_ok=True)
     if reuse:
         if not out.is_file():
             _stderr(f"polish --reuse: no {out} to reuse")
@@ -1136,9 +1152,10 @@ def polish(ctx, args):
     for d in ["05_pass2/_jury/gate", "05_pass2/_jury/align", "06_qa/factqa", "09_final"]:
         (t / d).mkdir(parents=True, exist_ok=True)
     repaired = 0
+    review_repaired = 0
     rc = 0
     vout = ""
-    for _attempt in (1, 2):
+    for _attempt in (1, 2, 3, 4):
         buf = io.StringIO()
         try:
             with contextlib.redirect_stdout(buf):
@@ -1147,6 +1164,18 @@ def polish(ctx, args):
             rc = e.code if isinstance(e.code, int) else 1
         vout = buf.getvalue().rstrip("\n")
         if rc == 0 or rc == 3:
+            if not reuse and review_repaired == 0 and helpers.change_review_failed(t, p):
+                print("polish: change review FAIL - one auto-repair pass")
+                try:
+                    rc_rep = helpers.repair_change_review(ctx, p, str(src), str(qfile), str(brief), str(glos))
+                    if rc_rep == 0:
+                        review_repaired = 1
+                        continue
+                except SystemExit as e:
+                    if e.code == call.QUOTA_EXIT:
+                        raise
+                _stderr("polish: change-review auto-repair did not apply (flag missing, "
+                        "no-op or malformed fixer output, or the edit-guards rejected the repair)")
             break
         if repaired == 0:
             print("polish: regression FAIL - one auto-repair pass")
@@ -1200,7 +1229,8 @@ def polish(ctx, args):
     # Report (verify output + FIXLOG + repair + diff); -P is excluded from pick globs
     report_path = t / "09_final" / "polish-report.md"
     report_text = _polish_report_text(ctx, alias, p, vout, repaired, advisory_ran,
-                                     rc_adv, advisory, report_path, loop_info)
+                                     rc_adv, advisory, report_path, loop_info,
+                                     review_repaired=review_repaired)
     report_path.parent.mkdir(parents=True, exist_ok=True)
     report_path.write_text(report_text, encoding="utf-8")
     print(vout)
