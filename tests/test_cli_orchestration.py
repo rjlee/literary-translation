@@ -3035,6 +3035,54 @@ class TestOrchestration(unittest.TestCase):
             "READ_PROBE": "example/alpha-flash"})
         self.assertNotEqual(r.rc, 0, "read accepted a probe in a producer's family")
 
+    def test_59b_read_drops_a_question_demanding_a_waived_gloss(self):
+        # Ribemont 2026-12-21: publish refused because RQ8 demanded the reader
+        # know "rue du Dome" is a street, while the brief's MARK row says
+        # "no gloss" (so the translation is forbidden to explain it). Read
+        # must drop that question before probing, renumber the rest, and gate
+        # on what remains.
+        text = self.text("finW")
+        for d in ("00_source", "02_brief", "06_qa", "09_final"):
+            (text / d).mkdir(parents=True, exist_ok=True)
+        (text / "00_source" / "source.txt").write_text("Un texte source.\n", encoding="utf-8")
+        (text / "02_brief" / "brief.md").write_text(
+            "# brief\n\n| FR item | DECISION | NOTE | INFER |\n|---|---|---|---|\n"
+            "| `la rue du Dôme` | MARK | Keep rue du Dôme; no gloss | a real street with outdoor steps |\n",
+            encoding="utf-8")
+        (text / "09_final" / "target.md").write_text(
+            "Going down the steps in the rue du Dome, one enters the vanilla zone.\n",
+            encoding="utf-8")
+        RQQ = ("RQ1|Q: Is the rue du Dome a street?|MUST SAY: a street with steps|KEY: street, steps\n"
+               "RQ2|Q: What zone does the descent reach?|MUST SAY: the vanilla zone|KEY: vanilla")
+        RAA = "RQ1|ANSWER: the vanilla zone|BASIS: one enters the vanilla zone"
+        r = self.run_cli("finW", "read", "--gate", env={
+            "FAKE_READER_QUESTIONS": RQQ, "FAKE_READER_ANSWERS": RAA})
+        self.assertEqual(r.rc, 0, r.text)
+        self.assertIn("dropped RQ1", r.text)
+        q = (text / "06_qa" / "reader-questions.md").read_text(encoding="utf-8")
+        self.assertIn("What zone does the descent reach?", q)
+        self.assertNotIn("Is the rue du Dome a street?", q)
+        self.assertTrue(q.lstrip().startswith("RQ1|"))
+        self.assertIn("GATE passed", r.text)
+
+    def test_59c_read_refuses_when_every_question_demands_a_waived_gloss(self):
+        text = self.text("finX")
+        for d in ("00_source", "02_brief", "06_qa", "09_final"):
+            (text / d).mkdir(parents=True, exist_ok=True)
+        (text / "00_source" / "source.txt").write_text("Un texte source.\n", encoding="utf-8")
+        (text / "02_brief" / "brief.md").write_text(
+            "# brief\n\n| FR item | DECISION | NOTE | INFER |\n|---|---|---|---|\n"
+            "| `la rue du Dôme` | MARK | Keep rue du Dôme; no gloss | a real street with outdoor steps |\n",
+            encoding="utf-8")
+        (text / "09_final" / "target.md").write_text(
+            "Going down the steps in the rue du Dome.\n", encoding="utf-8")
+        r = self.run_cli("finX", "read", env={
+            "FAKE_READER_QUESTIONS":
+                "RQ1|Q: Is the rue du Dome a street?|MUST SAY: a street with steps|KEY: street, steps",
+            "FAKE_READER_ANSWERS": "RQ1|ANSWER: yes|BASIS: the steps"})
+        self.assertEqual(r.rc, 2, r.text)
+        self.assertIn("every reader question demanded a waived gloss", r.text)
+
     # 60 -- shadow: an independent model; same-family refused ----------------
 
     def test_60_shadow_independence_and_reuse(self):

@@ -41,6 +41,10 @@ Subcommands:
   reader-gaps    <questions> <answers> <out> [--gate]
                  score the monolingual reader probe: unanswered + possible-misread
                  items -> report; --gate exits 3 when a question is unanswered
+  drop-waived-questions <questions> --brief <brief>
+                 remove reader questions that demand a gloss the brief's MARK
+                 decision waives ("no gloss"), renumber survivors; exit 2 on
+                 unreadable/unparseable input
   shadow-diff    <target-answers> <shadow-answers> <out> [--check <dispositions>]
                  list questions where two independent English readings disagree;
                  --check requires one Qn|KEEP TARGET|KEEP SHADOW|BOTH WRONG line
@@ -6507,6 +6511,117 @@ def cmd_reader_gaps(argv):
         sys.exit(3)
 
 
+# ---------- reader-question screen: no question may demand a waived gloss ----------
+
+_READER_Q_TOKEN_RE = re.compile(r"[A-Za-z\u00c0-\u00d6\u00d8-\u00f6\u00f8-\u00ff]+")
+_READER_Q_STOP = frozenset("""
+a an the and or but nor not no of in on at to for with from by as is are was
+were be been being his her their its it this that these those he she they we
+you i him them us my your our who whom whose what which when where why how
+does do did done has have had than then there here into onto over under
+about after before between through during all any both each few more most
+other some such only own same so too very can will just should now would
+one two three four real
+les des une dans avec pour plus que qui sur par pas son ses mais et la le du de
+au aux en un il elle on nous vous ils elles ce cet cette ces mon ton notre
+votre leur leurs est sont etre avoir fait comme tout tous toute toutes tres
+bien sans sous entre vers chez dont ou quand quoi quel quelle aussi alors
+""".split())
+
+
+def _reader_q_fold(s):
+    s = unicodedata.normalize("NFKD", s or "")
+    s = "".join(c for c in s if not unicodedata.combining(c))
+    return s.lower().replace("\u2019", "'")
+
+
+def _reader_q_words(s):
+    return [w for w in _READER_Q_TOKEN_RE.findall(_reader_q_fold(s))]
+
+
+def waived_gloss_reader_questions(questions_path, brief_path):
+    """[(n, reason)] reader questions that demand a gloss a MARK row waived.
+
+    A MARK row whose decision says "no gloss" forbids the translation from
+    explaining the kept foreign word (reader-obligations waives its INFER for
+    the same reason). A generated question that still asks what that word means
+    is unanswerable by design and would fail the reader gate at publish (the
+    Ribemont `rue du Dome` question did exactly that). Detect it from the
+    brief and the question text, not from a model's opinion.
+    """
+    qs = parse_reader_questions(questions_path)
+    waived = []
+    for src, note, infer in mark_rows(brief_path):
+        if not mark_row_waives_gloss(note):
+            continue
+        spans = re.findall(r"`([^`]+)`", src) or [src]
+        lit_words = set()
+        for span in spans:
+            lit_words |= {w for w in _reader_q_words(span)
+                          if len(w) >= 4 and w not in _READER_Q_STOP}
+        infer_words = {w for w in _reader_q_words(infer)
+                       if len(w) >= 4 and w not in _READER_Q_STOP}
+        if lit_words and infer_words:
+            waived.append((src.strip(), lit_words, infer_words))
+    out = []
+    for n in sorted(qs):
+        q, must, _keys = qs[n]
+        hay = set(_reader_q_words(q)) | set(_reader_q_words(must))
+        must_words = set(_reader_q_words(must))
+        for src, lit_words, infer_words in waived:
+            if not (lit_words & hay):
+                continue
+            overlap = {w for w in infer_words
+                       if any(w == mw or (min(len(w), len(mw)) >= 4
+                                          and (w.startswith(mw) or mw.startswith(w)))
+                              for mw in must_words)}
+            if len(overlap) >= min(2, len(infer_words)):
+                out.append((n, f"demands a gloss the brief's MARK decision waives "
+                               f"({src!r}): {', '.join(sorted(overlap))}"))
+                break
+    return out
+
+
+def cmd_drop_waived_questions(argv):
+    """drop-waived-questions <questions> --brief <brief>
+
+    Remove reader-probe questions that demand a gloss a MARK row waived and
+    renumber the survivors consecutively. Prints each drop; exit 2 when the
+    questions or brief are unreadable/unparseable, 0 otherwise.
+    """
+    ap = argparse.ArgumentParser(prog="scores.py drop-waived-questions")
+    ap.add_argument("questions")
+    ap.add_argument("--brief", required=True)
+    a = ap.parse_args(argv)
+    if not (os.path.isfile(a.questions) and os.path.isfile(a.brief)):
+        print("drop-waived-questions: unreadable questions or brief", file=sys.stderr)
+        return 2
+    qs = parse_reader_questions(a.questions)
+    if not qs:
+        print(f"drop-waived-questions: no RQ lines in {a.questions}", file=sys.stderr)
+        return 2
+    bad = waived_gloss_reader_questions(a.questions, a.brief)
+    if not bad:
+        return 0
+    dropped = {n for n, _ in bad}
+    for n, why in bad:
+        print(f"drop-waived-questions: dropped RQ{n} ({why})")
+    out_lines, new = [], 0
+    for line in read(a.questions).splitlines():
+        m = RQUESTION_RE.match(line.strip())
+        if m:
+            if int(m.group(1)) in dropped:
+                continue
+            new += 1
+            line = re.sub(r"^(\s*)RQ\d+", rf"\g<1>RQ{new}", line)
+        out_lines.append(line)
+    with open(a.questions, "w", encoding="utf-8") as f:
+        f.write("\n".join(out_lines).rstrip("\n") + "\n")
+    print(f"drop-waived-questions: dropped {len(dropped)} of {len(qs)} question(s); "
+          f"{new} remain")
+    return 0
+
+
 SHADOW_DISP_RE = re.compile(
     r"^Q(\d+)\s*\|\s*(KEEP TARGET|KEEP SHADOW|BOTH WRONG)\s*\|\s*(.+)$", re.I)
 
@@ -7423,6 +7538,8 @@ def main():
         cmd_policy_check(argv)
     elif sub == "reader-obligations":
         return cmd_reader_obligations(argv)
+    elif sub == "drop-waived-questions":
+        sys.exit(cmd_drop_waived_questions(argv))
     elif sub == "ruling-quoted":
         sys.exit(cmd_ruling_quoted(argv))
     elif sub == "check-brief":

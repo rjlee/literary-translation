@@ -48,6 +48,7 @@ _EXIT_ARG_SUBS = {
     "voice-consistency",
     "rulings-tag",
     "gate-status",
+    "drop-waived-questions",
 }
 
 

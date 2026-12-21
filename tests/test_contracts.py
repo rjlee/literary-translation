@@ -375,6 +375,10 @@ class TestReaderProbeContracts(unittest.TestCase):
         # questions must not require plot facts imported from outside the passage
         self.assertIn("THIS source passage alone", text)
         self.assertIn("Do not use prior knowledge of the work", text)
+        # a MARK row marked "no gloss" waives the obligation: no question may
+        # demand what the brief forbids the translation from explaining
+        self.assertIn("no gloss", text)
+        self.assertIn("must NOT explain", text)
 
     def test_reader_probe_prompt_is_monolingual_and_can_say_not_told(self):
         text = read_prompt("reader-probe.md")

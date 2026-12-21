@@ -239,6 +239,22 @@ def read(ctx, args):
         print("read: reader question set is empty or malformed; refusing to run a vacuous gate", file=sys.stderr)
         raise SystemExit(2)
 
+    # A generated question must not demand a gloss the brief's MARK decision
+    # waives ("no gloss"): the translation is forbidden to convey it, so the
+    # question is unanswerable by design and would fail this gate at publish
+    # (Ribemont 2026-12-21: a question demanded that "rue du Dome" be a street).
+    # Drop such questions loudly before the probe runs; IDs renumber and the
+    # probe stamp includes the questions file, so the probe answers them anew.
+    rrc_w = checks.run_scores("drop-waived-questions", [str(Q), "--brief", str(BRIEF)])
+    if rrc_w != 0:
+        print("read: could not screen the reader questions against the brief's waived glosses",
+              file=sys.stderr)
+        raise SystemExit(rrc_w)
+    if not _rq_lines_present(Q):
+        print("read: every reader question demanded a waived gloss and was dropped; "
+              "refusing to run a vacuous gate", file=sys.stderr)
+        raise SystemExit(2)
+
     ANS = qa_dir / "reader-answers.md"
     # Publish re-runs the reader gate on every attempt (e.g. after human
     # approval of shadow dispositions). The probe is a model call whose answer

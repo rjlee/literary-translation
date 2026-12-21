@@ -171,6 +171,20 @@ derived from [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Reader questions that demand a gloss the brief's MARK decision waives are
+  dropped before the probe (Ribemont-Dessaignes run, 2026-12-21).** `publish`
+  refused at the reader gate because a generated question asked what "rue du
+  Dôme" is — a street — while the brief's MARK row says "keep rue du Dôme; no
+  gloss" (and `reader-obligations` had already waived that INFER for the same
+  reason). `scores.py drop-waived-questions <questions> --brief <brief>` drops
+  any question whose MUST SAY enforces the waived gloss (the waived literal is
+  named and at least two content words — or all of a one-word INFER — overlap
+  the INFER), prints each drop and renumbers the survivors; `read` runs it
+  before the probe (the probe stamp includes the question file, so answers are
+  re-bought for the surviving set). The `reader-questions` prompt now also
+  forbids asking what a "no gloss" MARK word means. Empty-after-drop refuses
+  the vacuous gate (exit 2).
+
 - **Model commentary can no longer be staged into the translation text
   (Ribemont-Dessaignes run, 2026-12-21).** A `fix-gate` repair replied with a
   full translation followed by a `## NO-FIX — Flag 1` section (quoting the

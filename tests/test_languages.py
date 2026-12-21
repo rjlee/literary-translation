@@ -61,7 +61,7 @@ FRENCH_PROMPT_SHA256 = {
     "polish-review.md": "ffee7d56d3e3c1ed4347144be3ed7d98d85199b41ff401b6ead31bb86f60491f",
     "qlist.md": "62647ead031c5190ce237fdf77258ac3fd89ace4c6ed940ba8fccb68d23f92ba",
     "reader-probe.md": "60ed94518fa1c5c782a8b1b4546776bc3253f88b8da2add82278eb039107b55b",
-    "reader-questions.md": "55f52431e2afc726ef6c06965afb5cdbb49318579de3af3d38d8be248d9987b5",
+    "reader-questions.md": "a912bfa3dd9def6c991f2fd8b1d134512eac5d3757522e584e933c8b1c2caeb3",
     "ruling-question.md": "88352291002aaa9b6885a16561b0ae5fb9aa4bf837bf986817d55e601bb470a9",
     "shadow.md": "f959a605fd4b9f5c2924037091e3f9b8642a78239468ea45a4f037108d1416d6",
     "terms.md": "0932d3bbb78a0cae64b7d45466d2951af101c95571f695fee482485a30c33951",

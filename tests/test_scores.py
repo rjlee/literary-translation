@@ -4480,6 +4480,61 @@ class TestReaderGaps(unittest.TestCase):
         self.assertIn("no RQ lines", r.stderr)
 
 
+class TestDropWaivedQuestions(unittest.TestCase):
+    """A reader question must not demand a gloss the brief's MARK row waived
+    ("no gloss"): the brief forbids the translation conveying it, so the
+    question is unanswerable by design and blocks publish (Ribemont 2026-12-21,
+    "rue du Dome")."""
+
+    BRIEF = ("# Brief\n\n## Appendix A - reader-bridge decisions\n\n"
+             "| FR item | DECISION | NOTE | INFER |\n"
+             "|---|---|---|---|\n"
+             "| `la rue du Dôme` | MARK | Keep; no gloss | a real street with outdoor steps |\n"
+             "| `caro, carissimo` | MARK | Keep Italian; no gloss | Italian endearments |\n"
+             "| `verjus` | MARK | keep; no gloss | a spade |\n"
+             "| doutare | MARK | apposition carries it | a lute |\n")
+
+    def setUp(self):
+        self.d = tempfile.mkdtemp()
+        self.brief = tmpfile(self.d, "brief.md", self.BRIEF)
+        self.q = tmpfile(self.d, "q.md",
+                         "RQ1|Q: Is the rue du Dôme a street?|MUST SAY: rue is a street with steps|KEY: street, steps\n"
+                         "RQ2|Q: What does the descent down the rue du Dôme change?|MUST SAY: from the vanilla zone to the onion zone|KEY: vanilla, onion\n"
+                         "RQ3|Q: What is a doutare?|MUST SAY: it is a lute|KEY: lute\n"
+                         "RQ4|Q: What are caro, carissimo?|MUST SAY: Italian words of endearment|KEY: Italian, endearment\n"
+                         "RQ5|Q: What is the verjus?|MUST SAY: it is a spade|KEY: spade\n")
+
+    def test_flags_only_waived_gloss_demands(self):
+        bad = scores.waived_gloss_reader_questions(self.q, self.brief)
+        self.assertEqual([n for n, _ in bad], [1, 4, 5])
+        self.assertIn("waives", bad[0][1])
+
+    def test_mention_alone_is_not_a_waived_gloss_demand(self):
+        # RQ2 names the waived literal but asks an answerable fact (the zones),
+        # not the word's meaning: it must survive.
+        bad = scores.waived_gloss_reader_questions(self.q, self.brief)
+        self.assertNotIn(2, [n for n, _ in bad])
+
+    def test_command_drops_and_renumbers(self):
+        r = run_scores("drop-waived-questions", self.q, "--brief", self.brief)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("dropped RQ1", r.stdout)
+        self.assertIn("dropped RQ4", r.stdout)
+        self.assertIn("dropped RQ5", r.stdout)
+        after = scores.parse_reader_questions(self.q)
+        self.assertEqual(sorted(after), [1, 2])
+        self.assertIn("vanilla zone", after[1][1])
+        self.assertIn("lute", after[2][1])
+        r2 = run_scores("drop-waived-questions", self.q, "--brief", self.brief)
+        self.assertEqual(r2.returncode, 0, r2.stderr)
+        self.assertNotIn("dropped", r2.stdout)
+
+    def test_unparseable_question_file_is_exit_2(self):
+        q = tmpfile(self.d, "bad.md", "garbage\n")
+        r = run_scores("drop-waived-questions", q, "--brief", self.brief)
+        self.assertEqual(r.returncode, 2)
+
+
 class TestShadowDiff(unittest.TestCase):
     """shadow-diff compares the target's own fact answers to an independent
     shadow the target's: agreement is consensus, DIFF needs a disposition."""
