@@ -353,7 +353,10 @@ def main():
         # repaired text distinct from the initial fixer output, so a test can prove
         # the -P was rewritten by the repair. Without the knob, fall back to the
         # same output the generic path used to produce (tests match on the files echoed).
-        if os.environ.get("FAKE_REPAIR_TEXT"):
+        retry_text = os.environ.get("FAKE_REPAIR_RETRY_TEXT")
+        if retry_text and _first_file_matching(files, r"^# Deterministic flags for")[0]:
+            text = retry_text
+        elif os.environ.get("FAKE_REPAIR_TEXT"):
             text = os.environ["FAKE_REPAIR_TEXT"]
         else:
             text = os.environ.get("FAKE_VERDICT") or f"FAKE:{model}:{_files_arg(files)}:ok"

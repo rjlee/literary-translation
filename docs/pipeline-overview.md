@@ -516,8 +516,11 @@ requires it. A passing regression whose change review
 FAILs gets one automatic `fix-review` repair pass on the flagged spans; the repair
 is given the approved polish list and must reword, not revert, any span an approved
 entry requires gone, and a repair that reintroduces such a span is refused with the
-pre-repair `-P` restored. The result
-is staged under the edit-guards and regression + change review are re-run, and the
+pre-repair `-P` restored. Both repair seams check the repaired text against the
+deterministic binding gates (terms, binding names, pinned inventions) before
+clearing cached verdicts; a repair that still leaves one missing is rejected and
+gets one targeted `fix-gate` re-ask naming the exact string to include. The
+result is staged under the edit-guards and regression + change review are re-run, and the
 ordinary refusal (exit 1) applies if the review still FAILs. Exit 0 clean, 3 contested (you decide at
 approval), 2 failed (publish refuses), 1 refused before adoption (see below).
 - `--reuse` re-stages the existing fixer output (regression only, no new prose).

@@ -1651,6 +1651,95 @@ def _reject_polish_fix_undo(p_file, critique, before, after):
     return True
 
 
+def _deterministic_repair_misses(ctx, alias_p, text):
+    """Deterministic gate items a repair must not leave unresolved.
+
+    Mirrors verify's binding-term rule (including the -P term-list demotion),
+    binding article names, and pinned inventions. These need no model call; a
+    repair that leaves one missing must be rejected before the caller clears
+    cached verdicts and re-buys the regression."""
+    t = ctx.t
+    terms_path = t / "06_qa" / "terms.txt"
+    terms = scores.load_terms(str(terms_path)) if terms_path.is_file() else []
+    names = scores.binding_article_names(str(t / "03_glossary" / "binding.md"))
+    cand_dir = t / "05_pass2"
+    gate_dir = cand_dir / "_jury" / "gate"
+    active_terms, suspect = scores.active_terms_for(
+        str(cand_dir), str(gate_dir), terms, names)
+    base_path = cand_dir / f"{alias_p[:-2]}.md"
+    if alias_p.endswith("-P") and base_path.is_file():
+        base = scores.read(str(base_path))
+        extra = [x for x in terms
+                 if " " in x and x not in names and x not in suspect
+                 and not scores.term_present(base, x)]
+        suspect += extra
+        active_terms = [x for x in active_terms if x not in extra]
+    misses = [("TERM", x) for x in scores.missing_terms(text, active_terms)]
+    inv = t / "03_glossary" / "inventions.md"
+    pinned = scores.pinned_names(str(inv)) if inv.is_file() else []
+    for name in (scores.missing_binding_names(text, names)
+                 + scores.missing_pinned(text, pinned)):
+        misses.append(("NAME", name))
+    return misses
+
+
+def _write_deterministic_flags(path, alias_p, misses):
+    lines = [f"# Deterministic flags for {alias_p}", ""]
+    for kind, value in misses:
+        lines.append(f"## {kind}: {value}")
+        if kind == "TERM":
+            lines.append(f"- the binding term {value!r} is missing from the translation. "
+                         f"The corrected text MUST contain the exact string {value!r} "
+                         f"verbatim (no words inserted inside the term).")
+        else:
+            lines.append(f"- the binding name or pinned invention {value!r} is missing. "
+                         f"The corrected text MUST contain it verbatim.")
+        lines.append("")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("\n".join(lines), encoding="utf-8")
+
+
+def _restore_p_file(p_file, before):
+    if before is None:
+        return
+    try:
+        p_file.write_text(before, encoding="utf-8")
+    except OSError as e:
+        print(f"polish: WARNING - could not restore {p_file} ({e}); "
+              f"the rejected repair is on disk", file=sys.stderr)
+
+
+def _deterministic_retry(ctx, model, alias_p, src, p_file, brief, glos,
+                          candidate_text, misses, before, repair_out):
+    """One targeted fix-gate re-ask for the still-missing deterministic
+    strings. Reads the failed repair text, stages the retry only when the
+    deterministic check passes; leaves p_file at `before` on any failure."""
+    import tempfile
+    t = ctx.t
+    retry_flags = t / "07_fixes" / "_hot" / f"{alias_p}.flags.retry.md"
+    _write_deterministic_flags(retry_flags, alias_p, misses)
+    try:
+        with tempfile.TemporaryDirectory(prefix="repair-retry-") as td:
+            attempt = Path(td) / f"{alias_p}.md"
+            attempt.write_text(candidate_text, encoding="utf-8")
+            call.run(ctx, model, "fix-gate", str(repair_out), str(src), str(attempt),
+                     str(retry_flags), str(brief), str(glos),
+                     str(t / "06_qa" / "terms.txt"))
+    finally:
+        retry_flags.unlink(missing_ok=True)
+    if stage_text(ctx, str(repair_out), None, str(p_file)) != 0:
+        _restore_p_file(p_file, before)
+        return None
+    try:
+        after = p_file.read_text(encoding="utf-8")
+    except OSError:
+        after = None
+    if after is None:
+        _restore_p_file(p_file, before)
+        return None
+    return after
+
+
 def repair_change_review(ctx, alias_p, src, qfile, brief, glos):
     """One repair pass on a -P whose change review FAILED. Returns 0/non-zero.
 
@@ -1689,6 +1778,11 @@ def repair_change_review(ctx, alias_p, src, qfile, brief, glos):
         after = p_file.read_text(encoding="utf-8")
     except Exception:
         after = None
+    if after is None:
+        print("polish: change-review repair could not read the staged text - refusing the repair",
+              file=sys.stderr)
+        _restore_p_file(p_file, before)
+        return 1
     if after == before:
         print("polish: change-review repair made no change - keeping the current -P and its flags",
               file=sys.stderr)
@@ -1698,6 +1792,28 @@ def repair_change_review(ctx, alias_p, src, qfile, brief, glos):
     # pre-repair text and keep the old verdicts bound to it.
     if _reject_polish_fix_undo(p_file, critique, before, after):
         return 1
+    misses = _deterministic_repair_misses(ctx, alias_p, after) if after is not None else []
+    if misses:
+        print("polish: change-review repair left deterministic flag(s) unresolved: "
+              + ", ".join(f"{kind} {val!r}" for kind, val in misses)
+              + " - one targeted re-ask", file=sys.stderr)
+        _restore_p_file(p_file, before)
+        after = _deterministic_retry(
+            ctx, model, alias_p, src, p_file, brief, glos, after, misses, before,
+            t / "07_fixes" / f"{alias_p}.review-repair.md")
+        if after is None:
+            print("polish: change-review repair did not apply (the deterministic re-ask "
+                  "failed or was refused)", file=sys.stderr)
+            return 1
+        misses = _deterministic_repair_misses(ctx, alias_p, after)
+        if misses:
+            print("polish: change-review repair still leaves deterministic flag(s) "
+                  "unresolved: " + ", ".join(f"{kind} {val!r}" for kind, val in misses)
+                  + " - refusing the repair", file=sys.stderr)
+            _restore_p_file(p_file, before)
+            return 1
+        if _reject_polish_fix_undo(p_file, critique, before, after):
+            return 1
     # A staged replacement (or an unreadable post-stage file) invalidates the
     # cached verdicts and flags; clear them before the caller re-runs regression,
     # so no old verdict can be bound to the repaired text.
@@ -1736,11 +1852,48 @@ def repair_polished(ctx, alias_p, src, qfile, brief, glos):
     except Exception:
         return 1
     p_file = t / "05_pass2" / f"{alias_p}.md"
-    call.run(ctx, model, "fix-gate", str(t / "07_fixes" / f"{alias_p}.repair.md"),
+    repair_out = t / "07_fixes" / f"{alias_p}.repair.md"
+    try:
+        before = p_file.read_text(encoding="utf-8")
+    except OSError:
+        before = None
+    call.run(ctx, model, "fix-gate", str(repair_out),
            src, str(p_file), str(flags), brief, glos,
            str(t / "06_qa" / "terms.txt"))
-    if stage_text(ctx, str(t / "07_fixes" / f"{alias_p}.repair.md"), None, str(p_file)) != 0:
+    if stage_text(ctx, str(repair_out), None, str(p_file)) != 0:
         return 1
+    try:
+        after = p_file.read_text(encoding="utf-8")
+    except OSError:
+        after = None
+    if after is None:
+        print("polish: auto-repair could not read the staged text - refusing the repair",
+              file=sys.stderr)
+        _restore_p_file(p_file, before)
+        return 1
+    if after == before:
+        print("polish: auto-repair made no change - keeping the current -P and its flags",
+              file=sys.stderr)
+        return 1
+    misses = _deterministic_repair_misses(ctx, alias_p, after) if after is not None else []
+    if misses:
+        print("polish: auto-repair left deterministic flag(s) unresolved: "
+              + ", ".join(f"{kind} {val!r}" for kind, val in misses)
+              + " - one targeted re-ask", file=sys.stderr)
+        _restore_p_file(p_file, before)
+        after = _deterministic_retry(ctx, model, alias_p, src, p_file, brief, glos,
+                                     after, misses, before, repair_out)
+        if after is None:
+            print("polish: auto-repair did not apply (the deterministic re-ask "
+                  "failed or was refused)", file=sys.stderr)
+            return 1
+        misses = _deterministic_repair_misses(ctx, alias_p, after)
+        if misses:
+            print("polish: auto-repair still leaves deterministic flag(s) unresolved: "
+                  + ", ".join(f"{kind} {val!r}" for kind, val in misses)
+                  + " - refusing the repair", file=sys.stderr)
+            _restore_p_file(p_file, before)
+            return 1
     # Note: unlike the change-review repair, a regression repair is NOT refused
     # for restoring a span an approved polish entry had removed: a QG/brief pin
     # or binding term outranks an editorial polish entry (Ribemont run: the

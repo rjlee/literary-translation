@@ -2133,7 +2133,7 @@ class TestOrchestration(unittest.TestCase):
         env = {
             "FAKE_JUDGE": "Q01|No|dropped\nQ02|Yes|ok\nS1|OK|",
             "FAKE_VERDICT": "candidate polished text\nFIXLOG\nP1 - re-translated",
-            "FAKE_REPAIR_TEXT": "repaired polished text\nFIXLOG\nP1 - re-solved",
+            "FAKE_REPAIR_TEXT": "candidate repaired polished text\nFIXLOG\nP1 - re-solved",
         }
         r = self.run_cli("finA", "polish", "ds-A", env=env)
         self.assertEqual(r.rc, 2, r.text)
@@ -2142,7 +2142,7 @@ class TestOrchestration(unittest.TestCase):
         self.assertIn("one auto-repair pass", report)
         self.assertIn("auto-repair FIXLOG", report)
         p_text = (text / "05_pass2" / "ds-A-P.md").read_text(encoding="utf-8")
-        self.assertIn("repaired polished text", p_text.splitlines())
+        self.assertIn("candidate repaired polished text", p_text.splitlines())
         self.assertNotIn("candidate polished text", p_text.splitlines())
         self.approve("finA", "05_pass2/ds-A-P.md")
         r = self.run_cli("finA", "publish", "ds-A")
@@ -2285,6 +2285,56 @@ class TestOrchestration(unittest.TestCase):
         self.assertNotIn("would undo approved polish fix", r.text)
         p_text = (text / "05_pass2" / "ds-A-P.md").read_text(encoding="utf-8")
         self.assertIn("candidate old phrase here", p_text)
+
+    def test_57i_regression_repair_missing_term_gets_one_targeted_retry(self):
+        # Ribemont 2026-12-21: the fix-gate repair restored a binding term with
+        # "measured them with ..." - the exact term was still missing. The
+        # repair must be checked deterministically before buying regression
+        # verdicts, and re-asked once with the exact-string requirement.
+        text = self._fin_seed("finR8", "candidate polished text")
+        r = self.run_cli("finR8", "polish", "ds-A", env={
+            "FAKE_JUDGE": "Q01|No|dropped\nQ02|Yes|ok\nS1|OK|",
+            "FAKE_VERDICT": "candidate polished text\nFIXLOG\nP1 - re-translated",
+            "FAKE_REPAIR_TEXT": "polished text without the binding term\nFIXLOG\nP1 - re-solved",
+            "FAKE_REPAIR_RETRY_TEXT": "candidate polished retry text\nFIXLOG\nP1 - restored term",
+        })
+        self.assertEqual(r.rc, 2, r.text)
+        self.assertIn("deterministic flag(s) unresolved", r.text)
+        self.assertIn("one targeted re-ask", r.text)
+        p_text = (text / "05_pass2" / "ds-A-P.md").read_text(encoding="utf-8")
+        self.assertIn("candidate polished retry text", p_text)
+        self.assertNotIn("without the binding term", p_text)
+
+    def test_57j_regression_repair_missing_term_refuses_after_one_retry(self):
+        text = self._fin_seed("finR9", "candidate polished text")
+        r = self.run_cli("finR9", "polish", "ds-A", env={
+            "FAKE_JUDGE": "Q01|No|dropped\nQ02|Yes|ok\nS1|OK|",
+            "FAKE_VERDICT": "candidate polished text\nFIXLOG\nP1 - re-translated",
+            "FAKE_REPAIR_TEXT": "polished text without the binding term\nFIXLOG\nP1 - re-solved",
+            "FAKE_REPAIR_RETRY_TEXT": "still no binding term here\nFIXLOG\nP1 - tried",
+        })
+        self.assertEqual(r.rc, 2, r.text)
+        self.assertIn("still leaves deterministic flag(s) unresolved", r.text)
+        p_text = (text / "05_pass2" / "ds-A-P.md").read_text(encoding="utf-8")
+        self.assertIn("candidate polished text", p_text)
+        self.assertNotIn("without the binding term", p_text)
+
+    def test_57k_change_review_repair_missing_term_gets_one_targeted_retry(self):
+        text = self._fin_seed("finR10", "candidate polished text")
+        RD = text / "rev"
+        RD.mkdir(parents=True, exist_ok=True)
+        for i in (1, 2, 3):
+            (RD / f"review-{i}.txt").write_text("FAIL\n", encoding="utf-8")
+        r = self.run_cli("finR10", "polish", "ds-A", env={
+            "FAKE_VERDICT": "candidate polished words\nFIXLOG\nP1 - re-translated",
+            "FAKE_REVIEW_REPAIR_TEXT": "polished drafts without term\nFIXLOG\nC01 - tried",
+            "FAKE_REPAIR_RETRY_TEXT": "candidate polished retry text\nFIXLOG\nC01 - fixed term",
+            "FAKE_REVIEW_DIR": str(RD)})
+        self.assertEqual(r.rc, 0, r.text)
+        self.assertIn("deterministic flag(s) unresolved", r.text)
+        p_text = (text / "05_pass2" / "ds-A-P.md").read_text(encoding="utf-8")
+        self.assertIn("candidate polished retry text", p_text)
+        self.assertNotIn("polished drafts without term", p_text)
 
     def test_57e_polish_content_filter_stops_without_auto_repair(self):
         text = self._fin_seed("finR4", "candidate polished text")

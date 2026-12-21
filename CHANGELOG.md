@@ -35,6 +35,19 @@ derived from [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   No/Maybe verdict, never a regression failure or auto-repair trigger, and the
   same `JUDGE_FALLBACK_MODEL` may answer once instead (with provenance).
 
+- **Deterministic repair pre-check and one targeted re-ask.** Both polish
+  repair seams (`fix-gate` after a failed regression, `fix-review` after a
+  failed change review) now check the repaired text against the deterministic
+  binding gates (terms, binding names, pinned inventions — the same rule
+  `verify` uses) before staging it and clearing the cached verdicts. If a
+  required string is still missing, the repair is rejected, the previous `-P`
+  is restored, and one targeted `fix-gate` re-ask runs on the failed repair with
+  a flags file stating the exact missing string (e.g. `measured with the
+  sunflower standard` verbatim, no inserted words). Only a repair that clears
+  the check reaches the regression; if the re-ask fails too, the repair is
+  refused with the old `-P` and its verdicts intact — no judge calls are
+  re-bought on a failed repair (Ribemont-Dessaignes run, 2026-12-21).
+
 - **Automatic change-review repair pass in `polish`.** When the polish
   regression passes but the change review records a FAIL (added,
   overcorrected, or lost wording in the `-P`), `polish` now makes one

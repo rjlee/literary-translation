@@ -419,6 +419,10 @@ When the change review FAILs, a normal `polish` first spends one automatic
 edit-guards, then regression + review re-run). The repair sees the approved
 polish list and must not undo an approved fix: a repair that restores a span an
 approved polish entry requires gone is refused and the pre-repair `-P` kept.
+Both polish repair seams check the repaired text against the deterministic
+binding gates (terms, binding names, pinned inventions) before clearing cached
+verdicts; a repair that still leaves a required string missing is rejected and
+gets one targeted `fix-gate` re-ask naming the exact string.
 If the review still FAILs,
 the refusal stands and the operator remedies it by hand or by dropping the
 offending entry; `--reuse` and `--recheck` never make that extra call.
