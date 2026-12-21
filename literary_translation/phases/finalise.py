@@ -677,7 +677,8 @@ def _polish_report_text(ctx, alias, p, vout, repaired, advisory_ran, rc_adv, adv
     review_repair_file = t / "07_fixes" / f"{p}.review-repair.md"
     if review_repaired == 1 and review_repair_file.is_file():
         echo_out()
-        echo_out("## change-review auto-repair FIXLOG (one pass after a failed change review)")
+        echo_out("## change-review auto-repair FIXLOG (one targeted pass after a "
+                 "FAIL or CONTESTED change review)")
         rx_fix = re.compile(r"^[#>*_ ]*FIXLOG")
         started = False
         for line in review_repair_file.read_text(encoding="utf-8").splitlines():
@@ -834,6 +835,9 @@ def _polish_recheck(ctx, alias, p, src, qfile, brief, glos):
     if rc in (0, 3) and helpers.change_review_failed(t, p):
         return _refuse_change_review(t, p)
     if rc == 0:
+        if helpers.change_review_contested(t, p):
+            print("note: the change review still records a lone dissent - see the "
+                  "report before adopting")
         print(f"review the diff; to adopt: approve 05_pass2/{p}.md  then  publish {alias}")
     elif rc == 3:
         print("CONTESTED: a lone dissent or split fact-QA remains (see the report).")
@@ -1197,6 +1201,29 @@ def polish(ctx, args):
                         "no-op or malformed fixer output, would undo an approved polish "
                         "fix, deterministic flags still unresolved, or the edit-guards "
                         "rejected the repair)")
+            elif not reuse and review_repaired == 0 and helpers.change_review_contested(t, p):
+                # A lone dissent is not a refusal, but it is not silent either:
+                # one targeted fix-review pass gets the flagged span a second
+                # look before the contested state falls back to the operator
+                # (or the full-auto waiver). The repaired -P stands either way,
+                # but a surviving dissent keeps its place in the report and the
+                # stdout note; nothing is silently adopted.
+                print("polish: change review CONTESTED - one targeted repair pass")
+                try:
+                    rc_rep = helpers.repair_change_review(
+                        ctx, p, str(src), str(qfile), str(brief), str(glos),
+                        contested=True)
+                    if rc_rep == 0:
+                        review_repaired = 1
+                        continue
+                except SystemExit as e:
+                    if e.code in (call.QUOTA_EXIT, call.CONTENT_FILTER_EXIT,
+                                  call.PROVIDER_INVALID_OUTPUT_EXIT):
+                        raise
+                _stderr("polish: contested change-review repair did not apply (flag "
+                        "missing, no-op or malformed fixer output, would undo an "
+                        "approved polish fix, deterministic flags still unresolved, "
+                        "or the edit-guards rejected the repair); the dissent stands")
             break
         if repaired == 0:
             print("polish: regression FAIL - one auto-repair pass")
@@ -1265,6 +1292,9 @@ def polish(ctx, args):
     if rc in (0, 3) and helpers.change_review_failed(t, p):
         return _refuse_change_review(t, p)
     if rc == 0:
+        if helpers.change_review_contested(t, p):
+            print("note: the change review still records a lone dissent - see the "
+                  "report before adopting")
         print(f"review the diff; to adopt: approve 05_pass2/{p}.md  then  publish {alias}")
     elif rc == 3:
         print("CONTESTED: a lone dissent or split fact-QA remains (see the report).")
@@ -1287,9 +1317,12 @@ def publish(ctx, args):
         raise SystemExit(2)
     alias = ""
     auto_dispositions = False
+    no_foreword = False
     for a in args:
         if a == "--auto-dispositions":
             auto_dispositions = True
+        elif a == "--no-foreword":
+            no_foreword = True
         elif a.startswith("--"):
             print(f"publish: unknown option '{a}'", file=sys.stderr)
             raise SystemExit(1)
@@ -1371,8 +1404,14 @@ def publish(ctx, args):
     # The brief's §10 context note requires the foreword to be published too.
     # The approval binds the draft, not the text it quotes: re-check against the
     # text being published, so a foreword approved before a late -P edit cannot
-    # send the reader after a phrase that is no longer there.
-    if brief.is_file() and re.search("context note", brief.read_text(encoding="utf-8", errors="replace"), re.I):
+    # send the reader after a phrase that is no longer there. --no-foreword is
+    # the operator's explicit per-invocation opt-out: loud here, never silent,
+    # and it must be re-given on every publish (a resumed run without it meets
+    # the gate again).
+    if no_foreword:
+        print("publish: --no-foreword - the operator opted out of the "
+              "translator's note; publishing without one")
+    elif brief.is_file() and re.search("context note", brief.read_text(encoding="utf-8", errors="replace"), re.I):
         approvals.require_approved(ctx, "09_final/foreword.md")
         rc = checks.run_scores("check-foreword", [str(t / "09_final" / "foreword.md"), str(t / rel)])
         if rc != 0:

@@ -259,6 +259,11 @@ class TestJudgePromptContracts(unittest.TestCase):
             self.assertIn(v, text)
         self.assertIn("APPROVED POLISH LIST", text)
         self.assertIn("do NOT flag the entry's direction itself", text)
+        # An approved entry licenses the change, never the content: the review
+        # must flag an addition even where a polish entry directed it (the
+        # Ribemont run: "sorry cacophony" rode an approved direction into the
+        # published text).
+        self.assertIn("never licenses meaning the French does not carry", text)
 
     def test_fix_review_prompt_asks_for_full_text_and_fixlog(self):
         text = read_prompt("fix-review.md")
@@ -268,6 +273,30 @@ class TestJudgePromptContracts(unittest.TestCase):
         self.assertIn("FULL corrected translation", text)
         self.assertIn("FIXLOG", text)
         self.assertIn("Do not edit any files", text)
+        # The repair is bound by the source in both directions and must return
+        # grammatical English (a contested repair may not trade one fidelity
+        # fault for another, and a grammar slip once passed every gate).
+        self.assertIn("bound by the French in both directions", text)
+        self.assertIn("grammatical English throughout", text)
+
+    def test_fixer_prompts_keep_the_source_invariant_and_grammar(self):
+        """The fix-polish and idiom-audit halves of the same contract: a
+        direction names the quality the source carries and the invariant to
+        keep; it never licenses dropping source content, a shape change the
+        entry did not ask for, or ungrammatical English."""
+        audit = read_prompt("idiom-audit.md")
+        self.assertIn("name the quality the French words actually carry", audit)
+        self.assertIn("the invariant the English must keep", audit)
+        self.assertIn("never ask for a sense, an image, an intensity or a judgement "
+                      "the French does not carry", audit)
+        fix = read_prompt("fix-polish.md")
+        self.assertIn("A direction never licenses dropping or weakening "
+                      "French content", fix)
+        self.assertIn("keep the part of speech and the syntactic role the "
+                      "French carries", fix)
+        self.assertIn("Proofread the full corrected translation as published "
+                      "English before returning it", fix)
+        self.assertIn("A direction never licenses ungrammatical English", fix)
 
     def spec(self, sh, name):
         m = re.search(rf'^{name}\s*=\s*"([^"]*)"', sh, re.M)
@@ -762,7 +791,8 @@ class TestLicensedChangesCrossChannel(unittest.TestCase):
 class TestForewordContract(unittest.TestCase):
     """The brief's §10 context note requires a translator's foreword published with
     the target (<<11>>): the phase drafts it, approval gates it, and publish
-    refuses without it."""
+    refuses without it - unless the operator explicitly opts out per invocation
+    with --no-foreword on run or publish."""
 
     def test_prompt_exists_and_states_the_job(self):
         text = read_prompt("foreword.md")
@@ -789,6 +819,16 @@ class TestForewordContract(unittest.TestCase):
         self.assertIn("require_approved", publish)
         self.assertIn("09_final/foreword.md", publish)
         self.assertIn("check-foreword", publish)
+        # The opt-out is an explicit per-invocation flag that must parse and be
+        # announced - never a silent waiver of the gate.
+        self.assertIn('a == "--no-foreword"', publish)
+
+    def test_run_parse_accepts_no_foreword(self):
+        run_py = (PHASES / "run.py").read_text(encoding="utf-8")
+        self.assertIn('a == "--no-foreword"', run_py)
+        # the hand-off command and the auto-publish call both carry the flag
+        self.assertIn('publish_cmd += " --no-foreword"', run_py)
+        self.assertIn('pub_args.append("--no-foreword")', run_py)
 
 
 class TestVarietyHouseRules(unittest.TestCase):

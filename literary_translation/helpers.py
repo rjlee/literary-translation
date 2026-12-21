@@ -976,6 +976,27 @@ def judge_fidelity_checked(ctx, judge, outfile, candidate, src, qfile, brief, gl
                     raise SystemExit(1)
 
 
+def _change_review_status(t, p):
+    """The status word of the change-review flags header, or "" when there is
+    no readable flags file and "?" when the file exists but cannot be read.
+
+    The header carries the aggregate verdict written by scores.py's
+    polish-review: "# Change-review flags for <alias> (<status>)"."""
+    flags = Path(t) / "07_fixes" / "_hot" / f"{p}.review-flags.md"
+    if not flags.is_file():
+        return ""
+    try:
+        lines = flags.read_text(encoding="utf-8", errors="replace").splitlines()
+    except Exception:
+        return "?"
+    if not lines:
+        return ""
+    for status in ("FAIL", "CONTESTED"):
+        if f"({status})" in lines[0]:
+            return status
+    return ""
+
+
 def change_review_failed(t, p):
     """True when the polish change review recorded a FAIL for this -P.
 
@@ -984,15 +1005,20 @@ def change_review_failed(t, p):
     the -P is one publish must refuse, and one polish must not steer toward
     adopting. Fail closed on an unreadable flags file: a gate that cannot be
     verified is a closed gate, never an open one."""
-    flags = Path(t) / "07_fixes" / "_hot" / f"{p}.review-flags.md"
-    if not flags.is_file():
-        return False
-    try:
-        text = flags.read_text(encoding="utf-8", errors="replace")
-    except Exception:
-        return True
-    lines = text.splitlines()
-    return bool(lines) and "(FAIL)" in lines[0]
+    return _change_review_status(t, p) in ("FAIL", "?")
+
+
+def change_review_contested(t, p):
+    """True when the polish change review recorded a lone dissent (CONTESTED)
+    for this -P.
+
+    Counterpart of :func:`change_review_failed`: a contested review is not a
+    refusal, but the auto-repair seam still buys it one targeted fix-review
+    pass before the dissent falls back to the operator (or the full-auto
+    waiver), so a span one judge reads as added while the others pass gets one
+    second look instead of going straight to a human decision. Same fail-closed
+    rule: an unreadable flags file counts as contested, never as clear."""
+    return _change_review_status(t, p) in ("CONTESTED", "?")
 
 
 def clear_polished_verdicts(ctx, alias_p):
@@ -1773,8 +1799,10 @@ def _deterministic_retry(ctx, model, alias_p, src, p_file, brief, glos,
     return after
 
 
-def repair_change_review(ctx, alias_p, src, qfile, brief, glos):
-    """One repair pass on a -P whose change review FAILED. Returns 0/non-zero.
+def repair_change_review(ctx, alias_p, src, qfile, brief, glos, contested=False):
+    """One repair pass on a -P whose change review FAILED (or stayed CONTESTED).
+
+    Returns 0/non-zero.
 
     The change review flags additions, overcorrections and losses the polish
     fixer introduced. This is the change-review counterpart of
@@ -1783,9 +1811,17 @@ def repair_change_review(ctx, alias_p, src, qfile, brief, glos):
     regression on the staged -P; the cached verdicts and flags are cleared here
     only after a real staging, so a failed or no-op repair leaves the previous
     text and its verdicts intact.
+
+    ``contested`` targets a lone-dissent review: same seam, same guards, same
+    bounded pass. A surviving dissent is never silently cured nor silently
+    dropped: the caller re-buys the review on the repaired text, and if the
+    dissent remains the repaired -P stands but the flags header still reads
+    CONTESTED - the operator's decision (or the full-auto waiver) sees it.
     """
     t = ctx.t
-    if not change_review_failed(t, alias_p):
+    gate_ok = (change_review_contested(t, alias_p) if contested
+               else change_review_failed(t, alias_p))
+    if not gate_ok:
         return 1
     flags = t / "07_fixes" / "_hot" / f"{alias_p}.review-flags.md"
     if not flags.is_file():

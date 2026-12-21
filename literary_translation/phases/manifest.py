@@ -200,7 +200,7 @@ def _hint_publish(ctx):
 PHASES = (
     # -- orchestrate -------------------------------------------------------
     Phase("run", "orchestrate",
-          "[--gated] [--no-canary] [--winner <alias>]",
+          "[--gated] [--no-canary] [--no-foreword] [--winner <alias>]",
           help_text="run the pipeline end-to-end, auto-approving human sign-offs (including shadow dispositions in full-auto) and publishing at the end; a judges-not-reliable ESCALATE adopts the gate-health recommendation (--gated restores the approval stops and hands off the publish command)",
           summary=False),
     # -- preflight -----------------------------------------------------------

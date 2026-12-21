@@ -7,6 +7,33 @@ derived from [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **A lone-dissent change review gets one targeted auto-repair pass
+  (Ribemont-Dessaignes run, 2026-12-21).** A change review recording a single
+  dissenting judge (CONTESTED — e.g. the "randy dogs" span read as an addition
+  by one judge and passed by two) used to fall straight through to the
+  operator's decision (or the full-auto waiver) with no second look. `polish`
+  now spends one bounded `fix-review` pass on the flagged spans and re-buys
+  the review verdicts on the result; the repaired text stands either way, but
+  a surviving dissent stays visible ("note: the change review still records a
+  lone dissent") for the operator's decision (or the full-auto waiver) rather
+  than being silently dropped or silently cured. Same guards as
+  the FAIL seam: the undo protection (a repair may not restore OLD wording an
+  approved polish entry removed), the deterministic-flag retry, the no-op
+  refusal and the provider-refusal propagation all apply. Detection reads the
+  flags-file header (`(CONTESTED)`), because the regression exit code has
+  always treated the review as advisory.
+
+- **`run --no-foreword` and `publish --no-foreword`: the translator's note
+  becomes optional by explicit operator choice.** A brief's §10 context note
+  required a foreword published with the target; for some texts and readers a
+  translator's note is noise. The flag skips drafting the note in `run`,
+  waives the publish gate, travels verbatim into the hand-off command for
+  `--gated` runs, and is per-invocation: never assumed from an earlier run,
+  printed wherever it takes effect, and recorded in the run's closing waivers.
+  Without the flag nothing changes: the gate still refuses a missing or
+  unapproved note, and unknown options (a typo'd flag included) are still
+  refused.
+
 - **Provider content-filter handling and an optional `JUDGE_FALLBACK_MODEL`.**
   A provider content-filter refusal (`provider.content-filter` /
   `DataInspectionFailed`) is now classified by `call.py` with its own exit
@@ -138,6 +165,22 @@ derived from [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   From `docs/similar-projects-review.md`, candidate 3.
 
 ### Changed
+
+- **Fixer and review prompts hold the source invariant in both directions
+  (Ribemont-Dessaignes run, 2026-12-21).** Four prompts tightened against the
+  flaws that survived every gate in that run: `idiom-audit`'s direction rule
+  now requires grounding in the quoted {{SOURCE_LANG}} phrase — name the
+  quality the source words carry, the invariant the English must keep, never
+  prescribe a replacement, never request a sense, image, intensity or
+  judgement the source lacks (the "petit jeune homme" → "very young man"
+  class); `fix-polish` and `fix-review` must proofread their full corrected
+  text as published English before returning it, and neither a direction nor
+  a flag licenses dropping, flattening or weakening source content, nor
+  breaking grammar ("a dirty arse that are scratched"); `polish-review` now
+  flags ADDED even where an approved POLISH LIST entry directed the change —
+  an entry licenses the edit, never meaning the source lacks ("sorry
+  cacophony"). French renders byte-identically, so the FRENCH_PROMPT_SHA256
+  pins and the contract tests move with the edits.
 
 - **The polish refinement loop stops on a recurring objection instead of
   burning its round budget.** When a re-critique repeats an earlier round's

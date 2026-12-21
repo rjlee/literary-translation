@@ -281,6 +281,8 @@ run hands off the publish command).
 `--winner <alias>` asserts the winner when the decision sheet ESCALATES (honoured
 only for a gate-PASS candidate, and refused when the sheet's AUTO-SELECT names a
 different candidate).
+`--no-foreword` opts out of the translator's note even when the brief carries a
+§10 context note; the flag travels with the hand-off publish command.
 
 ### 4.1 Preflight
 
@@ -529,10 +531,10 @@ ordinary refusal (exit 1) applies if the review still FAILs. Exit 0 clean, 3 con
 approval), 2 failed (publish refuses), 1 refused before adoption (see below).
 - `--reuse` re-stages the existing fixer output (regression only, no new prose).
 - `--recheck` verifies the -P exactly as it exists on disk — no fixer call, no re-staging, so a hand-edited -P is verified in place and its stamp re-bound.
-- The regression prints (and records) the verdict; the change review lists added/overcorrected/lost wording. A FAIL triggers the one `fix-review` repair pass first; if it still FAILs, it blocks publish (the -P must be fixed and `polish --recheck` run), so `polish` refuses with exit 1 and the remedy instead of printing the adopt hint — a `-P` publish will refuse never gets steered toward an approval. The polish stamp stays bound, so publish keeps refusing with its own precise reason rather than a stale-stamp error.
+- The regression prints (and records) the verdict; the change review lists added/overcorrected/lost wording. A FAIL triggers the one `fix-review` repair pass first; if it still FAILs, it blocks publish (the -P must be fixed and `polish --recheck` run), so `polish` refuses with exit 1 and the remedy instead of printing the adopt hint — a `-P` publish will refuse never gets steered toward an approval. A lone dissent (CONTESTED) gets the same bounded targeted repair pass, but it is not a refusal: the review is re-bought on the repaired text, and a surviving dissent is surfaced for the operator's decision (or the full-auto waiver) rather than dropped or silently cured. The polish stamp stays bound, so publish keeps refusing with its own precise reason rather than a stale-stamp error.
 - The refinement loop (`POLISH_MAX_ROUNDS`, default 1 = the single cycle above) re-critiques the -P and, while new findings remain and the `POLISH_MAX_CALLS` budget holds, reworks it (regression re-checked each round); an approved -P is never reworked. A recurring objection stops the loop early: when a re-critique repeats a finding from an earlier round (same quoted passage), further rounds cannot settle what the rework could not, so the loop keeps the last clean -P for human review instead of spending the round/call budget (`deadlock: ...` stop reason). A rework that trips the edit-guards at staging — silent deletion, verbatim source leakage, or a French function-word skeleton in the newly written words — is rolled back like any failed round (`edit-guards rejected the rework - kept last clean -P`). A reworked -P whose change review FAILs is not kept: the loop restores the previous -P and stops (`change review FAIL - kept last clean -P`), since publish would refuse it. Per-round history (findings + diff) lands in the report's cycles section.
 
-**`foreword`** — drafts `09_final/foreword.md`, the translator's note, published with the target. The check requires every quote in the foreword to be present in the published text.
+**`foreword`** — drafts `09_final/foreword.md`, the translator's note, published with the target. The check requires every quote in the foreword to be present in the published text. The note is optional by explicit operator choice: `run --no-foreword` skips drafting it and `publish <alias> --no-foreword` waives the publish gate, and the flag travels into the hand-off command for `--gated` runs. It is per-invocation — never assumed from an earlier run — printed wherever it takes effect, and recorded in the run's closing waivers; without it the gate refuses a missing or unapproved note exactly as before.
 
 **`publish`** — the final gate. Re-runs the fact-QA regression, then four
 publication gates — all four must pass:
@@ -546,7 +548,7 @@ publication gates — all four must pass:
 4. the **idiom gate** (every calibrated audit finding is closed by a polish entry or
    ruled by an approved pin; a missing, stale or OPEN audit refuses).
 
-A refusal leaves the previous target in place. A foreword approved before a late -P edit cannot send the reader after a phrase that is no longer there; the foreword is re-checked against the text being published.
+A refusal leaves the previous target in place. A foreword approved before a late -P edit cannot send the reader after a phrase that is no longer there; the foreword is re-checked against the text being published. `publish --no-foreword` is the operator's explicit per-invocation opt-out of that requirement (see **`foreword`** above); it announces itself and is never assumed from an earlier run.
 
 **`idiom-check`**: superseded by `idiom-audit`; kept only as an advisory second opinion. It re-rates the critique's UNIDIOMATIC COLLOCATION phrases with a native-ear judge and never gates.
 

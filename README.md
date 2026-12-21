@@ -229,10 +229,13 @@ these flags.
 dispositions and a pending `09_final/tokens-allow.txt` need a human, and the run
 hands off `literary-translation <slug> publish <alias>` instead of running it),
 `--no-canary` (skip the sharpness test, for a text already known to be a good
-match) and `--winner <alias>` (assert the winner when the decision sheet
+match), `--winner <alias>` (assert the winner when the decision sheet
 ESCALATES — see the note in `run`'s own help text; the hint is honoured only
 when the alias is a gate-PASS candidate in the sheet, and refused when the
-sheet's AUTO-SELECT names a different candidate). `--publish` stays accepted
+sheet's AUTO-SELECT names a different candidate) and `--no-foreword` (opt out
+of the translator's note for this run, even when the brief carries a §10
+context note; the flag travels with the hand-off publish command and must be
+re-given on any manual publish). `--publish` stays accepted
 but is now the default. Outside the `run` wrapper, no approval is ever made on
 the user's behalf.
 

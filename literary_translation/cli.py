@@ -132,7 +132,9 @@ def _usage_notes():
                        "  --no-canary skips the sharpness test; --winner <alias> asserts the winner\n"
                        "  when the decision sheet ESCALATES (honoured only for a gate-PASS candidate\n"
                        "  in the sheet, refused when the sheet's AUTO-SELECT names a different\n"
-                       "  candidate).",
+                       "  candidate). --no-foreword opts out of the translator's note even when the\n"
+                       "  brief carries a §10 context note; the opt-out travels with the publish\n"
+                       "  command the run hands off (and must be re-given on any manual publish).\n",
         "pick": "  gate auto-fixes flagged candidates (stages *-F, re-gated in the same run)",
         "after": "  shadow drafts the independent translation with SHADOW_MODEL (must be a\n"
                  "  different family from every producer) and answers the source fact\n"
@@ -150,9 +152,12 @@ def _usage_notes():
                     "  the idiom gate (every calibrated audit finding closed by a polish entry or\n"
                     "  an approved pin; a missing, stale or OPEN audit refuses).\n"
                     "  A refusal leaves the previous target in place.\n"
+                    "  --no-foreword publishes without the translator's note - the operator's\n"
+                    "  explicit per-invocation opt-out of the brief's §10 context-note requirement;\n"
+                    "  it is never assumed from an earlier run.\n"
                     "  polish runs the full regression, resolves fact-QA misses and one contested\n"
-                    "  gate rerun, and auto-repairs once (a regression FAIL or a change-review\n"
-                    "  FAIL): exit 0 clean, 3 contested (you decide at\n"
+                    "  gate rerun, and auto-repairs once (a regression FAIL, a change-review\n"
+                    "  FAIL or a lone dissent): exit 0 clean, 3 contested (you decide at\n"
                     "  approval), 2 failed (publish refuses); --reuse re-stages the existing fixer\n"
                     "  output instead of calling the polisher again (regression only, no new prose).\n"
                     "  --recheck verifies the -P exactly as it exists on disk — no fixer call,\n"
@@ -161,7 +166,9 @@ def _usage_notes():
                     "  A change review lists added/overcorrected/lost wording in the diff.\n"
                     "  A FAIL triggers one automatic fix-review repair pass; if the review\n"
                     "  still FAILs, polish refuses (exit 1) and the -P cannot publish until\n"
-                    "  the spans are fixed and polish --recheck passes.",
+                    "  the spans are fixed and polish --recheck passes. A lone dissent gets\n"
+                    "  the same bounded pass, but it is not a refusal: a surviving dissent\n"
+                    "  stays visible for your decision at approval.",
     }
 
 

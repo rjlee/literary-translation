@@ -1471,6 +1471,36 @@ class TestOrchestration(unittest.TestCase):
         self.assertNotEqual(r.rc, 0, r.text)
         q_bak2.replace(q)
 
+    def test_publish_no_foreword_opt_out_is_explicit(self):
+        # The brief's §10 context note normally requires an approved foreword.
+        # --no-foreword is the operator's explicit per-invocation opt-out: it
+        # lifts precisely that gate (and announces itself), while any unknown
+        # option is still refused - the escape hatch is never guessable nor
+        # silent.
+        text = self._fin8_seed("finNF")
+        CD = text / "crit-nf"
+        CD.mkdir(parents=True, exist_ok=True)
+        (CD / "run-1.txt").write_text(
+            'P1|TOO LITERAL|"winner text" vs « le texte » - flat; direction: re-solve\n',
+            encoding="utf-8")
+        r = self.run_cli("finNF", "critique", "ds-A", env={
+            "CRITIC_RUNS": "1", "CRITIC2": "", "FAKE_CRITIQUE_DIR": str(CD)})
+        self.assertEqual(r.rc, 0, r.text)
+        self.approve("finNF", "07_fixes/critique.md")
+        r = self.run_cli("finNF", "polish", "ds-A", env={
+            "FAKE_VERDICT": "candidate polished text\nFIXLOG\nP1 - re-translated"})
+        self.assertEqual(r.rc, 0, r.text)
+        self.approve("finNF", "05_pass2/ds-A-P.md")
+        r = self.run_cli("finNF", "publish", "ds-A")
+        self.assertNotEqual(r.rc, 0, r.text)
+        self.assertIn("foreword", r.text)
+        r2 = self.run_cli("finNF", "publish", "ds-A", "--no-foreword")
+        self.assertNotIn("unknown option", r2.text)
+        self.assertNotIn("foreword.md", r2.text)
+        r3 = self.run_cli("finNF", "publish", "ds-A", "--no-forewordd")
+        self.assertEqual(r3.rc, 1, r3.text)
+        self.assertIn("unknown option '--no-forewordd'", r3.text)
+
     def test_phantom_quotes_never_reach_the_polish_list(self):
         """A finding whose quoted English is not in the candidate is dropped at
         intake with its reason printed (docs/similar-projects-review.md,
@@ -2352,6 +2382,90 @@ class TestOrchestration(unittest.TestCase):
         p_text = (text / "05_pass2" / "ds-A-P.md").read_text(encoding="utf-8")
         self.assertIn("candidate polished retry text", p_text)
         self.assertNotIn("polished drafts without term", p_text)
+
+    def test_57m_polish_targeted_repairs_a_contested_change_review(self):
+        # A lone dissent (one judge ADDED, two OK) is not a refusal, but it is
+        # not silent either: polish buys one targeted fix-review pass and
+        # re-buys the review; when the fresh verdicts clear the -P, adoption
+        # proceeds with no waiver and no residual-dissent note.
+        text = self._fin_seed("finR13", "candidate rough text")
+        RD = text / "rev"
+        RD.mkdir(parents=True, exist_ok=True)
+        # Round 1: mm dissents, mimo and gem pass -> CONTESTED.
+        (RD / "review-1.txt").write_text("C01|ADDED|too rough\n", encoding="utf-8")
+        (RD / "review-2.txt").write_text("C01|OK|fine\n", encoding="utf-8")
+        (RD / "review-3.txt").write_text("C01|OK|fine\n", encoding="utf-8")
+        r = self.run_cli("finR13", "polish", "ds-A", env={
+            "FAKE_VERDICT": "candidate polished words\nFIXLOG\nP1 - re-translated\n",
+            "FAKE_REVIEW_REPAIR_TEXT": ("candidate smoothed wording\n"
+                                        "FIXLOG\nC01 - repaired to the source degree\n"),
+            "FAKE_REVIEW_DIR": str(RD)})
+        self.assertEqual(r.rc, 0, r.text)
+        self.assertIn("change review CONTESTED - one targeted repair pass", r.text)
+        self.assertNotIn("still records a lone dissent", r.text)
+        p_text = (text / "05_pass2" / "ds-A-P.md").read_text(encoding="utf-8")
+        self.assertIn("candidate smoothed wording", p_text)
+        self.assertNotIn("candidate polished words", p_text)
+        report = (text / "09_final" / "polish-report.md").read_text(encoding="utf-8")
+        self.assertIn("change-review auto-repair FIXLOG", report)
+        self.assertIn("C01 - repaired to the source degree", report)
+        self.assertIn("CHANGE-REVIEW PASS", report)
+        # The second round's verdicts were really bought (six judge calls), not
+        # assumed from the first round's clean-looking tail.
+        self.assertEqual((RD / "counter").read_text(encoding="utf-8"), "6")
+
+    def test_57n_contested_change_review_survives_the_repair_for_the_operator(self):
+        # When the fresh review still records the dissent, the repaired text is
+        # kept but the contest is not cleared silently: the note steers the
+        # operator to the report before adopting (full-auto still waives at
+        # approval; --gated still stops there).
+        text = self._fin_seed("finR14", "candidate rough text")
+        RD = text / "rev"
+        RD.mkdir(parents=True, exist_ok=True)
+        dissent = "C01|ADDED|still too rough\n"
+        ok = "C01|OK|fine\n"
+        for i, v in enumerate((dissent, ok, ok, dissent, ok, ok), start=1):
+            (RD / f"review-{i}.txt").write_text(v, encoding="utf-8")
+        r = self.run_cli("finR14", "polish", "ds-A", env={
+            "FAKE_VERDICT": "candidate polished words\nFIXLOG\nP1 - re-translated\n",
+            "FAKE_REVIEW_REPAIR_TEXT": "candidate smoother wording\nFIXLOG\nC01 - softened\n",
+            "FAKE_REVIEW_DIR": str(RD)})
+        self.assertEqual(r.rc, 0, r.text)
+        self.assertIn("change review CONTESTED - one targeted repair pass", r.text)
+        self.assertIn("still records a lone dissent", r.text)
+        flags = (text / "07_fixes" / "_hot" / "ds-A-P.review-flags.md").read_text(encoding="utf-8")
+        self.assertIn("(CONTESTED)", flags.splitlines()[0])
+        p_text = (text / "05_pass2" / "ds-A-P.md").read_text(encoding="utf-8")
+        self.assertIn("candidate smoother wording", p_text)
+        self.assertEqual((RD / "counter").read_text(encoding="utf-8"), "6")
+
+    def test_57o_contested_repair_cannot_undo_an_approved_polish_fix(self):
+        # The undo protection of the FAIL seam covers the contested one too: a
+        # targeted repair that reverts to OLD wording an approved polish entry
+        # removed is refused, and the pre-repair -P and its verdicts stand.
+        text = self._fin_seed("finR15", "candidate old phrase here")
+        crit = text / "07_fixes" / "critique.md"
+        crit.write_text(
+            'P1|TOO LITERAL|"old phrase" vs « vieille expression » - flat; direction: re-solve\n',
+            encoding="utf-8")
+        self.approve("finR15", "07_fixes/critique.md")
+        RD = text / "rev"
+        RD.mkdir(parents=True, exist_ok=True)
+        (RD / "review-1.txt").write_text("C01|ADDED|too rough\n", encoding="utf-8")
+        (RD / "review-2.txt").write_text("C01|OK|fine\n", encoding="utf-8")
+        (RD / "review-3.txt").write_text("C01|OK|fine\n", encoding="utf-8")
+        r = self.run_cli("finR15", "polish", "ds-A", env={
+            "FAKE_VERDICT": "candidate new phrase here\nFIXLOG\nP1 - re-translated\n",
+            "FAKE_REVIEW_REPAIR_TEXT": "candidate old phrase here\nFIXLOG\nC01 - reverted\n",
+            "FAKE_REVIEW_DIR": str(RD)})
+        self.assertEqual(r.rc, 0, r.text)
+        self.assertIn("would undo approved polish fix", r.text)
+        self.assertIn("still records a lone dissent", r.text)
+        p_text = (text / "05_pass2" / "ds-A-P.md").read_text(encoding="utf-8")
+        self.assertIn("candidate new phrase here", p_text)
+        self.assertNotIn("old phrase here", p_text)
+        self.assertEqual((RD / "counter").read_text(encoding="utf-8"), "3",
+                         "a refused repair must not re-buy the change-review verdicts")
 
     def test_57e_polish_content_filter_stops_without_auto_repair(self):
         text = self._fin_seed("finR4", "candidate polished text")
@@ -5554,6 +5668,41 @@ class TestRunPhase(unittest.TestCase):
         self.assertIn("variant polished text",
                       (self.tx / "09_final" / "target.md").read_text(encoding="utf-8"))
 
+    def test_run_no_foreword_skips_the_phase_and_publishes(self):
+        # --no-foreword is the operator's explicit per-invocation opt-out: even
+        # with a §10 context note in the brief the run drafts no translator's
+        # note, carries the flag into the hand-off command (--gated) and the
+        # auto-publish (full-auto), and records the deviation in the closing
+        # waivers - loud, never silent.
+        CD, PD = self._polish_fixtures()
+        env = self._base_env(
+            FAKE_CRITIQUE_DIR=str(CD), FAKE_POLISH_DIR=str(PD),
+            FAKE_READER_QUESTIONS="RQ1|Q: what colour?|MUST SAY: red|KEY: red",
+            FAKE_READER_ANSWERS="RQ1|ANSWER: red|BASIS: red",
+            READ_REGEN="1",
+            FAKE_BRIEF="# Brief\n\n## Decisions\n"
+                       "- [R1] Fixture decision (waived: mock brief; no prose "
+                       "is produced from it).\n\n"
+                       "## 10. Context note\nloaded material.\n")
+        r1 = self._run("--gated", "--no-foreword", "--winner", "bp-A", env=env)
+        self.assertEqual(r1.rc, 0, r1.text)
+        self.assertIn("skipping the translator's note", r1.text)
+        # the hand-off command carries the opt-out verbatim, so the operator's
+        # manual publish meets the same choice instead of the foreword gate
+        self.assertIn("next: literary-translation run-t publish bp-A --no-foreword",
+                      r1.text)
+        self.assertFalse((self.tx / "09_final" / "foreword.md").exists())
+        # resume in full-auto: the flag is per-invocation, so it is re-given
+        # here and reaches the automatic publish call
+        r2 = self._run("--no-foreword", "--winner", "bp-A", env=env)
+        self.assertEqual(r2.rc, 0, r2.text)
+        self.assertIn("published polished bp-A", r2.text)
+        self.assertIn("variant polished text",
+                      (self.tx / "09_final" / "target.md").read_text(encoding="utf-8"))
+        self.assertFalse((self.tx / "09_final" / "foreword.md").exists())
+        self.assertNotIn("09_final/foreword.md", self._auto_approvals())
+        self.assertIn("foreword skipped (--no-foreword)", r2.text)
+
     def test_run_gated_publish_stops_at_tokens_allow(self):
         # --gated --publish: a pending tokens-allow.txt stops the run for a human
         # (rc=2) — the historic `run --publish` behavior.
@@ -5808,17 +5957,24 @@ class TestRunPhase(unittest.TestCase):
         from literary_translation.phases.run import (
             _parse_args, _winner_from_sheet, _gate_pass_aliases, _resolve_winner)
         # argument parsing: the default is full-auto (publish unless --gated);
-        # --publish stays accepted (now the default) for back-compat.
-        self.assertEqual(_parse_args(["--winner", "bp-A"]), (True, False, False, "bp-A"))
+        # --publish stays accepted (now the default) for back-compat. The tuple
+        # is (publish, gated, no_canary, winner_hint, no_foreword).
+        self.assertEqual(_parse_args(["--winner", "bp-A"]), (True, False, False, "bp-A", False))
         self.assertEqual(_parse_args(["--publish", "--no-canary", "--winner", "ds-A"]),
-                         (True, False, True, "ds-A"))
-        self.assertEqual(_parse_args(["--winner=bp-A"]), (True, False, False, "bp-A"))
+                         (True, False, True, "ds-A", False))
+        self.assertEqual(_parse_args(["--winner=bp-A"]), (True, False, False, "bp-A", False))
         # --gated restores the gated path: no auto-publish, judgment stops remain
-        self.assertEqual(_parse_args(["--gated"]), (False, True, False, None))
+        self.assertEqual(_parse_args(["--gated"]), (False, True, False, None, False))
         self.assertEqual(_parse_args(["--gated", "--no-canary", "--winner", "bp-A"]),
-                         (False, True, True, "bp-A"))
+                         (False, True, True, "bp-A", False))
         # --gated --publish publishes but keeps the judgment stops (old --publish)
-        self.assertEqual(_parse_args(["--gated", "--publish"]), (True, True, False, None))
+        self.assertEqual(_parse_args(["--gated", "--publish"]), (True, True, False, None, False))
+        # --no-foreword is the operator's per-invocation opt-out of the
+        # translator's note; it parses alongside every other flag
+        self.assertEqual(_parse_args(["--no-foreword", "--winner", "bp-A"]),
+                         (True, False, False, "bp-A", True))
+        self.assertEqual(_parse_args(["--gated", "--no-foreword"]),
+                         (False, True, False, None, True))
         with self.assertRaises(SystemExit):
             _parse_args(["--winner"])
         with self.assertRaises(SystemExit):

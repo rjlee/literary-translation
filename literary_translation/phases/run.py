@@ -37,6 +37,7 @@ def _parse_args(args):
     gated = False
     publish_explicit = False
     no_canary = False
+    no_foreword = False
     winner_hint = None
     i = 0
     while i < len(args):
@@ -50,6 +51,9 @@ def _parse_args(args):
         elif a == "--no-canary":
             no_canary = True
             i += 1
+        elif a == "--no-foreword":
+            no_foreword = True
+            i += 1
         elif a == "--winner":
             if i + 1 >= len(args):
                 print("run: --winner needs an alias (e.g. --winner bp-A)", file=sys.stderr)
@@ -60,7 +64,7 @@ def _parse_args(args):
             winner_hint = a.split("=", 1)[1]
             i += 1
         else:
-            print(f"run: unknown argument '{a}' (usage: literary-translation <slug> run [--gated] [--no-canary] [--winner <alias>])",
+            print(f"run: unknown argument '{a}' (usage: literary-translation <slug> run [--gated] [--no-canary] [--no-foreword] [--winner <alias>])",
                   file=sys.stderr)
             raise SystemExit(1)
     if winner_hint is not None and not re.fullmatch(r"[A-Za-z0-9_.-]+", winner_hint):
@@ -69,7 +73,7 @@ def _parse_args(args):
     # Full-auto is the default: publish unless --gated restores the gated path.
     # --publish stays accepted (now implicit) so existing invocations keep working.
     publish = publish_explicit or not gated
-    return publish, gated, no_canary, winner_hint
+    return publish, gated, no_canary, winner_hint, no_foreword
 
 
 def _has_section(path):
@@ -327,7 +331,7 @@ def run(ctx, args):
     # after the submodules are imported, so a top-level import would be circular.
     from . import run_nested
 
-    publish, gated, no_canary, winner_hint = _parse_args(args)
+    publish, gated, no_canary, winner_hint, no_foreword = _parse_args(args)
     t = ctx.t
     src = ctx.src_file()
     if src is None:
@@ -509,7 +513,14 @@ def run(ctx, args):
     # -- foreword (only a brief with a context note requires it) -----------------
     brief = t / "02_brief" / "brief.md"
     foreword_needed = brief.is_file() and re.search("context note", brief.read_text(encoding="utf-8", errors="replace"), re.I)
-    if foreword_needed:
+    if foreword_needed and no_foreword:
+        # The operator declined the translator's note for this run. Loud, not
+        # silent: recorded in the closing waivers, and carried into both the
+        # auto-publish call and the hand-off command for --gated runs.
+        print("run: --no-foreword - skipping the translator's note (the brief "
+              "carries a context note; the operator opted out)")
+        waivers.append("foreword skipped (--no-foreword)")
+    elif foreword_needed:
         # The foreword is written for the polished winner, so the -P is the
         # reference text the phase quotes - passed explicitly so the phase does
         # not have to discover it from the pool (and refuses on ambiguity).
@@ -520,6 +531,11 @@ def run(ctx, args):
 
     # -- publish, or hand the command to the operator --------------------------
     publish_cmd = f"literary-translation {ctx.textslug} publish {winner}"
+    if no_foreword:
+        # The opt-out must survive the hand-off: a --gated run prints this
+        # command for the operator, who would otherwise meet the foreword gate
+        # with no way through except re-running the flag by hand.
+        publish_cmd += " --no-foreword"
     if not publish:
         print()
         print(f"next: {publish_cmd}   (review the polished text first)")
@@ -546,6 +562,8 @@ def run(ctx, args):
         stop("shadow failed (see the shadow output above)", rc)
 
     pub_args = [winner]
+    if no_foreword:
+        pub_args.append("--no-foreword")
     if not gated:
         pub_args.append("--auto-dispositions")
     rc = run_nested(ctx, "publish", pub_args)
