@@ -1816,7 +1816,8 @@ def repair_change_review(ctx, alias_p, src, qfile, brief, glos):
               file=sys.stderr)
         _restore_p_file(p_file, before)
         return 1
-    if after == before:
+    misses = _deterministic_repair_misses(ctx, alias_p, after)
+    if after == before and not misses:
         print("polish: change-review repair made no change - keeping the current -P and its flags",
               file=sys.stderr)
         return 1
@@ -1825,7 +1826,6 @@ def repair_change_review(ctx, alias_p, src, qfile, brief, glos):
     # pre-repair text and keep the old verdicts bound to it.
     if _reject_polish_fix_undo(p_file, critique, before, after):
         return 1
-    misses = _deterministic_repair_misses(ctx, alias_p, after) if after is not None else []
     if misses:
         print("polish: change-review repair left deterministic flag(s) unresolved: "
               + ", ".join(f"{kind} {val!r}" for kind, val in misses)
@@ -1904,11 +1904,11 @@ def repair_polished(ctx, alias_p, src, qfile, brief, glos):
               file=sys.stderr)
         _restore_p_file(p_file, before)
         return 1
-    if after == before:
+    misses = _deterministic_repair_misses(ctx, alias_p, after)
+    if after == before and not misses:
         print("polish: auto-repair made no change - keeping the current -P and its flags",
               file=sys.stderr)
         return 1
-    misses = _deterministic_repair_misses(ctx, alias_p, after) if after is not None else []
     if misses:
         print("polish: auto-repair left deterministic flag(s) unresolved: "
               + ", ".join(f"{kind} {val!r}" for kind, val in misses)

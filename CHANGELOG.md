@@ -47,9 +47,10 @@ derived from [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `verify` uses) plus the text-level idiom-gate errors (a FIXED entry's span
   still present, a RULED span gone) before staging it and clearing the cached
   verdicts. If a
-  required string is still missing, the repair is rejected, the previous `-P`
-  is restored, and one targeted `fix-gate` re-ask runs on the failed repair with
-  a flags file stating the exact missing string (e.g. `measured with the
+  required string is still missing — including when the repair itself leaves
+  the text unchanged (a NO-FIX reply) — the repair is rejected, the previous
+  `-P` is restored, and one targeted `fix-gate` re-ask runs on the failed
+  repair with a flags file stating the exact missing string (e.g. `measured with the
   sunflower standard` verbatim, no inserted words). Only a repair that clears
   the check reaches the regression; if the re-ask fails too, the repair is
   refused with the old `-P` and its verdicts intact — no judge calls are

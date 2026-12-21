@@ -2319,6 +2319,23 @@ class TestOrchestration(unittest.TestCase):
         self.assertIn("candidate polished text", p_text)
         self.assertNotIn("without the binding term", p_text)
 
+    def test_57l_noop_regression_repair_with_missing_term_still_gets_the_targeted_retry(self):
+        # Ribemont 2026-12-21: the fix-gate repair returned NO-FIX and left the
+        # text unchanged while the binding term was still missing. The no-op
+        # refusal must not skip the targeted re-ask that names the exact string.
+        text = self._fin_seed("finR12", "candidate polished text")
+        r = self.run_cli("finR12", "polish", "ds-A", env={
+            "FAKE_JUDGE": "Q01|No|dropped\nQ02|Yes|ok\nS1|OK|",
+            "FAKE_VERDICT": "polished text without binding term\nFIXLOG\nP1 - re-translated",
+            "FAKE_REPAIR_TEXT": "polished text without binding term\nFIXLOG\nP1 - NO-FIX",
+            "FAKE_REPAIR_RETRY_TEXT": "candidate polished retry text\nFIXLOG\nP1 - restored term",
+        })
+        self.assertEqual(r.rc, 2, r.text)
+        self.assertIn("one targeted re-ask", r.text)
+        p_text = (text / "05_pass2" / "ds-A-P.md").read_text(encoding="utf-8")
+        self.assertIn("candidate polished retry text", p_text)
+        self.assertNotIn("without binding term", p_text)
+
     def test_57k_change_review_repair_missing_term_gets_one_targeted_retry(self):
         text = self._fin_seed("finR10", "candidate polished text")
         RD = text / "rev"
