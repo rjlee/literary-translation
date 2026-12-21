@@ -471,5 +471,6 @@ def backtranslate(ctx, args):
     if not Path(f).is_file():
         print(f"missing {f}")
         raise SystemExit(1)
-    call.run(ctx, ctx.roster.factqa_model, "backtranslate", str(t / "06_qa" / "backtranslation.md"), str(f))
+    helpers.call_with_fallback(ctx, ctx.roster.factqa_model, "backtranslate",
+                               str(t / "06_qa" / "backtranslation.md"), str(f))
     print(f"back-translation in {t}/06_qa/backtranslation.md")

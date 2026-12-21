@@ -322,6 +322,37 @@ class TestPerCallEnv(unittest.TestCase):
         self.assertTrue(any(c.startswith("err=quota refused (provider exhausted)")
                             for c in cols), f"no quota err= cause in row: {cols}")
 
+    def test_content_filter_refusal_is_its_own_exit_and_logged(self):
+        captured = []
+        events = [
+            {"type": "step_start", "sessionID": "ses_fake"},
+            {"type": "error", "sessionID": "ses_fake", "error": {
+                "type": "provider.content-filter",
+                "message": "Upstream request failed: [DataInspectionFailed] "
+                           "Input text data may contain inappropriate content.",
+                "status": 400}},
+        ]
+        with mock.patch.object(call, "_run_engine",
+                               side_effect=self._spy(captured, proc_rc=1, events=events)):
+            with self.assertRaises(SystemExit) as ctx:
+                call.run(self.ctx, "example/qwen", "brief", "out/filtered.md")
+        self.assertEqual(ctx.exception.code, call.CONTENT_FILTER_EXIT)
+        self.assertFalse((self.tmp / "out" / "filtered.md").exists())
+        cols = (self.tmp / "RUNLOG.tsv").read_text(encoding="utf-8").splitlines()[0].split("\t")
+        self.assertIn("status=failed", cols)
+        self.assertTrue(any(c.startswith("err=provider content filter:")
+                            for c in cols), f"no content-filter err= cause in row: {cols}")
+
+    def test_content_filter_on_a_zero_exit_event_stream_is_also_refused(self):
+        captured = []
+        events = [{"type": "error", "error": {
+            "type": "provider.content-filter", "message": "blocked"}}]
+        with mock.patch.object(call, "_run_engine",
+                               side_effect=self._spy(captured, proc_rc=0, events=events)):
+            with self.assertRaises(SystemExit) as ctx:
+                call.run(self.ctx, "example/qwen", "brief", "out/filtered2.md")
+        self.assertEqual(ctx.exception.code, call.CONTENT_FILTER_EXIT)
+
 
 
 class TestMalformedOutput(unittest.TestCase):
@@ -334,6 +365,15 @@ class TestMalformedOutput(unittest.TestCase):
         msgs = call._jq_errors(events)
         self.assertEqual(len(msgs), 3)
         self.assertIn("ok: real", msgs)
+
+    def test_content_filter_error_shape_is_parsed(self):
+        events = [{"type": "error", "error": {
+            "type": "provider.content-filter",
+            "message": "Upstream request failed: [DataInspectionFailed] ..."}}]
+        self.assertIn("provider.content-filter: Upstream request failed",
+                      call._jq_errors(events)[0])
+        self.assertIn("DataInspectionFailed",
+                      call._content_filter_reason(events))
 
     def test_totals_with_malformed_tokens_do_not_crash(self):
         events = [
@@ -635,6 +675,77 @@ class TestRetryPolicy(unittest.TestCase):
         self.assertEqual(m.call_count, 1, "a refused call must not be re-bought")
         slp.assert_not_called()
         self.assertIn("quota is exhausted", err)
+
+    def test_judge_call_content_filter_uses_configured_fallback_once(self):
+        """A provider content filter must not retry the refused model; the
+        configured independent fallback answers the call and its identity is
+        recorded in the verdict header and RUNLOG purpose."""
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td) / "verdict.md"
+            models = []
+            purposes = []
+
+            def fake_run(ctx, model, prompt, outfile, *attachments,
+                         reasoning_effort=None, purpose=None):
+                models.append(model)
+                purposes.append(purpose)
+                if model == "example/primary":
+                    raise SystemExit(call.CONTENT_FILTER_EXIT)
+                Path(outfile).write_text("Q01|Yes|ok\n", encoding="utf-8")
+
+            roster = SimpleNamespace(engine_model=lambda j: "example/primary",
+                                     judge_fallback="example/backup")
+            ctx = SimpleNamespace(roster=roster)
+            err = io.StringIO()
+            with mock.patch.object(call, "run", side_effect=fake_run), \
+                 mock.patch("time.sleep") as slp, \
+                 contextlib.redirect_stderr(err):
+                rc = helpers.judge_call(ctx, "j1", "align", str(out))
+            self.assertEqual(rc, 0)
+            self.assertEqual(models, ["example/primary", "example/backup"])
+            self.assertEqual(purposes, [None, "judge-fallback"])
+            slp.assert_not_called()
+            text = out.read_text(encoding="utf-8")
+            self.assertIn("# judge-fallback: example/backup answered for j1 on align "
+                          "after provider content filter refusal", text)
+            self.assertIn("Q01|Yes|ok", text)
+            self.assertIn("fallback judge example/backup answered", err.getvalue())
+
+    def test_judge_call_content_filter_without_fallback_stops_cleanly(self):
+        err = io.StringIO()
+        with mock.patch.object(call, "run",
+                               side_effect=SystemExit(call.CONTENT_FILTER_EXIT)) as m, \
+             mock.patch("time.sleep") as slp, \
+             contextlib.redirect_stderr(err):
+            rc = helpers.judge_call(self.ctx, "j1", "prompt", "out.md")
+        self.assertEqual(rc, call.CONTENT_FILTER_EXIT)
+        self.assertEqual(m.call_count, 1, "a content-filter refusal must not be retried")
+        slp.assert_not_called()
+        self.assertIn("content filter", err.getvalue())
+        self.assertIn("JUDGE_FALLBACK_MODEL", err.getvalue())
+
+    def test_judge_call_fallback_also_filtered_does_not_loop(self):
+        err = io.StringIO()
+        roster = SimpleNamespace(engine_model=lambda j: "example/primary",
+                                 judge_fallback="example/backup")
+        ctx = SimpleNamespace(roster=roster)
+        with mock.patch.object(call, "run",
+                               side_effect=SystemExit(call.CONTENT_FILTER_EXIT)) as m, \
+             mock.patch("time.sleep") as slp, \
+             contextlib.redirect_stderr(err):
+            rc = helpers.judge_call(ctx, "j1", "prompt", "out.md")
+        self.assertEqual(rc, call.CONTENT_FILTER_EXIT)
+        self.assertEqual(m.call_count, 2, "primary once + fallback once, no loop")
+        slp.assert_not_called()
+        self.assertIn("fallback judge example/backup was also refused", err.getvalue())
+
+    def test_model_call_does_not_retry_a_content_filter_refusal(self):
+        rc, m, slp, err = self._call(helpers.model_call, "example/model", "prompt",
+                                      "out.md", exit_code=call.CONTENT_FILTER_EXIT)
+        self.assertEqual(rc, call.CONTENT_FILTER_EXIT)
+        self.assertEqual(m.call_count, 1)
+        slp.assert_not_called()
+        self.assertIn("content filter", err)
 
     def test_model_call_does_not_retry_a_launch_failure(self):
         rc, m, slp, err = self._call(helpers.model_call, "example/model", "prompt",

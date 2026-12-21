@@ -301,6 +301,67 @@ class TestDepStampRecordsMode(unittest.TestCase):
 
 
 
+class TestJudgeFallbackRoster(unittest.TestCase):
+    """JUDGE_FALLBACK_MODEL is an optional independent substitute used only on
+    provider content-filter refusal; it never joins the three-judge panel."""
+
+    def _env(self, fallback):
+        env = {
+            "PRODUCERS": "example/alpha-flash",
+            "JUDGES": "example/golf-flash example/delta-flash example/echo-flash",
+            "CRITICS": "example/charlie-flash",
+        }
+        if fallback is not None:
+            env["JUDGE_FALLBACK_MODEL"] = fallback
+        return env
+
+    def test_valid_fallback_resolves_outside_the_panel(self):
+        r, _ = resolve(self._env("example/foxtrot-flash"))
+        self.assertEqual(r.judge_fallback, "example/foxtrot-flash")
+        self.assertEqual(r.judges, ["golf_flash", "delta_flash", "echo_flash"])
+
+    def test_fallback_same_model_as_a_judge_is_refused(self):
+        with self.assertRaises(SystemExit) as cm:
+            resolve(self._env("example/golf-flash"))
+        self.assertEqual(cm.exception.code, 1)
+
+    def test_fallback_same_family_as_a_judge_is_refused(self):
+        with self.assertRaises(SystemExit) as cm:
+            resolve(self._env("example/golf-other"))
+        self.assertEqual(cm.exception.code, 1)
+
+    def test_fallback_same_family_as_producer_is_refused(self):
+        with self.assertRaises(SystemExit) as cm:
+            resolve(self._env("example/alpha-other"))
+        self.assertEqual(cm.exception.code, 1)
+
+    def test_fallback_same_family_as_critic_is_refused(self):
+        with self.assertRaises(SystemExit) as cm:
+            resolve(self._env("example/charlie-other"))
+        self.assertEqual(cm.exception.code, 1)
+
+    def test_fallback_same_family_as_shadow_is_refused(self):
+        env = self._env("example/foxtrot-flash")
+        env["SHADOW_MODEL"] = "example/foxtrot-other"
+        with self.assertRaises(SystemExit) as cm:
+            resolve(env)
+        self.assertEqual(cm.exception.code, 1)
+
+    def test_fallback_must_be_a_model_id(self):
+        with self.assertRaises(SystemExit) as cm:
+            resolve(self._env("foxtrot-flash"))
+        self.assertEqual(cm.exception.code, 2)
+
+    def test_fallback_must_be_a_single_model_id(self):
+        with self.assertRaises(SystemExit) as cm:
+            resolve(self._env("example/foxtrot-flash example/extra-flash"))
+        self.assertEqual(cm.exception.code, 2)
+
+    def test_fallback_key_is_in_the_env_allowlist(self):
+        from literary_translation import envload
+        self.assertIn("JUDGE_FALLBACK_MODEL", envload.ENV_ALLOWLIST)
+
+
 class TestSourceContracts(unittest.TestCase):
     """The single-model boundaries, asserted against the real sources."""
 

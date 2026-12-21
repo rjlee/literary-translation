@@ -63,7 +63,98 @@ def count_md(dir_path):
         return 0
 
 
-def judge_call(ctx, judge, prompt, outfile, *attachments, reasoning_effort=None, purpose=None):
+def _roster_fallback(ctx):
+    """The configured fallback model id, or '' (never a truthy mock/object)."""
+    fb = getattr(getattr(ctx, "roster", None), "judge_fallback", "")
+    return fb if isinstance(fb, str) else ""
+
+
+def _prompt_label(prompt):
+    text = str(prompt or "").replace("\\", "/")
+    name = text.rsplit("/", 1)[-1]
+    return name[:-3] if name.endswith(".md") else name
+
+
+def _fallback_header(judge, fallback_model, prompt):
+    return (f"# judge-fallback: {fallback_model} answered for {judge} on "
+            f"{_prompt_label(prompt)} after provider content filter refusal")
+
+
+def _prepend_fallback_header(outfile, judge, fallback_model, prompt):
+    p = Path(outfile)
+    try:
+        text = p.read_text(encoding="utf-8")
+    except OSError:
+        return
+    header = _fallback_header(judge, fallback_model, prompt)
+    if header in text:
+        return
+    try:
+        p.write_text(header + "\n" + text, encoding="utf-8")
+    except OSError:
+        pass
+
+
+def _record_fallback_sidecar(outfile, judge, fallback_model, prompt):
+    """Provenance for evidence files that are themselves attached to a later
+    model call (fact-QA answers, backtranslations): a comment line inside those
+    files would be read as text by the next call, so keep it alongside instead."""
+    try:
+        sidecar = Path(str(outfile) + ".fallback.txt")
+        line = _fallback_header(judge, fallback_model, prompt) + "\n"
+        if sidecar.is_file() and line in sidecar.read_text(encoding="utf-8", errors="replace"):
+            return
+        sidecar.parent.mkdir(parents=True, exist_ok=True)
+        with open(sidecar, "a", encoding="utf-8") as fh:
+            fh.write(line)
+    except OSError:
+        pass
+
+
+def _has_fallback_header(path):
+    try:
+        return "# judge-fallback:" in Path(path).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+
+
+def call_with_fallback(ctx, model, prompt, outfile, *attachments,
+                       reasoning_effort=None, purpose=None):
+    """One evidence call (backtranslate/fact-QA chain) with the same content-
+    filter fallback as judge_call: no retry of the refused model, one fallback
+    attempt if configured, and a provenance header on the output file. Other
+    failures are re-raised unchanged."""
+    try:
+        call.run(ctx, model, prompt, outfile, *attachments,
+                 reasoning_effort=reasoning_effort, purpose=purpose)
+        return 0
+    except SystemExit as e:
+        rc = e.code if isinstance(e.code, int) and e.code > 0 else 1
+        fb = _roster_fallback(ctx)
+        if rc != call.CONTENT_FILTER_EXIT or not fb or fb == model:
+            if rc == call.CONTENT_FILTER_EXIT:
+                print(f"call_with_fallback: {model} refused by provider content filter on "
+                      f"'{_prompt_label(prompt)}' - no JUDGE_FALLBACK_MODEL configured; "
+                      f"not retrying", file=sys.stderr)
+            raise
+        print(f"call_with_fallback: {model} refused by provider content filter on "
+              f"'{_prompt_label(prompt)}'; fallback judge {fb} answering", file=sys.stderr)
+        try:
+            call.run(ctx, fb, prompt, outfile, *attachments,
+                     reasoning_effort=reasoning_effort, purpose="judge-fallback")
+        except SystemExit as e2:
+            rc2 = e2.code if isinstance(e2.code, int) and e2.code > 0 else 1
+            if rc2 == call.CONTENT_FILTER_EXIT:
+                print(f"call_with_fallback: fallback judge {fb} was also refused by provider "
+                      f"content filter on '{_prompt_label(prompt)}' - not retrying",
+                      file=sys.stderr)
+            raise
+        _record_fallback_sidecar(outfile, model, fb, prompt)
+        return 0
+
+
+def judge_call(ctx, judge, prompt, outfile, *attachments, reasoning_effort=None, purpose=None,
+               prefer_fallback=False):
     """judge_call <judge> <prompt> <outfile> [attachments...]
 
     The budget is the call wrapper's job (the same policy as the shell's generic runner): the
@@ -73,9 +164,43 @@ def judge_call(ctx, judge, prompt, outfile, *attachments, reasoning_effort=None,
     ``purpose`` labels the RUNLOG row for this attempt; the default marks the
     wrapper's own second attempt as a retry, and an outer retry loop passes
     "retry" itself so a re-buy is visible in the log instead of hiding under
-    ``purpose=call``."""
+    ``purpose=call``.
+
+    A provider content-filter refusal is classified by ``call.run`` as
+    ``CONTENT_FILTER_EXIT`` (76). It is never retried on the same model; if the
+    roster carries ``JUDGE_FALLBACK_MODEL``, that independent model answers
+    this call once instead, and the verdict file records the substitution in a
+    ``# judge-fallback:`` header. ``prefer_fallback`` lets a verdict retry
+    (missing IDs) go straight to the fallback after the primary was refused."""
     import os
     m = ctx.roster.engine_model(judge)
+    fb = _roster_fallback(ctx)
+
+    def _fallback():
+        if not fb or fb == m:
+            return None
+        try:
+            call.run(ctx, fb, prompt, outfile, *attachments,
+                     reasoning_effort=reasoning_effort, purpose="judge-fallback")
+            _prepend_fallback_header(outfile, judge, fb, prompt)
+            print(f"judge_call: {judge} ({m}) refused by provider content filter; "
+                  f"fallback judge {fb} answered {Path(str(outfile)).name}", file=sys.stderr)
+            return 0
+        except SystemExit as e:
+            rc = e.code if isinstance(e.code, int) and e.code > 0 else 1
+            if rc == call.CONTENT_FILTER_EXIT:
+                print(f"judge_call: fallback judge {fb} was also refused by provider content "
+                      f"filter on '{_prompt_label(prompt)}' - not retrying", file=sys.stderr)
+            else:
+                print(f"judge_call: fallback judge {fb} failed on '{_prompt_label(prompt)}' "
+                      f"(exit {rc})", file=sys.stderr)
+            return rc
+
+    if prefer_fallback:
+        rc = _fallback()
+        if rc is not None:
+            return rc
+
     for try_ in (1, 2):
         try:
             call.run(ctx, m, prompt, outfile, *attachments, reasoning_effort=reasoning_effort,
@@ -98,6 +223,19 @@ def judge_call(ctx, judge, prompt, outfile, *attachments, reasoning_effort=None,
                 # A quota refusal is a stop: the second attempt meets the same
                 # wall and only delays the phase's honest exit.
                 print(f"judge_call: {judge} was refused on '{prompt}' - the provider quota is exhausted; not retrying", file=sys.stderr)
+                return rc
+            if rc == call.CONTENT_FILTER_EXIT:
+                # The same input is refused deterministically; do not re-buy it.
+                print(f"judge_call: {judge} was refused by the provider content filter on "
+                      f"'{_prompt_label(prompt)}' - not retrying", file=sys.stderr)
+                if fb and fb != m:
+                    rcf = _fallback()
+                    if rcf is not None:
+                        return rcf
+                else:
+                    print("judge_call: no JUDGE_FALLBACK_MODEL configured - this call has no "
+                          "verdict; set an independent fallback judge or resolve the input",
+                          file=sys.stderr)
                 return rc
             print(f"judge_call: {judge} attempt {try_} failed", file=sys.stderr)
             if try_ < 2:
@@ -176,6 +314,12 @@ def model_call(ctx, model, prompt, outfile, *attachments, reasoning_effort=None,
                 # A quota refusal is a stop, not a failure: retrying it spends
                 # the next window's budget on the same wall.
                 print(f"model_call: {model} was refused on '{prompt}' - the provider quota is exhausted; not retrying", file=sys.stderr)
+                return rc
+            if rc == call.CONTENT_FILTER_EXIT:
+                # A content-filter refusal is deterministic on the same input:
+                # retrying only spends calls and hides the real cause.
+                print(f"model_call: {model} was refused by the provider content filter on "
+                      f"'{_prompt_label(prompt)}' - not retrying", file=sys.stderr)
                 return rc
             print(f"model_call: {model} attempt {try_} failed for {prompt}", file=sys.stderr)
             if try_ < 3:
@@ -263,10 +407,12 @@ def _merge_records(dest, fresh, ids, rx):
         m = rx.match(line.strip())
         if m:
             records.append((int(m.group(1)), line))
-        elif line.strip():
+        elif line.strip() and line not in other:
             other.append(line)
     records.sort(key=lambda t: t[0])
-    body = [line for _n, line in records] + other
+    # Non-record lines (notably a "# judge-fallback:" provenance header) stay
+    # above the records and are not duplicated across a retry merge.
+    body = other + [line for _n, line in records]
     Path(dest).write_text("\n".join(body) + ("\n" if body else ""), encoding="utf-8")
     return len(got)
 
@@ -325,15 +471,46 @@ def factqa_checked(ctx, model, prompt, out, kind, questions, *attachments,
 
         expected_src, _ = inputs(want)
         current = want
+        fb = _roster_fallback(ctx)
+        fallback_active = False
         for try_ in (1, 2, 3):
             qsrc, atts = inputs(current)
             # A restricted retry writes to a scratch file and splices; a full
             # retry (current is None) rebuilds the whole sheet, so it writes
             # straight to out after the broken file was removed.
             target = out if try_ == 1 or current is None else str(td / f"retry-{try_}.md")
+            active_model = fb if (fallback_active and fb and fb != model) else model
             try:
-                call.run(ctx, model, prompt, target, *atts, reasoning_effort=reasoning_effort,
-                         purpose="retry" if try_ > 1 else None)
+                try:
+                    call.run(ctx, active_model, prompt, target, *atts,
+                             reasoning_effort=reasoning_effort,
+                             purpose="judge-fallback" if active_model != model
+                             else ("retry" if try_ > 1 else None))
+                    if active_model != model:
+                        _record_fallback_sidecar(out, model, fb, prompt)
+                except SystemExit as e:
+                    rc = e.code if isinstance(e.code, int) and e.code > 0 else 1
+                    if (rc == call.CONTENT_FILTER_EXIT and not fallback_active
+                            and fb and fb != model):
+                        print(f"factqa_checked: {active_model} refused by the provider "
+                              f"content filter on '{_prompt_label(prompt)}'; trying "
+                              f"fallback judge {fb}", file=sys.stderr)
+                        try:
+                            call.run(ctx, fb, prompt, target, *atts,
+                                     reasoning_effort=reasoning_effort,
+                                     purpose="judge-fallback")
+                            _record_fallback_sidecar(out, model, fb, prompt)
+                            fallback_active = True
+                        except SystemExit as e2:
+                            rc2 = e2.code if isinstance(e2.code, int) and e2.code > 0 else 1
+                            if rc2 == call.CONTENT_FILTER_EXIT:
+                                print(f"factqa_checked: fallback judge {fb} was also refused "
+                                      f"by the provider content filter on '{_prompt_label(prompt)}' "
+                                      f"- not retrying", file=sys.stderr)
+                            Path(out).unlink(missing_ok=True)
+                            return rc2
+                    else:
+                        raise
                 # A model sometimes drops the newline between two records; recover them
                 # before validating, or a complete answer reads as a missing one.
                 if kind == "answer":
@@ -362,6 +539,14 @@ def factqa_checked(ctx, model, prompt, out, kind, questions, *attachments,
                     # A timeout is the model's own budget verdict, not a transient
                     # failure: return immediately, never buy the same budget twice.
                     print(f"factqa_checked: {prompt} timed out for {Path(out).name}", file=sys.stderr)
+                    return rc
+                if rc == call.CONTENT_FILTER_EXIT:
+                    # The provider refused this input; retrying the same sheet is
+                    # wasted spend. Return the distinct stop code so callers can
+                    # report a content-filter refusal, not an incomplete answer.
+                    print(f"factqa_checked: {prompt} refused by the provider content filter "
+                          f"for {Path(out).name} - not retrying", file=sys.stderr)
+                    Path(out).unlink(missing_ok=True)
                     return rc
                 print(f"factqa_checked: {prompt} call failed for {Path(out).name} (attempt {try_})", file=sys.stderr)
                 if try_ == 1:
@@ -485,6 +670,7 @@ def judge_verdict(ctx, judge, prompt, outfile, rx, min_lines, *attachments, verd
     # judge that dropped one line should not be asked to re-answer all of them
     # (that re-buys a full output budget to recover one record).
     current = None
+    fallback_active = False
     with tempfile.TemporaryDirectory(prefix="judge-retry-") as td:
         for try_ in (1, 2, 3):
             target = outfile
@@ -495,12 +681,21 @@ def judge_verdict(ctx, judge, prompt, outfile, rx, min_lines, *attachments, verd
                 atts = tuple(sub if os.path.abspath(str(a)) == src_abs else a
                              for a in attachments)
                 target = str(Path(td) / f"retry-{try_}.md")
-            if judge_call(ctx, judge, prompt, target, *atts, reasoning_effort=reasoning_effort,
-                         purpose=purpose if try_ == 1 else "retry") != 0:
+            rc_call = judge_call(ctx, judge, prompt, target, *atts, reasoning_effort=reasoning_effort,
+                                 purpose=purpose if try_ == 1 else "retry",
+                                 prefer_fallback=fallback_active)
+            if rc_call != 0:
+                if rc_call == call.CONTENT_FILTER_EXIT:
+                    print(f"{prompt}: judge {judge} was refused by the provider content filter "
+                          f"for {Path(outfile).name} - no fallback verdict; not a translation "
+                          f"failure and not retrying", file=sys.stderr)
+                    raise SystemExit(rc_call)
                 print(f"{prompt}: judge {judge} failed for {Path(outfile).name}", file=sys.stderr)
                 raise SystemExit(1)
             if target != outfile:
                 _merge_records(outfile, target, current, rec_rx)
+            if not fallback_active and _has_fallback_header(outfile):
+                fallback_active = True
             try:
                 text = Path(outfile).read_text(encoding="utf-8")
                 n = sum(1 for line in text.splitlines() if re.search(rx, line, re.IGNORECASE))
@@ -1199,8 +1394,9 @@ def polish_regression(ctx, alias_p, candidate, src, qfile, brief, glos):
         return 2
     bt = fq / f"{alias_p}.bt.md"
     if not (bt.is_file() and bt.stat().st_size > 0):
-        call.run(ctx, ctx.roster.factqa_model, "backtranslate", str(bt), str(t / "05_pass2" / f"{alias_p}.md"),
-                 reasoning_effort=qa_reasoning_effort())
+        call_with_fallback(ctx, ctx.roster.factqa_model, "backtranslate", str(bt),
+                           str(t / "05_pass2" / f"{alias_p}.md"),
+                           reasoning_effort=qa_reasoning_effort())
     ans = fq / f"{alias_p}.ans.md"
     if ans.is_file() and not factqa_cache_ok(ctx, str(ans), "answer", str(fq / "questions.md")):
         print(f"polish: cached {alias_p} answers are incomplete - regenerating", file=sys.stderr)

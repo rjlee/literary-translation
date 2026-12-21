@@ -45,6 +45,10 @@ STEP_FINISH = ('{"type":"step_finish","sessionID":"ses_fake","part":{"reason":"s
                 '"cache":{"write":0,"read":0}},"cost":0.000123}}')
 ERROR = ('{"type":"error","sessionID":"ses_fake","error":{"name":"ProviderError",'
          '"data":{"message":"FAKE provider error"}}}')
+CONTENT_FILTER = ('{"type":"error","sessionID":"ses_fake","error":{"type":'
+                  '"provider.content-filter","message":"Upstream request failed: '
+                  '[DataInspectionFailed] Input text data may contain inappropriate content.",'
+                  '"status":400}}')
 
 DEFAULT_INVENTIONS = """| SOURCE | CANDIDATE | IPA SOURCE | IPA CANDIDATE | JOKE PHRASE | IPA JOKE | JOKE | MECHANISM |
 |---|---|---|---|---|---|---|---|
@@ -147,6 +151,14 @@ def main():
     if call_log:
         with open(call_log, "a", encoding="utf-8") as fh:
             fh.write(model + "\n")
+
+    # FAKE_CONTENT_FILTER_MODEL=<substr>: models whose id contains it emit the
+    # provider's real content-filter error event and exit 1 (the same shape the
+    # live provider returned on 2026-12-21).
+    cf_match = os.environ.get("FAKE_CONTENT_FILTER_MODEL", "")
+    if cf_match and cf_match in model:
+        print(CONTENT_FILTER)
+        sys.exit(1)
 
     # FAKE_WRITE / FAKE_DELETE simulate a model that touches the tree during the
     # call, so the working-tree guard in call can be tested without a real agent.

@@ -7,6 +7,24 @@ derived from [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Provider content-filter handling and an optional `JUDGE_FALLBACK_MODEL`.**
+  A provider content-filter refusal (`provider.content-filter` /
+  `DataInspectionFailed`) is now classified by `call.py` with its own exit
+  status (76), logged with `err=provider content filter: ...`, and never
+  retried by `judge_call`, `model_call` or `factqa_checked` (the same input is
+  refused deterministically). It is not a translation verdict: `polish` stops
+  cleanly without buying the regression auto-repair, and `run` reports a
+  content-filter stop like a quota stop. When the roster sets an independent
+  `JUDGE_FALLBACK_MODEL` (validated against producer, judge, shadow and critic
+  families and distinct from every judge), a refused judge call is answered
+  once by that fallback; the verdict file records `# judge-fallback: <model> answered for
+  <judge> ...`, the call is logged as `purpose=judge-fallback`, and missing-ID
+  retries go straight to the fallback instead of re-asking the refused judge.
+  The same fallback covers fact-QA evidence calls and the backtranslate calls in
+  polish/authoring; non-verdict evidence files keep the provenance in a
+  `.fallback.txt` sidecar so the attached text is not polluted. Without a
+  fallback the phase stops with the distinct code and a clear remedy.
+
 - **Automatic change-review repair pass in `polish`.** When the polish
   regression passes but the change review records a FAIL (added,
   overcorrected, or lost wording in the `-P`), `polish` now makes one

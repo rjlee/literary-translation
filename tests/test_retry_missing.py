@@ -136,7 +136,8 @@ class JudgePartialRetry(unittest.TestCase):
         calls = []
         purposes = []
 
-        def fake_call(ctx, judge, prompt, outfile, *attachments, reasoning_effort=None, purpose=None):
+        def fake_call(ctx, judge, prompt, outfile, *attachments, reasoning_effort=None, purpose=None,
+                      prefer_fallback=False):
             calls.append(attachments)
             purposes.append(purpose)
             if len(calls) == 1:
@@ -175,6 +176,55 @@ class JudgePartialRetry(unittest.TestCase):
                                                self.brief, self.glos)
         self.assertFalse(self.out.exists(),
                          "no verdict file may be written for an empty question set")
+
+    def test_fallback_verdict_retry_skips_the_refused_primary(self):
+        # Once the primary judge is refused by the content filter, a missing-ID
+        # retry must go straight to the fallback (no second refusal) and the
+        # provenance header must survive the splice exactly once.
+        from types import SimpleNamespace
+        roster = SimpleNamespace(engine_model=lambda j: "example/primary",
+                                 judge_fallback="example/backup",
+                                 judges=["mm"])
+        ctx = SimpleNamespace(roster=roster)
+        models = []
+
+        def fake_run(c, model, prompt, outfile, *attachments,
+                     reasoning_effort=None, purpose=None):
+            models.append(model)
+            if model == "example/primary":
+                raise SystemExit(helpers.call.CONTENT_FILTER_EXIT)
+            if models.count("example/backup") == 1:
+                Path(outfile).write_text("Q01|Yes|ok\n", encoding="utf-8")
+            else:
+                Path(outfile).write_text("Q02|Yes|ok\n", encoding="utf-8")
+
+        with mock.patch.object(helpers.call, "run", side_effect=fake_run):
+            helpers.judge_verdict(ctx, "mm", "judge-fidelity", str(self.out),
+                                  helpers.RX_FID, 2, self.src, self.cand, self.q,
+                                  self.brief, self.glos,
+                                  verdict_ids=f"qg:{self.q}")
+        self.assertEqual(models, ["example/primary", "example/backup", "example/backup"])
+        text = self.out.read_text(encoding="utf-8")
+        self.assertIn("Q01|Yes|ok", text)
+        self.assertIn("Q02|Yes|ok", text)
+        self.assertEqual(text.count("# judge-fallback:"), 1)
+        self.assertIn("# judge-fallback: example/backup answered for mm", text)
+
+    def test_content_filter_without_fallback_exits_with_the_distinct_code(self):
+        from types import SimpleNamespace
+        roster = SimpleNamespace(engine_model=lambda j: "example/primary",
+                                 judge_fallback="", judges=["mm"])
+        ctx = SimpleNamespace(roster=roster)
+        with mock.patch.object(helpers.call, "run",
+                               side_effect=SystemExit(helpers.call.CONTENT_FILTER_EXIT)) as m:
+            with self.assertRaises(SystemExit) as cm:
+                helpers.judge_verdict(ctx, "mm", "judge-fidelity", str(self.out),
+                                      helpers.RX_FID, 2, self.src, self.cand, self.q,
+                                      self.brief, self.glos,
+                                      verdict_ids=f"qg:{self.q}")
+        self.assertEqual(cm.exception.code, helpers.call.CONTENT_FILTER_EXIT)
+        self.assertEqual(m.call_count, 1)
+        self.assertFalse(self.out.exists())
 
 
 class SubsetCache(unittest.TestCase):

@@ -231,6 +231,7 @@ phase as `roster <file>` (or `CODE DEFAULTS`), and the per-phase panel is record
 |---|---|---|
 | **Producers** (`PRODUCERS`) | 1-3 models (e.g. `deepseek_v4_1_flash`) | Draft the translation (pass1 → pass2 A/B candidates) |
 | **Judges** (`JUDGES`) | ≥2 models, never producers | Gate verdicts, align coverage, calib, pick — the scoring panel |
+| **Judge fallback** (`JUDGE_FALLBACK_MODEL`) | independent model, distinct from producer, judge, shadow and critic families | One substitute call when a judge is refused by the provider content filter; recorded in the verdict header |
 | **Critics** (`CRITICS`) | separate family from producers | Critique the winner, in the fixed judge format |
 | **Utility** (`UTILITY`) | one model | Mechanical drafting: digest, brief, glossary, qlist, terms, rulings |
 | **Shadow** (`SHADOW_MODEL`) | one model outside the producer/judge families | Independent re-translation for the shadow consensus |

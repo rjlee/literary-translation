@@ -149,6 +149,7 @@ class Roster:
     factqa_agree_explicit: str = ""
     alt_model: str = ""
     probe_model: str = ""
+    judge_fallback: str = ""
     read_qm: str = ""
     read_probe: str = ""
     idiom_model: str = ""
@@ -367,6 +368,26 @@ def resolve_roster(env=None) -> Roster:
         if (c := r.family_conflicts(bm)):
             waive_or_refuse(f"judge '{b}' ({bm}) is the same family as producer {c}; judges must not share a producer's family")
 
+    # Optional fallback judge for a provider content-filter refusal. It is
+    # deliberately not added to r.judges: the panel stays the configured
+    # three voices; only a refused call is answered in its place, and the
+    # verdict file records the substitution. It must be a distinct,
+    # independent model so a fallback cannot duplicate a panel vote.
+    r.judge_fallback = get("JUDGE_FALLBACK_MODEL")
+    if r.judge_fallback:
+        fb = r.judge_fallback
+        if "/" not in fb or re.search(r"\s", fb):
+            print(f"model assignment: JUDGE_FALLBACK_MODEL '{fb}' is not a model id: use provider/family/model", file=sys.stderr)
+            raise SystemExit(2)
+        for b in r.judges:
+            bm = r.engine_model(b)
+            if fb == bm:
+                waive_or_refuse(f"JUDGE_FALLBACK_MODEL '{fb}' is the same model as judge '{b}'; the fallback must be independent")
+            if _model_family(fb) == _model_family(bm):
+                waive_or_refuse(f"JUDGE_FALLBACK_MODEL '{fb}' is the same family as judge '{b}' ({bm}); the fallback must be independent")
+        if (c := r.family_conflicts(fb)):
+            waive_or_refuse(f"JUDGE_FALLBACK_MODEL '{fb}' is the same family as producer {c}; the fallback judge must be independent")
+
     # explicit shadow/factqa validation
     if r.shadow_explicit:
         if (c := r.family_conflicts(r.shadow_model)):
@@ -390,6 +411,17 @@ def resolve_roster(env=None) -> Roster:
         r.critic2 = r.engine_model(r.critics[1])
     else:
         r.critic2 = get("CRITIC2")
+
+    # The fallback judge is a substitute evidence voice: keep it outside the
+    # shadow/critic roles too so using it cannot blur those independence reads.
+    if r.judge_fallback:
+        fb = r.judge_fallback
+        for label, other in (("shadow", r.shadow_model), ("critic", r.critic),
+                             ("critic2", r.critic2)):
+            if not other:
+                continue
+            if fb == other or _model_family(fb) == _model_family(other):
+                waive_or_refuse(f"JUDGE_FALLBACK_MODEL '{fb}' is the same model/family as {label} ({other}); the fallback judge must be independent")
 
     # factqa-agree model: must not be the model that authored either source-answer run
     r.factqa_agree_explicit = get("FACTQA_AGREE_MODEL")

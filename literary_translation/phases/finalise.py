@@ -805,6 +805,11 @@ def _polish_recheck(ctx, alias, p, src, qfile, brief, glos):
     except SystemExit as e:
         rc = e.code if isinstance(e.code, int) else 1
     vout = buf.getvalue().rstrip("\n")
+    if rc == call.CONTENT_FILTER_EXIT:
+        _stderr("polish --recheck: a judge was refused by the provider content filter; this "
+                "is not a regression verdict. Configure an independent JUDGE_FALLBACK_MODEL "
+                "(or resolve the refused input), then re-run.")
+        return rc
     # Bind the regression to this exact -P (same rule as the normal flow).
     if rc == 0 or rc == 3:
         pdst = helpers.polish_dep_paths(ctx, p, str(cand), str(src), str(brief), str(glos))
@@ -1030,6 +1035,8 @@ def _polish_refine_loop(ctx, alias, p, src, qfile, brief, glos, cand, model,
                 rc = helpers.polish_regression(ctx, p, str(cand), str(src), str(qfile), str(brief), str(glos))
         except SystemExit as e:
             rc = e.code if isinstance(e.code, int) else 1
+        if rc == call.CONTENT_FILTER_EXIT:
+            raise SystemExit(rc)
         vout = buf.getvalue().rstrip("\n")
         stop = ("change review FAIL - kept last clean -P" if review_failed
                 else "regression unclean - kept last clean -P")
@@ -1163,6 +1170,12 @@ def polish(ctx, args):
         except SystemExit as e:
             rc = e.code if isinstance(e.code, int) else 1
         vout = buf.getvalue().rstrip("\n")
+        if rc == call.CONTENT_FILTER_EXIT:
+            _stderr("polish: a judge was refused by the provider content filter; this is not "
+                    "a translation failure and no auto-repair is attempted. Configure an "
+                    "independent JUDGE_FALLBACK_MODEL (or resolve the refused input), then "
+                    "re-run polish.")
+            raise SystemExit(rc)
         if rc == 0 or rc == 3:
             if not reuse and review_repaired == 0 and helpers.change_review_failed(t, p):
                 print("polish: change review FAIL - one auto-repair pass")

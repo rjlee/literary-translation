@@ -113,7 +113,13 @@ def _stop_engine(proc):
 # writes the refusal into its event stream as it happens, so the budget loop
 # watches for it and stops at once with a distinguishable exit code.
 QUOTA_EXIT = 75
+# A provider content-filter refusal is an external policy decision, not a
+# translation verdict and not a transient failure: the same input will be
+# refused again. Give it its own exit status so callers never retry it, never
+# treat it as a No/Maybe verdict, and never trigger a quality auto-repair.
+CONTENT_FILTER_EXIT = 76
 _QUOTA_MARK = '"type":"provider.quota"'
+_CONTENT_FILTER_MARK = "provider.content-filter"
 _POLL_SLICE_S = 15
 
 
@@ -395,6 +401,32 @@ def _jq_text_parts(events):
     return out
 
 
+def _content_filter_reason(events, raw=""):
+    """The provider's content-filter message if one of the error events is a
+    content-filter refusal. Supports both opencode shapes: the live
+    ``{type: provider.content-filter, message: ...}`` and the older
+    ``{name: ..., data: {message: ...}}`` form."""
+    for ev in events or []:
+        if not isinstance(ev, dict) or ev.get("type") != "error":
+            continue
+        err = ev.get("error")
+        if not isinstance(err, dict):
+            continue
+        typ = str(err.get("type") or err.get("name") or "")
+        msg = str(err.get("message") or "")
+        data = err.get("data")
+        if not msg and isinstance(data, dict):
+            msg = str(data.get("message") or "")
+        blob = (typ + " " + msg).lower()
+        if ("content-filter" in typ.lower() or "datainspectionfailed" in blob
+                or "inappropriate content" in blob):
+            return msg or typ or "provider content filter"
+    raw_l = (raw or "").lower()
+    if _CONTENT_FILTER_MARK in raw_l or "datainspectionfailed" in raw_l:
+        return "provider content filter"
+    return ""
+
+
 def _jq_errors(events):
     msgs = []
     for ev in events:
@@ -404,9 +436,11 @@ def _jq_errors(events):
         if not isinstance(err, dict):
             msgs.append(str(err) if err is not None else "error")
             continue
-        name = err.get("name", "")
+        name = err.get("type") or err.get("name", "")
         data = err.get("data")
-        msg = data.get("message", "") if isinstance(data, dict) else ""
+        msg = err.get("message", "")
+        if not msg and isinstance(data, dict):
+            msg = data.get("message", "")
         msgs.append(f"{name}: {msg}")
     return msgs
 
@@ -647,11 +681,19 @@ def run(ctx, model, prompt, out, *attachments, timeout=None, reasoning_effort=No
         except Exception:
             events = []
 
+        raw = ""
         if rc != 0:
             try:
                 raw = tmp_out.read_text(encoding="utf-8", errors="replace")
             except Exception:
                 raw = ""
+        cf_reason = _content_filter_reason(events, raw)
+        if cf_reason:
+            print(f"call: provider content filter refused prompt {prompt} for model {model} - "
+                  f"not retrying and not a translation verdict: {cf_reason}", file=sys.stderr)
+            fail_reason = "provider content filter: " + cf_reason
+            raise SystemExit(CONTENT_FILTER_EXIT)
+        if rc != 0:
             if rc != QUOTA_EXIT and _QUOTA_MARK in raw:
                 # The engine refused the request outright instead of holding it.
                 rc = QUOTA_EXIT

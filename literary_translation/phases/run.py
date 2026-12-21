@@ -349,6 +349,11 @@ def run(ctx, args):
             print("run: STOPPED - the provider quota is exhausted; this is not a phase "
                   "failure and no finished work was lost. Resume when the window resets: "
                   "the phases skip what is already current.", file=sys.stderr)
+        if rc == call.CONTENT_FILTER_EXIT:
+            print("run: STOPPED - a judge was refused by the provider content filter; this is "
+                  "not a translation failure and no finished work was lost. Configure an "
+                  "independent JUDGE_FALLBACK_MODEL (or resolve the refused input), then "
+                  "resume: the phases skip what is already current.", file=sys.stderr)
         print(f"run: STOPPED - {msg}", file=sys.stderr)
         raise SystemExit(rc)
 

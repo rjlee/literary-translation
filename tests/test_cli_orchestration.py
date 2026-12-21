@@ -2239,6 +2239,39 @@ class TestOrchestration(unittest.TestCase):
         self.assertIn("candidate polished words",
                       (text / "05_pass2" / "ds-A-P.md").read_text(encoding="utf-8"))
 
+    def test_57e_polish_content_filter_stops_without_auto_repair(self):
+        text = self._fin_seed("finR4", "candidate polished text")
+        r = self.run_cli("finR4", "polish", "ds-A", env={
+            "FAKE_VERDICT": "candidate polished text\nFIXLOG\nP1 - x",
+            "FAKE_CONTENT_FILTER_MODEL": "golf-flash"})
+        self.assertEqual(r.rc, 76, r.text)
+        self.assertIn("provider content filter", r.text)
+        self.assertIn("no auto-repair", r.text)
+        self.assertFalse((text / "07_fixes" / "ds-A.repair.md").exists(),
+                         "content filter must not trigger the regression auto-repair")
+        self.assertFalse((text / "07_fixes" / "ds-A.polished.repair.md").exists())
+
+    def test_57f_polish_content_filter_uses_fallback_judge_and_records_it(self):
+        text = self._fin_seed("finR5", "candidate polished text")
+        r = self.run_cli("finR5", "polish", "ds-A", env={
+            "FAKE_VERDICT": "candidate polished text\nFIXLOG\nP1 - x",
+            "FAKE_CONTENT_FILTER_MODEL": "golf-flash",
+            "JUDGE_FALLBACK_MODEL": "example/hotel-flash"})
+        self.assertEqual(r.rc, 0, r.text)
+        v = text / "05_pass2" / "_jury" / "gate" / "ds-A-P--mm.md"
+        self.assertTrue(v.is_file())
+        text_v = v.read_text(encoding="utf-8")
+        self.assertIn("# judge-fallback: example/hotel-flash answered for mm on judge-fidelity",
+                      text_v)
+        self.assertIn("fallback judge example/hotel-flash answered", r.text)
+        # The fact-QA backtranslation was also refused for mm and handled by
+        # the fallback; its provenance is a sidecar so the attached text stays clean.
+        bt = text / "06_qa" / "factqa" / "ds-A-P.bt.md"
+        self.assertTrue(bt.is_file())
+        self.assertNotIn("# judge-fallback:", bt.read_text(encoding="utf-8"))
+        self.assertIn("example/hotel-flash", (text / "06_qa" / "factqa" /
+                                                "ds-A-P.bt.md.fallback.txt").read_text(encoding="utf-8"))
+
     # 58 -- polish cycles: single cap + advisory-only re-critique ------------
 
     def _seed_polish_cycle(self, slug):
