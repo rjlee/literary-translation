@@ -154,9 +154,11 @@ place it outside, and `.env.opencode-go` does), a shadow outside both the
 producer and judge families, and fact-QA outside the producer family. The
 pipeline refuses a shadow or a fact-QA model that shares a family it must not.
 An optional `JUDGE_FALLBACK_MODEL` (a distinct family from producer, judges,
-shadow and critic) answers a judge call once if the provider's content filter
-refuses the configured judge; without one the phase stops with exit 76 and a
-clear message (never retried, never treated as a translation verdict).
+shadow and critic) answers a judge call once if the provider refuses the
+configured judge — content filter (exit 76) or a repeated unexpected end of
+response (exit 77, where the budget loop also cuts opencode's in-session retry
+loop short); without one the phase stops with that distinct code and a clear
+message (never retried, never treated as a translation verdict).
 
 `.env.opencode-go` is the default panel, one model id per role. The judges are
 glm, Qwen and `gemini-4-argon` — the panel that published the Verne translation

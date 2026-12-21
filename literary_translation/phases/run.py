@@ -354,6 +354,12 @@ def run(ctx, args):
                   "not a translation failure and no finished work was lost. Configure an "
                   "independent JUDGE_FALLBACK_MODEL (or resolve the refused input), then "
                   "resume: the phases skip what is already current.", file=sys.stderr)
+        if rc == call.PROVIDER_INVALID_OUTPUT_EXIT:
+            print("run: STOPPED - the provider repeatedly ended a response unexpectedly; this "
+                  "is not a translation failure and no finished work was lost. The engine's "
+                  "in-session retry loop was cut short. Configure an independent "
+                  "JUDGE_FALLBACK_MODEL (or resolve the refused input), then resume: the "
+                  "phases skip what is already current.", file=sys.stderr)
         print(f"run: STOPPED - {msg}", file=sys.stderr)
         raise SystemExit(rc)
 

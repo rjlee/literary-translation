@@ -25,6 +25,16 @@ derived from [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `.fallback.txt` sidecar so the attached text is not polluted. Without a
   fallback the phase stops with the distinct code and a clear remedy.
 
+- **Provider invalid-output retry-loop guard.** When a provider keeps ending
+  the response unexpectedly (`provider.invalid-output`), opencode retries the
+  whole step inside one session — re-buying the prompt and reasoning each time.
+  On a deterministic mid-answer truncation this loops until the call budget
+  expires. The budget loop now watches the stream's `retry` events; after a
+  second `provider.invalid-output` retry it stops the engine at once and
+  classifies the call as its own refusal (exit 77): never retried, never a
+  No/Maybe verdict, never a regression failure or auto-repair trigger, and the
+  same `JUDGE_FALLBACK_MODEL` may answer once instead (with provenance).
+
 - **Automatic change-review repair pass in `polish`.** When the polish
   regression passes but the change review records a FAIL (added,
   overcorrected, or lost wording in the `-P`), `polish` now makes one

@@ -410,8 +410,8 @@ def seed(ctx, args):
                                        str(brief), str(glos))
     except SystemExit as e:
         rc = e.code if isinstance(e.code, int) else 1
-    if rc == call.CONTENT_FILTER_EXIT:
-        print("seed refused: a judge was refused by the provider content filter; no stamp written")
+    if helpers._is_provider_refusal(rc):
+        print(f"seed refused: a judge was refused ({helpers._refusal_why(rc)}); no stamp written")
         raise SystemExit(rc)
     if rc == 2:
         print("seed refused: the seeded text fails the regression (see 09_final/polish-report.md)")

@@ -118,8 +118,18 @@ QUOTA_EXIT = 75
 # refused again. Give it its own exit status so callers never retry it, never
 # treat it as a No/Maybe verdict, and never trigger a quality auto-repair.
 CONTENT_FILTER_EXIT = 76
+# A provider that ends the response unexpectedly (provider.invalid-output)
+# makes opencode retry the whole step inside one session - re-buying the prompt
+# and any reasoning every time. On a deterministic truncation (a mid-answer
+# content cut, as seen on a 91-question fact-QA sheet) that loops until the
+# call budget expires. When the stream shows a second such retry, the budget
+# loop stops the engine and callers treat it like a refusal: no retry, no
+# verdict, and the configured fallback judge may answer once instead.
+PROVIDER_INVALID_OUTPUT_EXIT = 77
 _QUOTA_MARK = '"type":"provider.quota"'
 _CONTENT_FILTER_MARK = "provider.content-filter"
+_INVALID_OUTPUT_MARK = "provider.invalid-output"
+_INVALID_OUTPUT_RETRY_LIMIT = 2
 _POLL_SLICE_S = 15
 
 
@@ -149,6 +159,57 @@ def _quota_refusal(out_fh):
         if msg:
             return msg
     return "provider quota exhausted"
+
+
+def _invalid_output_retries(events):
+    """Number of opencode in-session retries caused by the provider ending the
+    response unexpectedly (provider.invalid-output)."""
+    n = 0
+    for ev in events:
+        if not isinstance(ev, dict) or ev.get("type") != "retry":
+            continue
+        err = ev.get("error")
+        if isinstance(err, dict):
+            typ = str(err.get("type", "")).lower()
+            msg = str(err.get("message", "")).lower()
+        else:
+            typ, msg = "", str(err or "").lower()
+        if "invalid-output" in typ or "ended unexpectedly" in msg:
+            n += 1
+    return n
+
+
+def _invalid_output_refusal(out_fh):
+    """-> (count, message) of provider.invalid-output retry events in the
+    partial stream. Read while the engine is still running (budget loop)."""
+    try:
+        path = out_fh.name
+    except AttributeError:
+        return 0, ""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            fh.seek(0, os.SEEK_END)
+            fh.seek(max(0, fh.tell() - 262144))
+            tail = fh.read()
+    except OSError:
+        return 0, ""
+    events = []
+    for line in tail.splitlines():
+        if _INVALID_OUTPUT_MARK not in line and "ended unexpectedly" not in line:
+            continue
+        try:
+            ev = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        events.append(ev)
+    if not events:
+        return 0, ""
+    msg = ""
+    for ev in events:
+        err = ev.get("error") if isinstance(ev, dict) else None
+        if isinstance(err, dict):
+            msg = str(err.get("message") or msg)
+    return _invalid_output_retries(events), msg
 
 
 def _neutral_cwd(root):
@@ -218,6 +279,13 @@ def _run_engine(argv_list, out_fh, call_env, timeout, cwd=None):
                 print(f"call: the provider quota is exhausted - stopping now instead of "
                       f"waiting out the engine's own retry: {quota}", file=sys.stderr)
                 return QUOTA_EXIT, _stop_engine(proc)
+            inv_n, inv_msg = _invalid_output_refusal(out_fh)
+            if inv_n >= _INVALID_OUTPUT_RETRY_LIMIT:
+                print(f"call: the provider ended the response unexpectedly {inv_n} time(s) "
+                      f"in one session - stopping now instead of letting the engine retry "
+                      f"the whole prompt again: {inv_msg or 'provider.invalid-output'}",
+                      file=sys.stderr)
+                return PROVIDER_INVALID_OUTPUT_EXIT, _stop_engine(proc)
 
 
 def engine_display_name():
@@ -693,6 +761,19 @@ def run(ctx, model, prompt, out, *attachments, timeout=None, reasoning_effort=No
                   f"not retrying and not a translation verdict: {cf_reason}", file=sys.stderr)
             fail_reason = "provider content filter: " + cf_reason
             raise SystemExit(CONTENT_FILTER_EXIT)
+        inv_n = _invalid_output_retries(events)
+        if rc == PROVIDER_INVALID_OUTPUT_EXIT or (rc != 0 and inv_n >= _INVALID_OUTPUT_RETRY_LIMIT):
+            msg = ""
+            for ev in events:
+                err = ev.get("error") if isinstance(ev, dict) else None
+                if isinstance(err, dict) and ("invalid-output" in str(err.get("type", "")).lower()
+                                              or "ended unexpectedly" in str(err.get("message", "")).lower()):
+                    msg = str(err.get("message") or msg)
+            print(f"call: the provider repeatedly ended the response unexpectedly for prompt "
+                  f"{prompt} for model {model} - not retrying and not a translation verdict: "
+                  f"{msg or 'provider.invalid-output'}", file=sys.stderr)
+            fail_reason = "provider ended response unexpectedly repeatedly: " + (msg or "provider.invalid-output")
+            raise SystemExit(PROVIDER_INVALID_OUTPUT_EXIT)
         if rc != 0:
             if rc != QUOTA_EXIT and _QUOTA_MARK in raw:
                 # The engine refused the request outright instead of holding it.

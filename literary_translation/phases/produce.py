@@ -573,7 +573,7 @@ def factqa_all(ctx, args):
                                      str(q_path), str(q_path), str(src), reasoning_effort=qa)
         if rc:
             print("factqa-all: source answers incomplete; nothing scored", file=sys.stderr)
-            raise SystemExit(1)
+            raise SystemExit(helpers.factqa_exit_code(rc))
     # Second, independent source-answer pass from a different model family. Where the
     # two runs disagree the source answer is not trustworthy, so a candidate DIFF on
     # that question is excluded from the misses (the Q14/Q64 class: a wrong source
@@ -588,7 +588,7 @@ def factqa_all(ctx, args):
                                      str(q_path), str(q_path), str(src), reasoning_effort=qa)
         if rc:
             print("factqa-all: second source answers incomplete; nothing scored", file=sys.stderr)
-            raise SystemExit(1)
+            raise SystemExit(helpers.factqa_exit_code(rc))
     # Agreement check: an independent judge compares the two answer sets
     # (paraphrase-aware); fall back to the token-overlap heuristic if the call fails
     # or returns nothing. The judge is not the model that authored either answer set.
@@ -664,7 +664,7 @@ def factqa_all(ctx, args):
                                          str(q_path), str(q_path), str(bt), reasoning_effort=qa)
             if rc:
                 print(f"factqa-all: {a} answers incomplete; nothing scored", file=sys.stderr)
-                raise SystemExit(1)
+                raise SystemExit(helpers.factqa_exit_code(rc))
         if cmp_f.is_file() and not helpers.factqa_cache_ok(ctx, str(cmp_f), "compare", str(q_path)):
             print(f"factqa-all: cached {a} comparison is incomplete - regenerating", file=sys.stderr)
             cmp_f.unlink(missing_ok=True)
@@ -674,7 +674,7 @@ def factqa_all(ctx, args):
                                          str(q_path), str(ans1), str(ans_f), reasoning_effort=qa)
             if rc:
                 print(f"factqa-all: {a} comparison incomplete; nothing scored", file=sys.stderr)
-                raise SystemExit(1)
+                raise SystemExit(helpers.factqa_exit_code(rc))
         if "|DIFF|" in cmp_f.read_text(encoding="utf-8"):
             # Only the questions the first comparison marked DIFF need a second
             # reading. Re-answering and re-comparing the whole sheet buys the
@@ -695,7 +695,7 @@ def factqa_all(ctx, args):
                                              ids=recheck_ids)
                 if rc:
                     print(f"factqa-all: {a} recheck answers incomplete; nothing scored", file=sys.stderr)
-                    raise SystemExit(1)
+                    raise SystemExit(helpers.factqa_exit_code(rc))
             if cmp2_f.is_file() and not _recheck_ok(cmp2_f, "compare"):
                 print(f"factqa-all: cached {a} recheck comparison is incomplete - regenerating", file=sys.stderr)
                 cmp2_f.unlink(missing_ok=True)
@@ -705,7 +705,7 @@ def factqa_all(ctx, args):
                                              ids=recheck_ids)
                 if rc:
                     print(f"factqa-all: {a} recheck comparison incomplete; nothing scored", file=sys.stderr)
-                    raise SystemExit(1)
+                    raise SystemExit(helpers.factqa_exit_code(rc))
         deps.dep_record_required(ctx, cst_name, str(f), str(q_path), str(ans1))
     print(f"fact-QA in {fq}/ (a question counts as a miss only if DIFF in both runs)")
     fqev = helpers.factqa_evidence(ctx, *candidates)

@@ -224,7 +224,7 @@ ENGINE (producers): {engines}
         language that ran are never implicit.
         PRODUCERS_OVERRIDE="label=provider/family/model ..." replaces the producer spec for a run (e.g. a down model)
         SHADOW_MODEL=<id> names the independent shadow model; required by the shadow phase, and it must not share a producer's or judge's family
-        JUDGE_FALLBACK_MODEL=<id> optional independent fallback judge for a provider content-filter refusal; must not share a producer, judge, shadow or critic family
+        JUDGE_FALLBACK_MODEL=<id> optional independent fallback judge for a provider refusal (content filter or repeated unexpected end of response); must not share a producer, judge, shadow or critic family
 JUDGES (never produce): {judges}   (models: {judge_models})"""
 
 

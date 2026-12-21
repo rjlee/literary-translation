@@ -210,6 +210,37 @@ class JudgePartialRetry(unittest.TestCase):
         self.assertEqual(text.count("# judge-fallback:"), 1)
         self.assertIn("# judge-fallback: example/backup answered for mm", text)
 
+    def test_fallback_verdict_retry_after_invalid_output_keeps_one_header(self):
+        # Same retry path after an invalid-output refusal: the provenance header
+        # must not be duplicated or reworded when the missing-ID retry goes
+        # straight to the fallback.
+        from types import SimpleNamespace
+        roster = SimpleNamespace(engine_model=lambda j: "example/primary",
+                                 judge_fallback="example/backup",
+                                 judges=["mm"])
+        ctx = SimpleNamespace(roster=roster)
+        models = []
+
+        def fake_run(c, model, prompt, outfile, *attachments,
+                     reasoning_effort=None, purpose=None):
+            models.append(model)
+            if model == "example/primary":
+                raise SystemExit(helpers.call.PROVIDER_INVALID_OUTPUT_EXIT)
+            if models.count("example/backup") == 1:
+                Path(outfile).write_text("Q01|Yes|ok\n", encoding="utf-8")
+            else:
+                Path(outfile).write_text("Q02|Yes|ok\n", encoding="utf-8")
+
+        with mock.patch.object(helpers.call, "run", side_effect=fake_run):
+            helpers.judge_verdict(ctx, "mm", "judge-fidelity", str(self.out),
+                                  helpers.RX_FID, 2, self.src, self.cand, self.q,
+                                  self.brief, self.glos,
+                                  verdict_ids=f"qg:{self.q}")
+        self.assertEqual(models, ["example/primary", "example/backup", "example/backup"])
+        text = self.out.read_text(encoding="utf-8")
+        self.assertEqual(text.count("# judge-fallback:"), 1, text)
+        self.assertIn("after repeated provider invalid-output refusal", text)
+
     def test_content_filter_without_fallback_exits_with_the_distinct_code(self):
         from types import SimpleNamespace
         roster = SimpleNamespace(engine_model=lambda j: "example/primary",
@@ -225,6 +256,87 @@ class JudgePartialRetry(unittest.TestCase):
         self.assertEqual(cm.exception.code, helpers.call.CONTENT_FILTER_EXIT)
         self.assertEqual(m.call_count, 1)
         self.assertFalse(self.out.exists())
+
+
+class FactqaProviderRefusal(unittest.TestCase):
+    """A provider.invalid-output retry loop is a refusal, not an incomplete
+    answer: no retry, and the configured fallback judge answers once."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.d = Path(self._tmp.name)
+        self.q = _write(self.d / "questions.md", "1. one\n2. two\n3. three\n")
+        self.out = self.d / "answers.md"
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def test_invalid_output_refusal_uses_fallback_and_records_provenance(self):
+        from types import SimpleNamespace
+        ctx = SimpleNamespace(roster=SimpleNamespace(judge_fallback="example/backup"))
+        calls = []
+
+        def fake_run(c, model, prompt, outfile, *attachments,
+                     reasoning_effort=None, purpose=None):
+            calls.append((model, purpose))
+            if model == "example/primary":
+                raise SystemExit(helpers.call.PROVIDER_INVALID_OUTPUT_EXIT)
+            _write(outfile, "Q1: alpha\nQ2: beta\nQ3: gamma\n")
+
+        with mock.patch.object(helpers.call, "run", side_effect=fake_run):
+            rc = helpers.factqa_checked(ctx, "example/primary", "factqa-answer",
+                                        str(self.out), "answer", self.q, self.q, "text")
+        self.assertEqual(rc, 0)
+        self.assertEqual(calls, [("example/primary", None),
+                                 ("example/backup", "judge-fallback")])
+        sidecar = Path(str(self.out) + ".fallback.txt")
+        self.assertIn("repeated provider invalid-output refusal",
+                      sidecar.read_text(encoding="utf-8"))
+
+    def test_invalid_output_refusal_without_fallback_stops_without_retry(self):
+        from types import SimpleNamespace
+        ctx = SimpleNamespace(roster=SimpleNamespace(judge_fallback=""))
+        with mock.patch.object(helpers.call, "run",
+                               side_effect=SystemExit(
+                                   helpers.call.PROVIDER_INVALID_OUTPUT_EXIT)) as m:
+            rc = helpers.factqa_checked(ctx, "example/primary", "factqa-answer",
+                                        str(self.out), "answer", self.q, self.q, "text")
+        self.assertEqual(rc, helpers.call.PROVIDER_INVALID_OUTPUT_EXIT)
+        self.assertEqual(m.call_count, 1, "a refusal must not be retried")
+        self.assertFalse(self.out.exists())
+
+
+class PolishRegressionRefusal(unittest.TestCase):
+    """A provider refusal during polish regression must surface as its refusal
+    code, not be turned into 'regression FAIL' (which would trigger a quality
+    auto-repair on an unjudged candidate)."""
+
+    def test_factqa_refusal_is_not_a_regression_fail(self):
+        from types import SimpleNamespace
+        import shutil
+        td = tempfile.mkdtemp()
+        try:
+            t = Path(td)
+            (t / "06_qa" / "factqa").mkdir(parents=True)
+            (t / "05_pass2" / "_jury").mkdir(parents=True)
+            (t / "06_qa" / "source-sentences.md").write_text("S1: x\n", encoding="utf-8")
+            (t / "06_qa" / "factqa" / "questions.md").write_text("1. q\n", encoding="utf-8")
+            (t / "06_qa" / "factqa" / "ds-A-P.bt.md").write_text("backtranslation\n", encoding="utf-8")
+            (t / "05_pass2" / "_jury" / "align").mkdir(parents=True)
+            (t / "05_pass2" / "_jury" / "gate").mkdir(parents=True)
+            ctx = SimpleNamespace(t=t, roster=SimpleNamespace(judges=["j1"],
+                                                             factqa_model="fm"))
+            with mock.patch.object(helpers, "judge_fidelity_checked"), \
+                 mock.patch.object(helpers, "judge_verdict"), \
+                 mock.patch.object(helpers, "factqa_checked",
+                                   return_value=helpers.call.PROVIDER_INVALID_OUTPUT_EXIT):
+                with self.assertRaises(SystemExit) as cm:
+                    helpers.polish_regression(ctx, "ds-A-P", str(t / "c.md"),
+                                              str(t / "src.md"), str(t / "q.md"),
+                                              str(t / "brief.md"), str(t / "glos.md"))
+            self.assertEqual(cm.exception.code, helpers.call.PROVIDER_INVALID_OUTPUT_EXIT)
+        finally:
+            shutil.rmtree(td, ignore_errors=True)
 
 
 class SubsetCache(unittest.TestCase):

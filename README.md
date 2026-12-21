@@ -256,7 +256,7 @@ and `.env.commandcode` (the funded gateway) — and the local one
 |---|---|---|
 | Producers | `PRODUCERS` | 1-3 models; draft the candidates (pass1 → pass2 A/B) |
 | Judges | `JUDGES` | ≥2 models, never producers; the scoring panel |
-| Judge fallback | `JUDGE_FALLBACK_MODEL` | optional independent substitute used only when a judge is refused by the provider content filter |
+| Judge fallback | `JUDGE_FALLBACK_MODEL` | optional independent substitute used only when a judge is refused by the provider (content filter or repeated unexpected end of response) |
 | Critics | `CRITICS` | separate family from producers; critique the winner |
 | Utility | `UTILITY` | one model; mechanical drafting (digest, brief, glossary, …) |
 | Shadow | `SHADOW_MODEL` | one model outside the producer/judge families; independent re-translation |

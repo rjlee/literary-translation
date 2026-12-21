@@ -805,8 +805,8 @@ def _polish_recheck(ctx, alias, p, src, qfile, brief, glos):
     except SystemExit as e:
         rc = e.code if isinstance(e.code, int) else 1
     vout = buf.getvalue().rstrip("\n")
-    if rc == call.CONTENT_FILTER_EXIT:
-        _stderr("polish --recheck: a judge was refused by the provider content filter; this "
+    if helpers._is_provider_refusal(rc):
+        _stderr(f"polish --recheck: a judge was refused ({helpers._refusal_why(rc)}); this "
                 "is not a regression verdict. Configure an independent JUDGE_FALLBACK_MODEL "
                 "(or resolve the refused input), then re-run.")
         return rc
@@ -992,7 +992,10 @@ def _polish_refine_loop(ctx, alias, p, src, qfile, brief, glos, cand, model,
         try:
             call.run(ctx, model, "fix-polish", str(out_round), str(src), str(p_file),
                      str(recrit_new), str(brief), str(glos), str(qfile), purpose="rework")
-        except SystemExit:
+        except SystemExit as e:
+            if e.code in (call.QUOTA_EXIT, call.CONTENT_FILTER_EXIT,
+                          call.PROVIDER_INVALID_OUTPUT_EXIT):
+                raise
             stop = "fixer output malformed - kept last clean -P"
             break
         rc_stage = helpers.stage_text(ctx, str(out_round), str(recrit_new), str(p_file),
@@ -1012,6 +1015,8 @@ def _polish_refine_loop(ctx, alias, p, src, qfile, brief, glos, cand, model,
                 rc = helpers.polish_regression(ctx, p, str(cand), str(src), str(qfile), str(brief), str(glos))
         except SystemExit as e:
             rc = e.code if isinstance(e.code, int) else 1
+        if helpers._is_provider_refusal(rc):
+            raise SystemExit(rc)
         vout = buf.getvalue().rstrip("\n")
         review_failed = rc in (0, 3) and helpers.change_review_failed(t, p)
         if (rc == 0 or rc == 3) and not review_failed:
@@ -1035,7 +1040,7 @@ def _polish_refine_loop(ctx, alias, p, src, qfile, brief, glos, cand, model,
                 rc = helpers.polish_regression(ctx, p, str(cand), str(src), str(qfile), str(brief), str(glos))
         except SystemExit as e:
             rc = e.code if isinstance(e.code, int) else 1
-        if rc == call.CONTENT_FILTER_EXIT:
+        if helpers._is_provider_refusal(rc):
             raise SystemExit(rc)
         vout = buf.getvalue().rstrip("\n")
         stop = ("change review FAIL - kept last clean -P" if review_failed
@@ -1170,8 +1175,8 @@ def polish(ctx, args):
         except SystemExit as e:
             rc = e.code if isinstance(e.code, int) else 1
         vout = buf.getvalue().rstrip("\n")
-        if rc == call.CONTENT_FILTER_EXIT:
-            _stderr("polish: a judge was refused by the provider content filter; this is not "
+        if helpers._is_provider_refusal(rc):
+            _stderr(f"polish: a judge was refused ({helpers._refusal_why(rc)}); this is not "
                     "a translation failure and no auto-repair is attempted. Configure an "
                     "independent JUDGE_FALLBACK_MODEL (or resolve the refused input), then "
                     "re-run polish.")
@@ -1185,7 +1190,8 @@ def polish(ctx, args):
                         review_repaired = 1
                         continue
                 except SystemExit as e:
-                    if e.code == call.QUOTA_EXIT:
+                    if e.code in (call.QUOTA_EXIT, call.CONTENT_FILTER_EXIT,
+                                  call.PROVIDER_INVALID_OUTPUT_EXIT):
                         raise
                 _stderr("polish: change-review auto-repair did not apply (flag missing, "
                         "no-op or malformed fixer output, or the edit-guards rejected the repair)")
@@ -1197,8 +1203,10 @@ def polish(ctx, args):
                 if rc_rep == 0:
                     repaired = 1
                     continue
-            except SystemExit:
-                pass
+            except SystemExit as e:
+                if e.code in (call.QUOTA_EXIT, call.CONTENT_FILTER_EXIT,
+                              call.PROVIDER_INVALID_OUTPUT_EXIT):
+                    raise
             _stderr("polish: auto-repair did not apply (nothing flagged, malformed "
                     "fixer output, or the edit-guards rejected the repair)")
         break
@@ -1408,6 +1416,11 @@ def publish(ctx, args):
     if vrc == 2:
         _stderr("publish refused: the polished text fails the regression (VERIFY FAIL)")
         raise SystemExit(2)
+    if helpers._is_provider_refusal(vrc):
+        _stderr(f"publish refused: a judge was refused ({helpers._refusal_why(vrc)}) during "
+                "verification; no verdict - configure an independent JUDGE_FALLBACK_MODEL "
+                "(or resolve the refused input), then re-run polish")
+        raise SystemExit(vrc)
     if vrc == 3:
         print("publish: note - regression CONTESTED; adopting on the recorded human approval")
     # verify_polished can write <P>.adj.md; re-check after verification.
@@ -1550,16 +1563,20 @@ def publish(ctx, args):
             sd_stamp.unlink()
         except Exception:
             pass
-        if helpers.factqa_checked(ctx, alt_model, "factqa-answer", str(answers_target), "answer",
-                                   str(qsrc), str(qsrc), str(next_file)) != 0:
+        rc_tgt = helpers.factqa_checked(ctx, alt_model, "factqa-answer", str(answers_target), "answer",
+                                        str(qsrc), str(qsrc), str(next_file))
+        if rc_tgt != 0:
             next_file.unlink(missing_ok=True)
             _stderr("publish refused: target fact answers incomplete; shadow consensus cannot be scored")
-            raise SystemExit(2)
-        if helpers.factqa_checked(ctx, alt_model, "factqa-answer", str(answers_shadow), "answer",
-                                   str(qsrc), str(qsrc), str(sh)) != 0:
+            raise SystemExit(rc_tgt if rc_tgt in (
+                call.QUOTA_EXIT, call.CONTENT_FILTER_EXIT, call.PROVIDER_INVALID_OUTPUT_EXIT) else 2)
+        rc_shd = helpers.factqa_checked(ctx, alt_model, "factqa-answer", str(answers_shadow), "answer",
+                                        str(qsrc), str(qsrc), str(sh))
+        if rc_shd != 0:
             next_file.unlink(missing_ok=True)
             _stderr("publish refused: shadow fact answers incomplete; consensus cannot be scored")
-            raise SystemExit(2)
+            raise SystemExit(rc_shd if rc_shd in (
+                call.QUOTA_EXIT, call.CONTENT_FILTER_EXIT, call.PROVIDER_INVALID_OUTPUT_EXIT) else 2)
         sdc = checks.run_scores("shadow-diff", [str(answers_target), str(answers_shadow), str(shadow_diff), "--questions", str(qsrc)])
         if sdc != 0:
             next_file.unlink(missing_ok=True)

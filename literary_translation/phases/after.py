@@ -126,10 +126,11 @@ def shadow(ctx, args):
             raise SystemExit(1)
 
     answers_shadow = ctx.t / "08_shadow" / "answers-shadow.md"
-    if helpers.factqa_checked(ctx, ALT_MODEL, "factqa-answer", str(answers_shadow), "answer",
-                              str(Q), str(Q), str(SH), reasoning_effort=helpers.qa_reasoning_effort()) != 0:
+    rc_sh = helpers.factqa_checked(ctx, ALT_MODEL, "factqa-answer", str(answers_shadow), "answer",
+                                   str(Q), str(Q), str(SH), reasoning_effort=helpers.qa_reasoning_effort())
+    if rc_sh != 0:
         print("shadow: shadow answers incomplete; consensus cannot be scored", file=sys.stderr)
-        raise SystemExit(1)
+        raise SystemExit(helpers.factqa_exit_code(rc_sh))
 
     # Optional immediate diff against a supplied target (default: the published
     # target when there is one). Publish always re-runs this against the final
@@ -141,10 +142,11 @@ def shadow(ctx, args):
             TGT = str(candidate)
     if TGT and Path(TGT).is_file():
         answers_target = ctx.t / "08_shadow" / "answers-target.md"
-        if helpers.factqa_checked(ctx, ALT_MODEL, "factqa-answer", str(answers_target), "answer",
-                                  str(Q), str(Q), str(TGT), reasoning_effort=helpers.qa_reasoning_effort()) != 0:
+        rc_tg = helpers.factqa_checked(ctx, ALT_MODEL, "factqa-answer", str(answers_target), "answer",
+                                       str(Q), str(Q), str(TGT), reasoning_effort=helpers.qa_reasoning_effort())
+        if rc_tg != 0:
             print("shadow: target answers incomplete; consensus cannot be scored", file=sys.stderr)
-            raise SystemExit(1)
+            raise SystemExit(helpers.factqa_exit_code(rc_tg))
         rc = checks.run_scores("shadow-diff", [
             str(answers_target), str(answers_shadow),
             str(ctx.t / "08_shadow" / "shadow-diff.md"), "--questions", str(Q)])
@@ -405,14 +407,16 @@ def factqa(ctx, args):
     unverified = t / "06_qa" / "answers-source.unverified"
     answers_backtranslated = t / "06_qa" / "answers-backtranslated.md"
 
-    if helpers.factqa_checked(ctx, ctx.roster.factqa_model, "factqa-answer", str(answers_source), "answer",
-                             str(qsrc), str(qsrc), str(src), reasoning_effort=helpers.qa_reasoning_effort()) != 0:
+    rc_s1 = helpers.factqa_checked(ctx, ctx.roster.factqa_model, "factqa-answer", str(answers_source), "answer",
+                                   str(qsrc), str(qsrc), str(src), reasoning_effort=helpers.qa_reasoning_effort())
+    if rc_s1 != 0:
         print("factqa: source answers incomplete; nothing scored", file=sys.stderr)
-        raise SystemExit(1)
-    if helpers.factqa_checked(ctx, ctx.roster.alt_model, "factqa-answer", str(answers_source2), "answer",
-                             str(qsrc), str(qsrc), str(src), reasoning_effort=helpers.qa_reasoning_effort()) != 0:
+        raise SystemExit(helpers.factqa_exit_code(rc_s1))
+    rc_s2 = helpers.factqa_checked(ctx, ctx.roster.alt_model, "factqa-answer", str(answers_source2), "answer",
+                                   str(qsrc), str(qsrc), str(src), reasoning_effort=helpers.qa_reasoning_effort())
+    if rc_s2 != 0:
         print("factqa: second source answers incomplete; nothing scored", file=sys.stderr)
-        raise SystemExit(1)
+        raise SystemExit(helpers.factqa_exit_code(rc_s2))
 
     # An independent judge compares the two answer sets (paraphrase-aware); on failure
     # or nothing parseable, fall back to the token-overlap check.
@@ -434,10 +438,11 @@ def factqa(ctx, args):
                              str(ctx.root / "prompts" / "factqa-source-agree.md"),
                              str(unverified))
 
-    if helpers.factqa_checked(ctx, ctx.roster.factqa_model, "factqa-answer", str(answers_backtranslated), "answer",
-                             str(qsrc), str(qsrc), str(bt), reasoning_effort=helpers.qa_reasoning_effort()) != 0:
+    rc_bt = helpers.factqa_checked(ctx, ctx.roster.factqa_model, "factqa-answer", str(answers_backtranslated), "answer",
+                                   str(qsrc), str(qsrc), str(bt), reasoning_effort=helpers.qa_reasoning_effort())
+    if rc_bt != 0:
         print("factqa: backtranslated answers incomplete; nothing scored", file=sys.stderr)
-        raise SystemExit(1)
+        raise SystemExit(helpers.factqa_exit_code(rc_bt))
 
     print(f"fact-QA answers in {t}/06_qa/ - diff answers-source vs answers-backtranslated")
     return 0

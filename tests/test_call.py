@@ -273,6 +273,78 @@ class TestPerCallEnv(unittest.TestCase):
                 call.run(ctx, "local/example-model", "brief", "out/quota2.md")
         self.assertEqual(ctx_err.exception.code, call.QUOTA_EXIT)
 
+    def test_invalid_output_retries_stop_at_once_instead_of_waiting_out_the_budget(self):
+        """opencode retries a provider.invalid-output step inside the same
+        session, re-buying the whole prompt each time. On a deterministic
+        truncation that loops until the call budget expires, so the budget loop
+        must stop the engine once a second retry is seen and classify it as a
+        refusal (exit 77)."""
+        import shlex
+        import time
+        ctx = SimpleNamespace(root=self.tmp)
+        retry = ('{"type":"retry","attempt":2,"error":{"type":"provider.invalid-output",'
+                 '"message":"The provider response ended unexpectedly.","status":200}}')
+        script = ("import sys,time\n"
+                  f"sys.stdout.write({retry!r} + chr(10))\n"
+                  f"sys.stdout.write({retry!r} + chr(10))\n"
+                  "sys.stdout.flush()\n"
+                  "time.sleep(30)")
+        started = time.monotonic()
+        with mock.patch.dict(os.environ, {
+            "LT_OPENCODE_CMD": f"{shlex.quote(sys.executable)} -c {shlex.quote(script)}",
+            "LT_TIMEOUT": "60",
+        }):
+            with mock.patch.object(call, "_POLL_SLICE_S", 1):
+                with mock.patch.object(call, "KILL_GRACE_S", 1):
+                    with self.assertRaises(SystemExit) as ctx_err:
+                        call.run(ctx, "local/example-model", "brief", "out/invalid.md")
+        self.assertEqual(ctx_err.exception.code, call.PROVIDER_INVALID_OUTPUT_EXIT)
+        self.assertLess(time.monotonic() - started, 20,
+                        "the retry loop was not detected until the whole budget expired")
+        self.assertFalse((self.tmp / "out" / "invalid.md").exists())
+
+    def test_repeated_invalid_output_on_an_immediate_exit_is_also_a_refusal(self):
+        import shlex
+        ctx = SimpleNamespace(root=self.tmp)
+        retry = ('{"type":"retry","attempt":2,"error":{"type":"provider.invalid-output",'
+                 '"message":"The provider response ended unexpectedly.","status":200}}')
+        script = ("import sys\n"
+                  f"sys.stdout.write({retry!r} + chr(10))\n"
+                  f"sys.stdout.write({retry!r} + chr(10))\n"
+                  "sys.exit(1)")
+        with mock.patch.dict(os.environ, {
+            "LT_OPENCODE_CMD": f"{shlex.quote(sys.executable)} -c {shlex.quote(script)}",
+            "LT_TIMEOUT": "10",
+        }):
+            with self.assertRaises(SystemExit) as ctx_err:
+                call.run(ctx, "local/example-model", "brief", "out/invalid2.md")
+        self.assertEqual(ctx_err.exception.code, call.PROVIDER_INVALID_OUTPUT_EXIT)
+
+    def test_single_invalid_output_retry_followed_by_success_is_accepted(self):
+        captured = []
+        events = [
+            {"type": "retry", "attempt": 2,
+             "error": {"type": "provider.invalid-output",
+                       "message": "The provider response ended unexpectedly."}},
+            {"type": "text", "part": {"text": "recovered answer"}},
+            {"type": "step_finish", "part": {"tokens": {"total": 5}, "cost": 0.0}},
+        ]
+        with mock.patch.object(call, "_run_engine",
+                               side_effect=self._spy(captured, events=events)):
+            call.run(self.ctx, "local/example-model", "brief", "out/recovered.md")
+        self.assertEqual((self.tmp / "out" / "recovered.md").read_text(encoding="utf-8").strip(),
+                         "recovered answer")
+
+    def test_invalid_output_retry_counter_ignores_unrelated_retries(self):
+        events = [
+            {"type": "retry", "attempt": 2,
+             "error": {"type": "provider.rate-limit", "message": "slow down"}},
+            {"type": "retry", "attempt": 2,
+             "error": {"type": "provider.invalid-output",
+                       "message": "The provider response ended unexpectedly."}},
+        ]
+        self.assertEqual(call._invalid_output_retries(events), 1)
+
     def test_missing_prompt_fails_before_the_call(self):
         with mock.patch.object(call, "_run_engine", side_effect=self._spy([])) as m:
             with self.assertRaises(SystemExit) as ctx:
@@ -738,6 +810,57 @@ class TestRetryPolicy(unittest.TestCase):
         self.assertEqual(m.call_count, 2, "primary once + fallback once, no loop")
         slp.assert_not_called()
         self.assertIn("fallback judge example/backup was also refused", err.getvalue())
+
+    def test_judge_call_invalid_output_refusal_uses_fallback_once(self):
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td) / "verdict.md"
+            models = []
+            purposes = []
+
+            def fake_run(ctx, model, prompt, outfile, *attachments,
+                         reasoning_effort=None, purpose=None):
+                models.append(model)
+                purposes.append(purpose)
+                if model == "example/primary":
+                    raise SystemExit(call.PROVIDER_INVALID_OUTPUT_EXIT)
+                Path(outfile).write_text("Q01|Yes|ok\n", encoding="utf-8")
+
+            roster = SimpleNamespace(engine_model=lambda j: "example/primary",
+                                     judge_fallback="example/backup")
+            ctx = SimpleNamespace(roster=roster)
+            err = io.StringIO()
+            with mock.patch.object(call, "run", side_effect=fake_run), \
+                 mock.patch("time.sleep") as slp, \
+                 contextlib.redirect_stderr(err):
+                rc = helpers.judge_call(ctx, "j1", "align", str(out))
+            self.assertEqual(rc, 0)
+            self.assertEqual(models, ["example/primary", "example/backup"])
+            self.assertEqual(purposes, [None, "judge-fallback"])
+            slp.assert_not_called()
+            text = out.read_text(encoding="utf-8")
+            self.assertIn("# judge-fallback: example/backup answered for j1 on align "
+                          "after repeated provider invalid-output refusal", text)
+            self.assertIn("Q01|Yes|ok", text)
+
+    def test_judge_call_invalid_output_refusal_without_fallback_stops_cleanly(self):
+        err = io.StringIO()
+        with mock.patch.object(call, "run",
+                               side_effect=SystemExit(call.PROVIDER_INVALID_OUTPUT_EXIT)) as m, \
+             mock.patch("time.sleep") as slp, \
+             contextlib.redirect_stderr(err):
+            rc = helpers.judge_call(self.ctx, "j1", "prompt", "out.md")
+        self.assertEqual(rc, call.PROVIDER_INVALID_OUTPUT_EXIT)
+        self.assertEqual(m.call_count, 1, "a repeated invalid-output refusal must not be retried")
+        slp.assert_not_called()
+        self.assertIn("JUDGE_FALLBACK_MODEL", err.getvalue())
+
+    def test_model_call_does_not_retry_an_invalid_output_refusal(self):
+        rc, m, slp, err = self._call(helpers.model_call, "example/model", "prompt",
+                                      "out.md", exit_code=call.PROVIDER_INVALID_OUTPUT_EXIT)
+        self.assertEqual(rc, call.PROVIDER_INVALID_OUTPUT_EXIT)
+        self.assertEqual(m.call_count, 1)
+        slp.assert_not_called()
+        self.assertIn("not retrying", err)
 
     def test_model_call_does_not_retry_a_content_filter_refusal(self):
         rc, m, slp, err = self._call(helpers.model_call, "example/model", "prompt",
