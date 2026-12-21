@@ -159,7 +159,10 @@ may also be run individually.
 its findings must be closed by the polish list or an approved pin, and publish
 refuses a missing, stale or open audit. `polish` runs the full regression for
 the staged `-P` and records a change review of the diff; a change-review FAIL
-triggers one automatic `fix-review` repair pass (staged through the same
+triggers one automatic `fix-review` repair pass (it receives the approved
+polish list and must reword, not revert, a span an approved polish entry
+requires gone; a repair that reintroduces such a span is refused and the
+pre-repair `-P` restored; staged through the same
 edit-guards, then regression and change review re-run; skipped under `--reuse`
 and `--recheck`); if the review still
 fails, `polish` itself refuses (exit 1 with the remedy) and the `-P` cannot

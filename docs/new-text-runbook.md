@@ -416,7 +416,10 @@ re-stamping.
 
 When the change review FAILs, a normal `polish` first spends one automatic
 `fix-review` repair pass on the flagged spans (staged through the same
-edit-guards, then regression + review re-run). If the review still FAILs,
+edit-guards, then regression + review re-run). The repair sees the approved
+polish list and must not undo an approved fix: a repair that restores a span an
+approved polish entry requires gone is refused and the pre-repair `-P` kept.
+If the review still FAILs,
 the refusal stands and the operator remedies it by hand or by dropping the
 offending entry; `--reuse` and `--recheck` never make that extra call.
 

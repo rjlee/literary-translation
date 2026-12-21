@@ -1607,6 +1607,49 @@ def polish_readvise(ctx, alias, alias_p, src, qfile, brief, glos):
     return 0
 
 
+def _reintroduced_polish_fixes(critique, before, after):
+    """[(pn, quoted)] for approved polish entries whose first quoted English
+    span was absent from `before` and is present again in `after`.
+
+    A change-review or regression repair may reword a flagged passage, but it
+    must not undo an approved polish fix: reverting the change simply restores
+    the span the entry was approved to remove. The same span rule the idiom
+    gate uses decides whether a span is still live.
+    """
+    out = []
+    try:
+        entries = scores._critique_entries_with_numbers(str(critique))
+    except Exception:
+        return out
+    for pn, _cat, body in entries:
+        q = re.search(r'["\u201c\u201d]([^"\u201c\u201d]+)["\u201c\u201d]', body)
+        if not q:
+            continue
+        if not scores._span_present(body, before) and scores._span_present(body, after):
+            out.append((pn, q.group(1)))
+    return out
+
+
+def _reject_polish_fix_undo(p_file, critique, before, after):
+    """Restore `before` and return True when an edit reintroduced a span that
+    an approved polish entry had removed. Shared by both repair seams
+    (regression fix-gate and change-review fix-review)."""
+    if after is None:
+        return False
+    undone = _reintroduced_polish_fixes(critique, before, after)
+    if not undone:
+        return False
+    names = ", ".join(f"P{pn} ({q[:40]!r})" for pn, q in undone)
+    print(f"polish: repair would undo approved polish fix(es) {names} "
+          f"- refused; restoring the previous -P", file=sys.stderr)
+    try:
+        p_file.write_text(before, encoding="utf-8")
+    except OSError as e:
+        print(f"polish: WARNING - could not restore {p_file} after refusing the repair "
+              f"({e}); the rejected repair is on disk", file=sys.stderr)
+    return True
+
+
 def repair_change_review(ctx, alias_p, src, qfile, brief, glos):
     """One repair pass on a -P whose change review FAILED. Returns 0/non-zero.
 
@@ -1635,8 +1678,10 @@ def repair_change_review(ctx, alias_p, src, qfile, brief, glos):
     except Exception:
         return 1
     out = t / "07_fixes" / f"{alias_p}.review-repair.md"
+    critique = t / "07_fixes" / "critique.md"
     call.run(ctx, model, "fix-review", str(out), str(src), str(p_file),
-             str(flags), str(brief), str(glos), str(qfile), purpose="repair")
+             str(flags), str(critique), str(brief), str(glos), str(qfile),
+             purpose="repair")
     if stage_text(ctx, str(out), None, str(p_file)) != 0:
         return 1
     try:
@@ -1646,6 +1691,11 @@ def repair_change_review(ctx, alias_p, src, qfile, brief, glos):
     if after == before:
         print("polish: change-review repair made no change - keeping the current -P and its flags",
               file=sys.stderr)
+        return 1
+    # The repair must not serve the change review by reverting an approved
+    # polish fix: if a quoted span that was gone before is back, restore the
+    # pre-repair text and keep the old verdicts bound to it.
+    if _reject_polish_fix_undo(p_file, critique, before, after):
         return 1
     # A staged replacement (or an unreadable post-stage file) invalidates the
     # cached verdicts and flags; clear them before the caller re-runs regression,
@@ -1684,10 +1734,22 @@ def repair_polished(ctx, alias_p, src, qfile, brief, glos):
             return 1
     except Exception:
         return 1
+    p_file = t / "05_pass2" / f"{alias_p}.md"
+    try:
+        before = p_file.read_text(encoding="utf-8")
+    except OSError:
+        before = None
     call.run(ctx, model, "fix-gate", str(t / "07_fixes" / f"{alias_p}.repair.md"),
-           src, str(t / "05_pass2" / f"{alias_p}.md"), str(flags), brief, glos,
+           src, str(p_file), str(flags), brief, glos,
            str(t / "06_qa" / "terms.txt"))
-    if stage_text(ctx, str(t / "07_fixes" / f"{alias_p}.repair.md"), None, str(t / "05_pass2" / f"{alias_p}.md")) != 0:
+    if stage_text(ctx, str(t / "07_fixes" / f"{alias_p}.repair.md"), None, str(p_file)) != 0:
+        return 1
+    try:
+        after = p_file.read_text(encoding="utf-8")
+    except OSError:
+        after = None
+    if before is not None and _reject_polish_fix_undo(
+            p_file, t / "07_fixes" / "critique.md", before, after):
         return 1
     clear_polished_verdicts(ctx, alias_p)
     return 0

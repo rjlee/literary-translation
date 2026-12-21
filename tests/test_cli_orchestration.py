@@ -2239,6 +2239,53 @@ class TestOrchestration(unittest.TestCase):
         self.assertIn("candidate polished words",
                       (text / "05_pass2" / "ds-A-P.md").read_text(encoding="utf-8"))
 
+    def test_57g_change_review_repair_cannot_undo_an_approved_polish_fix(self):
+        # A change-review repair that simply reverts to OLD wording can restore
+        # the very span an approved polish entry was written to remove (the
+        # Ribemont run: the fix-review pass reverted four approved idiom fixes
+        # and the published idiom gate then failed). Refuse the repair, keep
+        # the pre-repair -P and its verdicts.
+        text = self._fin_seed("finR6", "candidate old phrase here")
+        crit = text / "07_fixes" / "critique.md"
+        crit.write_text(
+            'P1|TOO LITERAL|"old phrase" vs « vieille expression » - flat; direction: re-solve\n',
+            encoding="utf-8")
+        self.approve("finR6", "07_fixes/critique.md")
+        RD = text / "rev"
+        RD.mkdir(parents=True, exist_ok=True)
+        for i in (1, 2, 3):
+            (RD / f"review-{i}.txt").write_text("FAIL\n", encoding="utf-8")
+        r = self.run_cli("finR6", "polish", "ds-A", env={
+            "FAKE_VERDICT": "candidate new phrase here\nFIXLOG\nP1 - re-translated\n",
+            "FAKE_REVIEW_REPAIR_TEXT": "candidate old phrase here\nFIXLOG\nC01 - reverted to the OLD wording\n",
+            "FAKE_REVIEW_DIR": str(RD)})
+        self.assertEqual(r.rc, 1, r.text)
+        self.assertIn("would undo approved polish fix", r.text)
+        p_text = (text / "05_pass2" / "ds-A-P.md").read_text(encoding="utf-8")
+        self.assertIn("candidate new phrase here", p_text)
+        self.assertNotIn("old phrase here", p_text)
+        self.assertEqual((RD / "counter").read_text(encoding="utf-8"), "3",
+                         "a refused repair must not re-buy the change-review verdicts")
+
+    def test_57h_regression_repair_cannot_undo_an_approved_polish_fix(self):
+        # The regression auto-repair (fix-gate) has the same obligation: a
+        # repair must not revert an approved polish fix back into the text.
+        text = self._fin_seed("finR7", "candidate old phrase here")
+        crit = text / "07_fixes" / "critique.md"
+        crit.write_text(
+            'P1|TOO LITERAL|"old phrase" vs « vieille expression » - flat; direction: re-solve\n',
+            encoding="utf-8")
+        self.approve("finR7", "07_fixes/critique.md")
+        r = self.run_cli("finR7", "polish", "ds-A", env={
+            "FAKE_JUDGE": "Q01|No|dropped\nQ02|Yes|ok\nS1|OK|",
+            "FAKE_VERDICT": "candidate new phrase here\nFIXLOG\nP1 - re-translated\n",
+            "FAKE_REPAIR_TEXT": "candidate old phrase here\nFIXLOG\nP1 - reverted\n"})
+        self.assertEqual(r.rc, 2, r.text)
+        self.assertIn("would undo approved polish fix", r.text)
+        p_text = (text / "05_pass2" / "ds-A-P.md").read_text(encoding="utf-8")
+        self.assertIn("candidate new phrase here", p_text)
+        self.assertNotIn("old phrase here", p_text)
+
     def test_57e_polish_content_filter_stops_without_auto_repair(self):
         text = self._fin_seed("finR4", "candidate polished text")
         r = self.run_cli("finR4", "polish", "ds-A", env={

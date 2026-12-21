@@ -510,8 +510,13 @@ polish path.
 
 **`polish`** — re-verifies the staged candidate (`05_pass2/<alias>-P.md`): the
 regression (gate + coverage + terms + fact-QA), then, on a FAIL, one auto-repair pass
-(a model re-drafts the flagged passages). A passing regression whose change review
-FAILs gets one automatic `fix-review` repair pass on the flagged spans; the result
+(a model re-drafts the flagged passages). Either repair pass (this one or the
+change-review one) refuses a repair that reintroduces a span an approved polish entry
+requires gone, restoring the previous `-P`. A passing regression whose change review
+FAILs gets one automatic `fix-review` repair pass on the flagged spans; the repair
+is given the approved polish list and must reword, not revert, any span an approved
+entry requires gone, and a repair that reintroduces such a span is refused with the
+pre-repair `-P` restored. The result
 is staged under the edit-guards and regression + change review are re-run, and the
 ordinary refusal (exit 1) applies if the review still FAILs. Exit 0 clean, 3 contested (you decide at
 approval), 2 failed (publish refuses), 1 refused before adoption (see below).

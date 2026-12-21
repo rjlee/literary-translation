@@ -261,6 +261,8 @@ class TestJudgePromptContracts(unittest.TestCase):
     def test_fix_review_prompt_asks_for_full_text_and_fixlog(self):
         text = read_prompt("fix-review.md")
         self.assertIn("CHANGE-REVIEW FLAG LIST", text)
+        self.assertIn("approved POLISH LIST", text)
+        self.assertIn("do NOT revert to that OLD wording", text)
         self.assertIn("FULL corrected translation", text)
         self.assertIn("FIXLOG", text)
         self.assertIn("Do not edit any files", text)
