@@ -58,7 +58,7 @@ FRENCH_PROMPT_SHA256 = {
     "pass1.md": "eaeaacff716fdb2744612c4c4bf789b03082fb95a2c8b3cb1aaf66886a9a2f5f",
     "passtwo.md": "913213362a56d68108f438145a6bfc649cd2b721e02de06f8330f7bb9fd8cafb",
     "ping.md": "6557fb22a717723ca03ecc3a766bbe2dad124d5e3b6b2ca86aa72c2b641fd0a3",
-    "polish-review.md": "a777186d33992bedfb65913c2d5c9ab8bb13226ee355d19cd8b0363d701a5c21",
+    "polish-review.md": "ffee7d56d3e3c1ed4347144be3ed7d98d85199b41ff401b6ead31bb86f60491f",
     "qlist.md": "62647ead031c5190ce237fdf77258ac3fd89ace4c6ed940ba8fccb68d23f92ba",
     "reader-probe.md": "60ed94518fa1c5c782a8b1b4546776bc3253f88b8da2add82278eb039107b55b",
     "reader-questions.md": "55f52431e2afc726ef6c06965afb5cdbb49318579de3af3d38d8be248d9987b5",

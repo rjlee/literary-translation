@@ -35,6 +35,11 @@ derived from [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   No/Maybe verdict, never a regression failure or auto-repair trigger, and the
   same `JUDGE_FALLBACK_MODEL` may answer once instead (with provenance).
 
+- **Change review sees the approved polish list.** `polish-review` now
+  receives `07_fixes/critique.md` as well as the change list; a change that
+  implements an approved polish entry is expected and only wording that goes
+  beyond the source and the entry is flagged (Ribemont run, 2026-12-21).
+
 - **Deterministic repair pre-check and one targeted re-ask.** Both polish
   repair seams (`fix-gate` after a failed regression, `fix-review` after a
   failed change review) now check the repaired text against the deterministic

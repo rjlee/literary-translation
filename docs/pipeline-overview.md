@@ -415,7 +415,10 @@ checks before it will trust the gate.
 
 **`polish-calib`** — diagnostic only: does the change review catch planted
 faults? It is never a gate; its verdicts are not reproducible enough to gate on.
-(The change review lists added/overcorrected/lost wording in the polish diff.
+(The change review lists added/overcorrected/lost wording in the polish diff,
+and receives the approved polish list: a change implementing an approved entry
+is expected, and only wording that goes beyond the source and that entry is
+flagged.
 A FAIL is blocking: publish refuses a -P whose change-review flags say FAIL until
 the spans are fixed and `polish --recheck` passes; PASS/CONTESTED remain notes.)
 

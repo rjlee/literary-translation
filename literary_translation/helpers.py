@@ -1399,8 +1399,10 @@ def polish_change_review(ctx, alias_p, candidate, src, qfile, brief, glos):
                 out.unlink()
             except Exception:
                 pass
+        critique = t / "07_fixes" / "critique.md"
         judge_verdict(ctx, j, "polish-review", str(out), RX_REVIEW, n_changes,
                       src, candidate, str(t / "05_pass2" / f"{alias_p}.md"), str(ch), brief,
+                      *([str(critique)] if critique.is_file() else []),
                       verdict_ids=f"change:{ch}", reasoning_effort=qa_reasoning_effort())
     out_flags.parent.mkdir(parents=True, exist_ok=True)
     rc = checks.run_scores("polish-review", ["--changes", str(ch), "--dir", str(rd), "--alias", alias_p, "--out-flags", str(out_flags)])

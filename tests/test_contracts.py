@@ -257,6 +257,8 @@ class TestJudgePromptContracts(unittest.TestCase):
         text = read_prompt("polish-review.md")
         for v in ("C<number>|OK|", "C<number>|ADDED|", "C<number>|OVERCORRECTED|", "C<number>|LOST|"):
             self.assertIn(v, text)
+        self.assertIn("APPROVED POLISH LIST", text)
+        self.assertIn("do NOT flag the entry's direction itself", text)
 
     def test_fix_review_prompt_asks_for_full_text_and_fixlog(self):
         text = read_prompt("fix-review.md")
