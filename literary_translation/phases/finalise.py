@@ -1209,8 +1209,7 @@ def polish(ctx, args):
                               call.PROVIDER_INVALID_OUTPUT_EXIT):
                     raise
             _stderr("polish: auto-repair did not apply (nothing flagged, malformed "
-                    "fixer output, would undo an approved polish fix, or the "
-                    "edit-guards rejected the repair)")
+                    "fixer output, or the edit-guards rejected the repair)")
         break
     # Bind the regression to this exact -P. A missing stamp makes publish refuse,
     # so this is not optional — refuse loudly rather than report a clean -P.

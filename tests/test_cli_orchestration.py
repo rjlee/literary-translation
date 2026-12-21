@@ -2267,9 +2267,11 @@ class TestOrchestration(unittest.TestCase):
         self.assertEqual((RD / "counter").read_text(encoding="utf-8"), "3",
                          "a refused repair must not re-buy the change-review verdicts")
 
-    def test_57h_regression_repair_cannot_undo_an_approved_polish_fix(self):
-        # The regression auto-repair (fix-gate) has the same obligation: a
-        # repair must not revert an approved polish fix back into the text.
+    def test_57h_regression_repair_may_restore_a_span_a_polish_entry_removed(self):
+        # A regression repair serves a gate flag or a binding term, which
+        # outranks an editorial polish entry: restoring the verbatim span is
+        # allowed (Ribemont: the fix-gate repair restored "measured with the
+        # sunflower standard" that polish entry P20 had reworded).
         text = self._fin_seed("finR7", "candidate old phrase here")
         crit = text / "07_fixes" / "critique.md"
         crit.write_text(
@@ -2279,12 +2281,10 @@ class TestOrchestration(unittest.TestCase):
         r = self.run_cli("finR7", "polish", "ds-A", env={
             "FAKE_JUDGE": "Q01|No|dropped\nQ02|Yes|ok\nS1|OK|",
             "FAKE_VERDICT": "candidate new phrase here\nFIXLOG\nP1 - re-translated\n",
-            "FAKE_REPAIR_TEXT": "candidate old phrase here\nFIXLOG\nP1 - reverted\n"})
-        self.assertEqual(r.rc, 2, r.text)
-        self.assertIn("would undo approved polish fix", r.text)
+            "FAKE_REPAIR_TEXT": "candidate old phrase here\nFIXLOG\nP1 - restored term\n"})
+        self.assertNotIn("would undo approved polish fix", r.text)
         p_text = (text / "05_pass2" / "ds-A-P.md").read_text(encoding="utf-8")
-        self.assertIn("candidate new phrase here", p_text)
-        self.assertNotIn("old phrase here", p_text)
+        self.assertIn("candidate old phrase here", p_text)
 
     def test_57e_polish_content_filter_stops_without_auto_repair(self):
         text = self._fin_seed("finR4", "candidate polished text")

@@ -49,11 +49,10 @@ derived from [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   an approved polish fix, or the review still FAILs, the normal refusal (exit 1
   with the remedy) stays in force. Skipped under `--reuse` and `--recheck`
   (those never buy new prose). The pass mirrors the existing one-pass
-  regression auto-repair; its FIXLOG is recorded in the progress report. Both
-  auto-repair seams (the regression `fix-gate` pass and the change-review
-  `fix-review` pass) refuse a repair that reintroduces an English span an
-  approved polish entry requires absent, restoring the pre-repair `-P` and
-  keeping its verdicts.
+  regression auto-repair; its FIXLOG is recorded in the progress report. The
+  polish-undo guard applies to the change-review `fix-review` pass only: a
+  regression `fix-gate` repair may restore a span a polish entry removed when
+  a QG/brief pin or binding term requires it (Ribemont run).
 
 - **`scores.py pins-present <text> --questions Q [--brief B]` — advisory
   pinned-rendering presence check, wired into publish.** Every rendering an

@@ -1632,8 +1632,9 @@ def _reintroduced_polish_fixes(critique, before, after):
 
 def _reject_polish_fix_undo(p_file, critique, before, after):
     """Restore `before` and return True when an edit reintroduced a span that
-    an approved polish entry had removed. Shared by both repair seams
-    (regression fix-gate and change-review fix-review)."""
+    an approved polish entry had removed. Used by the change-review repair
+    seam (fix-review); the regression repair seam is exempt because a
+    QG/brief pin or binding term outranks an editorial polish entry."""
     if after is None:
         return False
     undone = _reintroduced_polish_fixes(critique, before, after)
@@ -1735,21 +1736,15 @@ def repair_polished(ctx, alias_p, src, qfile, brief, glos):
     except Exception:
         return 1
     p_file = t / "05_pass2" / f"{alias_p}.md"
-    try:
-        before = p_file.read_text(encoding="utf-8")
-    except OSError:
-        before = None
     call.run(ctx, model, "fix-gate", str(t / "07_fixes" / f"{alias_p}.repair.md"),
            src, str(p_file), str(flags), brief, glos,
            str(t / "06_qa" / "terms.txt"))
     if stage_text(ctx, str(t / "07_fixes" / f"{alias_p}.repair.md"), None, str(p_file)) != 0:
         return 1
-    try:
-        after = p_file.read_text(encoding="utf-8")
-    except OSError:
-        after = None
-    if before is not None and _reject_polish_fix_undo(
-            p_file, t / "07_fixes" / "critique.md", before, after):
-        return 1
+    # Note: unlike the change-review repair, a regression repair is NOT refused
+    # for restoring a span an approved polish entry had removed: a QG/brief pin
+    # or binding term outranks an editorial polish entry (Ribemont run: the
+    # fix-gate repair restored the verbatim term "measured with the sunflower
+    # standard"). The change-review repair keeps that guard.
     clear_polished_verdicts(ctx, alias_p)
     return 0
