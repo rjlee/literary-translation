@@ -517,7 +517,8 @@ FAILs gets one automatic `fix-review` repair pass on the flagged spans; the repa
 is given the approved polish list and must reword, not revert, any span an approved
 entry requires gone, and a repair that reintroduces such a span is refused with the
 pre-repair `-P` restored. Both repair seams check the repaired text against the
-deterministic binding gates (terms, binding names, pinned inventions) before
+deterministic binding gates (terms, binding names, pinned inventions) and the
+text-level idiom gate before
 clearing cached verdicts; a repair that still leaves one missing is rejected and
 gets one targeted `fix-gate` re-ask naming the exact string to include. The
 result is staged under the edit-guards and regression + change review are re-run, and the

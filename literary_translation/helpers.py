@@ -1680,6 +1680,32 @@ def _deterministic_repair_misses(ctx, alias_p, text):
     for name in (scores.missing_binding_names(text, names)
                  + scores.missing_pinned(text, pinned)):
         misses.append(("NAME", name))
+    # The idiom gate is deterministic too: a repair that leaves an approved
+    # polish entry's quoted span present (or a RULED span gone) would just
+    # re-buy the regression and fail VERIFY. Only the text-related errors are
+    # actionable by the fixer; audit staleness is not a repair problem.
+    if alias_p.endswith("-P"):
+        audit = t / "07_fixes" / "idiom" / "audit.md"
+        disp = t / "07_fixes" / "idiom" / "dispositions.md"
+        if audit.is_file() and disp.is_file():
+            base = alias_p[:-2]
+            cand_file = t / "05_pass2" / f"{base}.md"
+            crit_file = t / "07_fixes" / "critique.md"
+            if cand_file.is_file() and crit_file.is_file():
+                import tempfile
+                with tempfile.TemporaryDirectory(prefix="repair-idiom-") as td:
+                    pth = Path(td) / f"{alias_p}.md"
+                    pth.write_text(text, encoding="utf-8")
+                    ierrs = scores.check_idiom_gate(
+                        str(audit), str(disp), str(crit_file),
+                        str(t / "02_brief" / "brief.md"),
+                        str(t / "06_qa" / "questions-quality.md"),
+                        str(cand_file), str(pth),
+                        str(t / "07_fixes" / f"{base}.fixlog.md"))
+                for e in ierrs:
+                    if ("still quotes a span present" in e
+                            or "span is gone from the polished text" in e):
+                        misses.append(("IDIOM", e))
     return misses
 
 
@@ -1691,6 +1717,11 @@ def _write_deterministic_flags(path, alias_p, misses):
             lines.append(f"- the binding term {value!r} is missing from the translation. "
                          f"The corrected text MUST contain the exact string {value!r} "
                          f"verbatim (no words inserted inside the term).")
+        elif kind == "IDIOM":
+            lines.append(f"- the idiom gate still reports: {value}. Reword the flagged "
+                         f"passage so the quoted span is gone from the text, without "
+                         f"dropping or altering any binding term or name (keep them "
+                         f"verbatim).")
         else:
             lines.append(f"- the binding name or pinned invention {value!r} is missing. "
                          f"The corrected text MUST contain it verbatim.")

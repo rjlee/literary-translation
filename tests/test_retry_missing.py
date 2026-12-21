@@ -358,5 +358,35 @@ class SubsetCache(unittest.TestCase):
         self.assertFalse(helpers.factqa_subset_cache_ok(f, "compare", [2]))
 
 
+class DeterministicRepairIdiom(unittest.TestCase):
+    """The deterministic repair pre-check includes text-level idiom-gate errors:
+    a repair that leaves an approved polish entry's span live (or removes a
+    RULED span) must be caught before the regression is re-bought."""
+
+    def test_live_idiom_span_is_reported_as_an_idiom_miss(self):
+        from types import SimpleNamespace
+        td = tempfile.mkdtemp()
+        try:
+            t = Path(td)
+            for d in ("07_fixes/idiom", "05_pass2", "02_brief", "06_qa"):
+                (t / d).mkdir(parents=True)
+            for rel in ("07_fixes/idiom/audit.md", "07_fixes/idiom/dispositions.md",
+                        "07_fixes/critique.md", "02_brief/brief.md",
+                        "06_qa/questions-quality.md", "05_pass2/ds-A.md"):
+                (t / rel).write_text("x\n", encoding="utf-8")
+            ctx = SimpleNamespace(t=t)
+            with mock.patch.object(helpers.scores, "check_idiom_gate",
+                                   return_value=[
+                                       "IDIOM13: P20 still quotes a span present in the polished text: 'old'",
+                                       "audit is stale: target-sha does not match the candidate",
+                                   ]):
+                misses = helpers._deterministic_repair_misses(ctx, "ds-A-P", "new text")
+            self.assertEqual(misses, [("IDIOM",
+                "IDIOM13: P20 still quotes a span present in the polished text: 'old'")])
+        finally:
+            import shutil
+            shutil.rmtree(td, ignore_errors=True)
+
+
 if __name__ == "__main__":
     unittest.main()
