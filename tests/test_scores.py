@@ -3190,6 +3190,23 @@ class TestCheckFixlog(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(open(self.out, encoding="utf-8").read(), "Text.\n")
 
+    def test_nofix_commentary_heading_leaked_into_text_fails(self):
+        # Ribemont 2026-12-21: a fix-gate repair wrote "## NO-FIX — Flag 1"
+        # and its explanation (quoting the binding term) into the text before
+        # FIXLOG; staged, it put commentary in the -P and made the deterministic
+        # term check pass on the quote inside the note.
+        r = self.run_it('Text.\n\n## NO-FIX — Flag 1\n\nFlag 1: "term" — already present.\n\n'
+                        'FIXLOG\nP1 - x\nP2 - y\nP3 - z\n')
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("leaked into the text", r.stdout)
+        self.assertFalse(os.path.exists(self.out))
+
+    def test_nofix_note_without_a_heading_is_rejected_too(self):
+        r = self.run_it('Text.\nNO-FIX: the passage already says it.\n'
+                        'FIXLOG\nP1 - NO-FIX: already fine\nP2 - y\nP3 - z\n')
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("NO-FIX commentary leaked", r.stdout)
+
     def test_keeps_prose_that_starts_with_bold(self):
         # a bold lead-in that is not the output naming itself must survive
         r = self.run_it('**Odile** stepped down.\nFIXLOG\nP1 - x\nP2 - y\nP3 - z\n')

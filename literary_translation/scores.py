@@ -5302,6 +5302,17 @@ def cmd_check_fixlog(argv):
             errs.append(f"FIXLOG header leaked into the text at line {i}")
         if PENTRY_RE.match(line.strip()):
             errs.append(f"P-number line leaked into the text at line {i}: {line.strip()[:60]!r}")
+        # Model commentary must never be staged as translation. A fixer that
+        # argues with a flag writes its NO-FIX note under a markdown heading
+        # (Ribemont 2026-12-21: "## NO-FIX — Flag 1" landed in the -P, and the
+        # quoted binding term inside the note fooled the deterministic check).
+        # Target prose never uses markdown headings; a NO-FIX note belongs only
+        # in the FIXLOG section after the FIXLOG line.
+        sline = line.strip()
+        if re.match(r"^#{1,6}\s+\S", sline):
+            errs.append(f"markdown heading leaked into the text at line {i}: {sline[:60]!r}")
+        if re.search(r"\bNO-FIX\b", line):
+            errs.append(f"NO-FIX commentary leaked into the text at line {i}: {sline[:60]!r}")
     text = "\n".join(text_lines) + "\n"
     if not text.strip() and not errs:
         errs.append("the translation text is empty")

@@ -171,6 +171,17 @@ derived from [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Model commentary can no longer be staged into the translation text
+  (Ribemont-Dessaignes run, 2026-12-21).** A `fix-gate` repair replied with a
+  full translation followed by a `## NO-FIX — Flag 1` section (quoting the
+  missing binding term) before its FIXLOG; `check-fixlog` passed it, staged the
+  note into the `-P`, and the quoted term inside the note made the deterministic
+  term pre-check pass. `check-fixlog` now rejects any markdown heading line or
+  `NO-FIX` note in the text section before the FIXLOG (the translation text is
+  prose only; a NO-FIX belongs in the FIXLOG section), and the `fix-gate` prompt
+  now tells the fixer to state NO-FIX only in the FIXLOG entry, never under a
+  heading in the text.
+
 - **Full-auto `run` no longer auto-approves a polish list that fails
   check-critique (Ribemont-Dessaignes run, 2026-12-16).** The critique phase
   warns on format problems (the manual operator reviews the list), but `run`
