@@ -187,6 +187,29 @@ def call_with_fallback(ctx, model, prompt, outfile, *attachments,
         return 0
 
 
+def _retry_sleep_seconds(name, default=15):
+    """Seconds to wait before the next attempt, from the ``name`` env knob.
+
+    A malformed value must not crash the retry sequence: the failed attempt has
+    already spent a model call, and the operator should get a verdict path, not
+    a ValueError traceback. Warn and fall back to the default, the way
+    qa_reasoning_effort treats an invalid level. JUDGE_RETRY_SLEEP is an
+    allowlisted env-file knob; MODEL_RETRY_SLEEP is reachable via shell export.
+    """
+    raw = os.environ.get(name, "")
+    if not raw.strip():
+        return default
+    try:
+        seconds = int(raw)
+    except ValueError:
+        seconds = -1
+    if seconds < 0:
+        print(f"{name}='{raw}' is not a whole number of seconds - sleeping {default}s "
+              f"instead", file=sys.stderr)
+        return default
+    return seconds
+
+
 def judge_call(ctx, judge, prompt, outfile, *attachments, reasoning_effort=None, purpose=None,
                prefer_fallback=False):
     """judge_call <judge> <prompt> <outfile> [attachments...]
@@ -278,7 +301,7 @@ def judge_call(ctx, judge, prompt, outfile, *attachments, reasoning_effort=None,
             print(f"judge_call: {judge} attempt {try_} failed", file=sys.stderr)
             if try_ < 2:
                 import time
-                time.sleep(int(os.environ.get("JUDGE_RETRY_SLEEP", "15")))
+                time.sleep(_retry_sleep_seconds("JUDGE_RETRY_SLEEP"))
     return 1
 
 
@@ -363,7 +386,7 @@ def model_call(ctx, model, prompt, outfile, *attachments, reasoning_effort=None,
             print(f"model_call: {model} attempt {try_} failed for {prompt}", file=sys.stderr)
             if try_ < 3:
                 import time
-                time.sleep(int(os.environ.get("MODEL_RETRY_SLEEP", "15")))
+                time.sleep(_retry_sleep_seconds("MODEL_RETRY_SLEEP"))
     return 1
 
 
@@ -1405,11 +1428,24 @@ def polish_change_review(ctx, alias_p, candidate, src, qfile, brief, glos):
     rd = t / "05_pass2" / "_jury" / "review"
     rd.mkdir(parents=True, exist_ok=True)
     out_flags = t / "07_fixes" / "_hot" / f"{alias_p}.review-flags.md"
-    checks.run_scores("changed-spans", [candidate, str(t / "05_pass2" / f"{alias_p}.md"), str(ch)])
+    rc = checks.run_scores("changed-spans", [candidate, str(t / "05_pass2" / f"{alias_p}.md"), str(ch)])
+    if rc != 0:
+        # Fail closed: without a computed span set there is no evidence of what
+        # the fixer touched, and reading the failure as "no changed spans" would
+        # unlink the review flags and leave publish accepting the -P unreviewed.
+        # The same command aborts the phase in produce; polish refuses the same
+        # way, and any previous flags stay untouched.
+        print(f"polish: changed-spans failed (rc={rc}) - refusing to read the "
+              f"change review for {Path(candidate).name} as clean", file=sys.stderr)
+        raise SystemExit(rc)
     try:
         text = ch.read_text(encoding="utf-8")
-    except Exception:
-        text = ""
+    except Exception as e:
+        # changed-spans exited 0 but the span file cannot be read: a gate that
+        # cannot be verified is a closed gate, never an open one.
+        print(f"polish: cannot read the changed spans in {ch.name} ({e}) - "
+              f"refusing to read the change review as clean", file=sys.stderr)
+        raise SystemExit(1)
     n_changes = len(re.findall(r"^C\d+", text, re.M))
     if n_changes == 0:
         out_flags.unlink(missing_ok=True)
@@ -1565,8 +1601,10 @@ def polish_regression(ctx, alias_p, candidate, src, qfile, brief, glos):
                                         str(t / "05_pass2" / f"{alias_p}.md"), src, qfile, brief, glos,
                                         reasoning_effort=qa_reasoning_effort())
             rc = verify_polished(ctx, alias_p, qfile)
-    # The change review is advisory only: its verdicts are recorded in the
-    # report but never change the exit code (the shell runs it with `|| true`).
+    # The change review's VERDICTS are advisory: they are recorded in the
+    # report but never change the regression exit code. A review that cannot
+    # run at all (a changed-spans or span-read failure) is different: it
+    # refuses loudly instead of reading as clean (see polish_change_review).
     if rc != 2:
         polish_change_review(ctx, alias_p, candidate, src, qfile, brief, glos)
     return rc

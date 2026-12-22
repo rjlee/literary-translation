@@ -1,5 +1,8 @@
 """Partial-retry helpers: an incomplete verdict/answer file is repaired by
 asking only for the missing IDs, not by re-buying the whole sheet."""
+import contextlib
+import io
+import os
 import sys
 import tempfile
 import unittest
@@ -386,6 +389,51 @@ class DeterministicRepairIdiom(unittest.TestCase):
         finally:
             import shutil
             shutil.rmtree(td, ignore_errors=True)
+
+
+class TestRetrySleepKnob(unittest.TestCase):
+    """A malformed retry-sleep knob warns and falls back to the default; it must
+    never crash the retry sequence with a ValueError traceback after the spend
+    (review finding F2)."""
+
+    def _sleep_for(self, name, value):
+        env = dict(os.environ)
+        env.pop(name, None)
+        if value is not None:
+            env[name] = value
+        err = io.StringIO()
+        with mock.patch.dict(os.environ, env, clear=True), contextlib.redirect_stderr(err):
+            return helpers._retry_sleep_seconds(name), err.getvalue()
+
+    def test_garbage_warns_and_uses_default(self):
+        s, err = self._sleep_for("JUDGE_RETRY_SLEEP", "abc")
+        self.assertEqual(s, 15)
+        self.assertIn("JUDGE_RETRY_SLEEP", err)
+
+    def test_unset_uses_default_silently(self):
+        s, err = self._sleep_for("JUDGE_RETRY_SLEEP", None)
+        self.assertEqual(s, 15)
+        self.assertEqual(err, "")
+
+    def test_empty_value_uses_default_silently(self):
+        s, err = self._sleep_for("MODEL_RETRY_SLEEP", "")
+        self.assertEqual(s, 15)
+        self.assertEqual(err, "")
+
+    def test_zero_is_a_valid_fast_retry(self):
+        s, err = self._sleep_for("JUDGE_RETRY_SLEEP", "0")
+        self.assertEqual(s, 0)
+        self.assertEqual(err, "")
+
+    def test_negative_warns_and_uses_default(self):
+        s, err = self._sleep_for("MODEL_RETRY_SLEEP", "-5")
+        self.assertEqual(s, 15)
+        self.assertIn("MODEL_RETRY_SLEEP", err)
+
+    def test_whitespace_padded_number_parses(self):
+        s, err = self._sleep_for("JUDGE_RETRY_SLEEP", " 7 ")
+        self.assertEqual(s, 7)
+        self.assertEqual(err, "")
 
 
 if __name__ == "__main__":

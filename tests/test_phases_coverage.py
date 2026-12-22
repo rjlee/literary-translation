@@ -148,6 +148,103 @@ class TestSeedBehavior(_Tmp):
         (fm / "ds-A-P.md").write_text("changed\n", encoding="utf-8")
         self.assertEqual(self._run(phases.authoring_extra.seed, ["ds-A"]), 1)
 
+    def _seed_ready_tree(self):
+        fm = self.t / "05_pass2"
+        fm.mkdir(parents=True, exist_ok=True)
+        (fm / "ds-A.md").write_text("candidate\n", encoding="utf-8")
+        (fm / "ds-A-P.md").write_text("candidate\n", encoding="utf-8")
+        for d in ("_jury/gate", "_jury/align"):
+            (fm / d).mkdir(parents=True, exist_ok=True)
+        (self.t / "06_qa" / "factqa").mkdir(parents=True, exist_ok=True)
+
+    def test_incomplete_regression_never_stamps_the_seed(self):
+        # A non-verdict outcome (an infrastructure failure inside the regression,
+        # e.g. the changed-spans computation raising SystemExit) is not an
+        # approval signal: the seed must refuse instead of registering an
+        # unjudged text as the approved artefact.
+        self._seed_ready_tree()
+        out = []
+        with mock.patch.object(phases.authoring_extra.approvals, "require_approved"), \
+                mock.patch.object(helpers, "factqa_guard", return_value=0), \
+                mock.patch.object(helpers, "polish_regression",
+                                  side_effect=SystemExit(1)), \
+                mock.patch.object(deps, "dep_paths") as dp:
+            rc = self._run(phases.authoring_extra.seed, ["ds-A"], stdout_ref=out)
+        self.assertEqual(rc, 1)
+        self.assertIn("did not complete", out[0])
+        dp.assert_not_called()
+        self.assertFalse((self.t / ".deps" / "polish.json").exists())
+
+    def test_regression_failure_keeps_its_message_and_writes_no_stamp(self):
+        self._seed_ready_tree()
+        out = []
+        with mock.patch.object(phases.authoring_extra.approvals, "require_approved"), \
+                mock.patch.object(helpers, "factqa_guard", return_value=0), \
+                mock.patch.object(helpers, "polish_regression", return_value=2), \
+                mock.patch.object(deps, "dep_paths") as dp:
+            rc = self._run(phases.authoring_extra.seed, ["ds-A"], stdout_ref=out)
+        self.assertEqual(rc, 2)
+        self.assertIn("fails the regression", out[0])
+        dp.assert_not_called()
+
+
+class TestCritiqueZeroRunConfig(unittest.TestCase):
+    """CRITIC_RUNS=0 keeps its documented meaning (no primary critic; CRITIC2
+    answers alone), but a one-critic panel with CRITIC_RUNS=0 leaves nobody to
+    run: the phase must name the configuration gap instead of blaming a
+    provider failure that never happened."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+        self.addCleanup(self._tmp.cleanup)
+        self.slug = "critgap-fixture"
+        self.t = self.root / "texts" / self.slug
+        (self.t / "00_source").mkdir(parents=True)
+        (self.t / "00_source" / "source.txt").write_text("source text\n", encoding="utf-8")
+        (self.t / "05_pass2").mkdir(parents=True)
+        (self.t / "05_pass2" / "ds-A.md").write_text("candidate\n", encoding="utf-8")
+
+    def _resolve(self, critics):
+        with contextlib.redirect_stderr(io.StringIO()):
+            return roster_mod.resolve_roster({
+                "PRODUCERS": "example/alpha-flash",
+                "JUDGES": "example/golf-flash example/delta-flash",
+                "CRITICS": critics,
+                "CRITIC_RUNS": "0",
+            })
+
+    def _ctx(self, roster):
+        return SimpleNamespace(t=self.t, root=self.root, textslug=self.slug,
+                               roster=roster,
+                               src_file=lambda: self.t / "00_source" / "source.txt")
+
+    def test_zero_runs_single_critic_names_the_configuration_gap(self):
+        ctx = self._ctx(self._resolve("example/charlie-flash"))
+        err = io.StringIO()
+        with mock.patch.object(phases.finalise.approvals, "require_approved"), \
+                mock.patch.object(helpers, "model_call") as mc, \
+                contextlib.redirect_stderr(err):
+            with self.assertRaises(SystemExit) as cm:
+                phases.finalise.critique(ctx, ["ds-A"])
+        self.assertEqual(cm.exception.code, 1)
+        self.assertIn("CRITIC_RUNS=0", err.getvalue())
+        self.assertNotIn("every critic run failed", err.getvalue())
+        mc.assert_not_called()
+
+    def test_secondary_attempted_but_failed_keeps_the_provider_message(self):
+        ctx = self._ctx(self._resolve("example/charlie-flash example/delta2-flash"))
+        err = io.StringIO()
+        with mock.patch.object(phases.finalise.approvals, "require_approved"), \
+                mock.patch.object(helpers, "model_call", return_value=1) as mc, \
+                contextlib.redirect_stderr(err):
+            with self.assertRaises(SystemExit) as cm:
+                phases.finalise.critique(ctx, ["ds-A"])
+        self.assertEqual(cm.exception.code, 1)
+        self.assertIn("every critic run failed", err.getvalue())
+        self.assertNotIn("CRITIC_RUNS=0", err.getvalue())
+        self.assertEqual(mc.call_count, 1, "only the secondary critic runs at CRITIC_RUNS=0")
+
 
 class TestVoiceDiagnoseBehavior(_Tmp):
     def test_refuses_without_alias(self):

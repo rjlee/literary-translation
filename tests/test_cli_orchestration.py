@@ -5423,12 +5423,21 @@ class TestOrchestration(unittest.TestCase):
     # 115 -- the tree guard excludes only the phase's own output file ───────
 
     def test_115_tree_guard_exact_match(self):
-        from literary_translation.call import _line_path
-        self.assertEqual(_line_path(" M texts/foo/bar.md"), ["texts/foo/bar.md"])
-        self.assertEqual(_line_path(" ?? texts/foo/bars.md"), ["texts/foo/bars.md"])
-        self.assertNotIn("texts/foo/bars.md", _line_path(" M texts/foo/bar.md"))
-        self.assertEqual(_line_path("R  texts/foo/bar.md -> texts/foo/baz.md"),
-                         ["texts/foo/bar.md", "texts/foo/baz.md"])
+        # NUL-separated porcelain (-z): exact match, not substring; the phase's
+        # own output is excluded, including when its path carries characters
+        # plain porcelain would quote (accents, spaces, quotes).
+        from literary_translation.call import _porcelain_status_lines
+        lines = _porcelain_status_lines(" M texts/foo/bar.md\0?? texts/foo/bars.md\0",
+                                        "texts/foo/bars.md")
+        self.assertEqual(lines, [" M texts/foo/bar.md"])
+        # an accented French slug: quoted under plain porcelain, verbatim under -z
+        lines = _porcelain_status_lines("?? texts/l\u2019ombre/x.md\0?? texts/autre.md\0",
+                                        "texts/l\u2019ombre/x.md")
+        self.assertEqual(lines, ["?? texts/autre.md"])
+        # a rename touching the output is excluded on either side
+        lines = _porcelain_status_lines("R  texts/foo/new.md\0texts/foo/old.md\0?? keep.md\0",
+                                        "texts/foo/old.md")
+        self.assertEqual(lines, ["?? keep.md"])
 
     # 116 -- a judge that hits its budget is not retried with the same budget ─
 

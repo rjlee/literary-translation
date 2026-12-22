@@ -414,7 +414,14 @@ def critique(ctx, args):
             if runs:
                 deps.dep_record_required(ctx, "critique", *critique_inputs, *runs)
     if len(runs) < 1:
-        _stderr("critique: every critic run failed (provider/content filter?)")
+        if ctx.roster.critique_runs < 1 and not ctx.roster.critic2:
+            # CRITIC_RUNS=0 with no secondary critic is a configuration gap,
+            # not a provider failure: name it instead of blaming the engine.
+            _stderr("critique: CRITIC_RUNS=0 and no secondary critic configured "
+                    "(CRITIC2) - no critic ran at all; set CRITIC_RUNS>=1 or "
+                    "configure CRITIC2")
+        else:
+            _stderr("critique: every critic run failed (provider/content filter?)")
         raise SystemExit(1)
     # Shape check per run (quote must exist in the candidate, French cited, P1..Pn).
     for r in runs:
@@ -842,9 +849,12 @@ def _polish_recheck(ctx, alias, p, src, qfile, brief, glos):
     elif rc == 3:
         print("CONTESTED: a lone dissent or split fact-QA remains (see the report).")
         print(f"the operator decides at approval: approve 05_pass2/{p}.md  then  publish {alias}")
-    else:
+    elif rc == 2:
         _stderr("polish: regression FAILED - publish will refuse. Fix the flagged "
                 "passages, then re-run 'polish --recheck' (it verifies the -P as-is).")
+    else:
+        _stderr(f"polish --recheck: the regression check did not complete (rc={rc}); "
+                "publish will refuse - see the error above for the failing step")
     return rc
 
 
@@ -1225,6 +1235,14 @@ def polish(ctx, args):
                         "approved polish fix, deterministic flags still unresolved, "
                         "or the edit-guards rejected the repair); the dissent stands")
             break
+        if rc not in (0, 2, 3):
+            # Not a verdict: the regression check itself could not complete (an
+            # infrastructure failure such as the changed-spans computation). A
+            # repair pass has nothing flagged to fix and would spend a call on
+            # a phantom failure; refuse instead and leave the stamp unbound.
+            _stderr(f"polish: the regression check did not complete (rc={rc}); "
+                    "publish will refuse - see the error above for the failing step")
+            break
         if repaired == 0:
             print("polish: regression FAIL - one auto-repair pass")
             try:
@@ -1299,8 +1317,11 @@ def polish(ctx, args):
     elif rc == 3:
         print("CONTESTED: a lone dissent or split fact-QA remains (see the report).")
         print(f"the operator decides at approval: approve 05_pass2/{p}.md  then  publish {alias}")
-    else:
+    elif rc == 2:
         _stderr("polish: regression FAILED - publish will refuse. Fix the flagged passages and re-run polish.")
+    else:
+        _stderr(f"polish: the regression check did not complete (rc={rc}); "
+                "publish will refuse - see the error above for the failing step")
     return rc
 
 

@@ -322,7 +322,16 @@ def resolve_roster(env=None) -> Roster:
             waive_or_refuse(f"judges '{seen[bm]}' and '{b}' are the same model ({bm}); the panel needs distinct models")
         seen[bm] = b
 
-    r.critique_runs = int(get("CRITIC_RUNS") or "1")
+    raw_runs = (get("CRITIC_RUNS") or "").strip()
+    try:
+        runs = int(raw_runs) if raw_runs else 1
+    except ValueError:
+        runs = None
+    if runs is None or runs < 0:
+        print(f"CRITIC_RUNS must be a whole number >= 0 (got '{raw_runs}'; 0 runs no "
+              "primary critic and lets CRITIC2 answer alone)", file=sys.stderr)
+        raise SystemExit(2)
+    r.critique_runs = runs
 
     # non-primary slots
     r.alt_model = utility

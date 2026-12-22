@@ -227,6 +227,79 @@ class TestPerCallEnv(unittest.TestCase):
                     call.run(ctx, "local/example-model", "brief", "out/slow.md")
         self.assertEqual(ctx_err.exception.code, 124)
 
+    def test_stop_engine_bounded_when_the_pipe_survives_the_kill(self):
+        """A grandchild holding the stderr pipe must not hang the stop.
+
+        After the SIGKILL escalation the drain is bounded: if EOF never comes
+        (a surviving pipe-holder), the killed child is reaped with a bounded
+        wait and the stop returns instead of hanging the phase (finding F4).
+        """
+        import subprocess
+        import time
+
+        class StubbornProc:
+            def __init__(self):
+                self.kills = 0
+                self.waits = 0
+                self.communicates = 0
+
+            def send_signal(self, sig):
+                pass
+
+            def kill(self):
+                self.kills += 1
+
+            def communicate(self, timeout=None):
+                self.communicates += 1
+                raise subprocess.TimeoutExpired(cmd="stubborn", timeout=timeout)
+
+            def wait(self, timeout=None):
+                self.waits += 1
+                return 0
+
+        p = StubbornProc()
+        started = time.monotonic()
+        with mock.patch.object(call, "KILL_GRACE_S", 0.2):
+            err = call._stop_engine(p)
+        self.assertEqual(err, "")
+        self.assertEqual(p.communicates, 2, "the post-kill drain was not attempted")
+        self.assertEqual(p.kills, 1)
+        self.assertEqual(p.waits, 1, "the killed child was not reaped")
+        self.assertLess(time.monotonic() - started, 3)
+
+    @unittest.skipUnless(hasattr(os, "fork"), "needs fork(2)")
+    def test_budget_expiry_survives_a_grandchild_holding_stderr(self):
+        """End to end: an engine that ignores SIGTERM and leaves a forked
+        grandchild holding the stderr pipe blocks EOF on the pipes. The stop
+        must stay bounded (finding F4); the old bare communicate() waited for
+        an EOF that never came."""
+        import shlex
+        import subprocess
+        import time
+        script = (
+            "import os, signal, time\n"
+            "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+            "pid = os.fork()\n"
+            "if pid == 0:\n"
+            "    time.sleep(30)\n"
+            "    os._exit(0)\n"
+            "time.sleep(60)\n"
+        )
+        ctx = SimpleNamespace(root=self.tmp)
+        with mock.patch.dict(os.environ, {
+            "LT_OPENCODE_CMD": f"{shlex.quote(sys.executable)} -c {shlex.quote(script)}",
+            "LT_TIMEOUT": "2",
+        }):
+            with mock.patch.object(call, "_POLL_SLICE_S", 1):
+                with mock.patch.object(call, "KILL_GRACE_S", 1):
+                    started = time.monotonic()
+                    with self.assertRaises(SystemExit) as ctx_err:
+                        call.run(ctx, "local/example-model", "brief", "out/orphan.md")
+                    elapsed = time.monotonic() - started
+        self.assertEqual(ctx_err.exception.code, 124)
+        self.assertLess(elapsed, 12,
+                        "the stop waited on a pipe held by a surviving grandchild")
+
     def test_quota_refusal_stops_at_once_instead_of_waiting_out_the_budget(self):
         """A 402 must not sit in the engine's retry loop until the budget dies.
 

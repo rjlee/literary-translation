@@ -416,6 +416,13 @@ def seed(ctx, args):
     if rc == 2:
         print("seed refused: the seeded text fails the regression (see 09_final/polish-report.md)")
         raise SystemExit(2)
+    if rc not in (0, 3):
+        # Not a verdict: the regression check itself could not complete (an
+        # infrastructure failure such as the changed-spans computation). An
+        # unjudged text must never be registered as the approved artefact.
+        print(f"seed refused: the regression check did not complete (rc={rc}); "
+              "the seed is not approved - see the error above for the failing step")
+        raise SystemExit(rc)
     pdsts = helpers.polish_dep_paths(ctx, f"{alias}-P", str(cand), str(src),
                                      str(brief), str(glos))
     try:

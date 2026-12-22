@@ -91,6 +91,7 @@ def engine_argv_prefix():
 
 def _stop_engine(proc):
     """TERM, then KILL after the grace period. -> the engine's stderr."""
+    err = ""
     try:
         proc.send_signal(signal.SIGTERM)
     except Exception:
@@ -102,7 +103,19 @@ def _stop_engine(proc):
         _, err = proc.communicate(timeout=KILL_GRACE_S)
     except subprocess.TimeoutExpired:
         proc.kill()
-        _, err = proc.communicate()
+        # Bound the post-kill drain too: a grandchild that inherited the
+        # stderr pipe survives the kill and blocks EOF, and an unbounded
+        # communicate() would then hang the phase until a human intervenes.
+        # Second timeout (or a refused second drain): reap the killed child
+        # with a bounded wait and report what was captured - an incomplete
+        # tail beats a hung phase.
+        try:
+            _, err = proc.communicate(timeout=KILL_GRACE_S)
+        except Exception:
+            try:
+                proc.wait(timeout=KILL_GRACE_S)
+            except Exception:
+                pass
     return err or ""
 
 
@@ -418,29 +431,49 @@ def _reasoning_effort_content(model, effort):
     })
 
 
-def _line_path(line):
-    """The path(s) in a porcelain line (rename: both sides). Exact, not substring."""
-    # Porcelain: [XY]<space><path> — keep the original 3-char status prefix.
-    if len(line) < 3:
-        return []
-    path = line[3:].strip()
-    if " -> " in path:
-        return [p.strip() for p in path.split(" -> ", 1)]
-    return [path]
+def _porcelain_status_lines(stdout, out_rel):
+    """NUL-separated `git status --porcelain -z` stdout -> porcelain-style lines.
+
+    ``-z`` emits every path verbatim: no C-quoting of spaces, quotes, control
+    characters or non-ASCII bytes (plain porcelain octal-escapes those by
+    default, so an accented slug like texts/l'ombre/... never matched out_rel
+    and the guard fired on every call). Rename/copy entries carry two paths
+    (new, then old); the pair is kept or dropped together, matching either side
+    against out_rel. Exact match, not substring.
+    """
+    lines = []
+    fields = stdout.split("\0")
+    i = 0
+    while i < len(fields):
+        entry = fields[i]
+        i += 1
+        if not entry.strip():
+            continue
+        status, path = entry[:2], entry[3:].strip()
+        if entry.startswith(("R", "C")) and i < len(fields):
+            # rename/copy: the next field is the pre-rename path
+            old = fields[i].strip()
+            i += 1
+            if path == out_rel or old == out_rel:
+                continue
+            lines.append(f"{status} {path}")
+        else:
+            if path == out_rel:
+                continue
+            lines.append(entry)
+    return lines
 
 
 def _snapshot_tree(root, out_rel):
-    """Best-effort git status, minus any line for the phase's own output file."""
+    """Best-effort git status, minus any entry for the phase's own output file."""
     try:
         proc = subprocess.run(
-            ["git", "-C", str(root), "status", "--porcelain", "--untracked-files=all"],
+            ["git", "-C", str(root), "status", "--porcelain", "--untracked-files=all", "-z"],
             capture_output=True, text=True, encoding="utf-8", errors="replace",
         )
         if proc.returncode != 0:
             return None
-        lines = [l for l in proc.stdout.splitlines()
-                 if l.strip() and out_rel not in _line_path(l)]
-        return lines
+        return _porcelain_status_lines(proc.stdout, out_rel)
     except Exception:
         return None
 

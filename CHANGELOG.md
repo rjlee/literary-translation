@@ -247,6 +247,30 @@ derived from [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Five robustness fixes from an independent code review (2026-12-22).**
+  The polish change review discarded the `changed-spans` exit code, so a failed
+  span computation read as "no changed spans": the review flags were unlinked
+  and publish accepted the `-P` without any change review. It now refuses the
+  phase on a non-zero rc - the policy produce already applied to the same
+  command - and leaves previous flags untouched. The seed path, which used to
+  stamp any result that was not a regression FAIL, likewise refuses an
+  incomplete regression instead of registering an unjudged text. The retry-sleep knobs
+  (`JUDGE_RETRY_SLEEP`, `MODEL_RETRY_SLEEP`) parsed with bare `int()` and
+  crashed the retry sequence with a traceback after the spend; a malformed
+  value now warns and falls back to the documented default, mirroring the QA
+  reasoning-effort knob. The working-tree guard compared raw porcelain lines,
+  but plain porcelain octal-escapes paths with non-ASCII bytes, so an accented
+  French slug never matched the output-file exclusion and the guard warned on
+  every call; it now reads `git status --porcelain -z`, which emits paths
+  verbatim. Engine termination could hang indefinitely when a killed engine
+  left a grandchild holding the stderr pipe: the post-kill drain is now
+  bounded and the dead child is reaped. `CRITIC_RUNS` accepted any integer -
+  garbage crashed with a ValueError traceback and a negative count silently
+  emptied the primary-critic loop; values now validate against the documented
+  meaning (a whole number >= 0, where 0 keeps its secondary-critic-only
+  passthrough), and a zero-run configuration with no CRITIC2 refusal names the
+  configuration instead of blaming the provider.
+
 - **A stale audit tag can no longer claim a finding it does not quote
   (Ribemont-Dessaignes run, 2026-12-21).** The dispositions matcher treated an
   `[audit: IDIOMnn]` tag on a polish entry as authoritative without checking
