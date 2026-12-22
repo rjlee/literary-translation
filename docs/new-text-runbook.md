@@ -463,6 +463,11 @@ the -P should be verified as-is, `--recheck` is the answer, never `--reuse`.
   any time: all read-only; `check` is the before-rank gate in one command. `review
   --next` additionally prints the state-driven "what to run next" suggestion at
   the end of the report.
+- **Keep numbered rulings and bridge-table rows consistent.** The same kept word
+  can appear in both, and each feeds a different screen family (waiver vs
+  deferral): when they state opposite gloss policies the row is silently
+  reclassified downstream. Reconcile the brief before revising a published
+  text.
 
 ## 8. What a run actually costs
 
