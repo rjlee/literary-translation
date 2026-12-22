@@ -202,6 +202,12 @@ critique/polish evidence instead of re-buying it; canary is skipped once produce
 is current, and the reader question/probe caches are keyed to the target and
 question set.
 
+Stale evidence gets an explicit remedy, never a waiver: the reader question set
+is stamped against the source and brief and redrafted automatically when either
+changes (`READ_REGEN=1` forces a fresh draft), while a shadow that is stale or
+was drafted under a different model is refused at publish until it is redrafted
+with `SHADOW_REGEN=1`. Both knobs buy a fresh draft; neither opens a gate.
+
 ```bash
 literary-translation <slug> run                # full-auto: publish at the end (judgment stops waived, noted)
 literary-translation <slug> run --gated        # keep the approval stops and hand off the publish command
