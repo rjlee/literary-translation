@@ -213,7 +213,7 @@ Input: --source/--in <file>  run straight from a source text file (no texts/<slu
        file flow, or with <slug> <phase>).
        Location flags apply to every phase except health (repo-global).
 
-Phases (see README "Runbook mechanics" for checkpoints between them):
+Phases (see README "How to use — via the CLI" for checkpoints between them):
 {_phase_list_block()}
 
 Source language: --language/--lang <code> (or SOURCE_LANG in texts/<slug>/.env).

@@ -397,8 +397,8 @@ texts/                 not shipped (gitignored) — private per-text artefacts; 
   triggers the phase that wrote it, per each phase's rule).
 - **Nested phases**: `digest` → `brief`, `canary` → `pass1/pass2/gate/mutate`,
   `rank` → `gate`/`factqa-all`/`pick`, `publish` → `read --gate`;
-  `run` → `prep`/`sweep`/`canary`/`produce`/`gate`/`mutate`/`rank`/`critique`/
-  `polish`/`foreword`/`shadow`/`publish`.
+  `run` → `prep`/`sweep`/`canary`/`produce`/`gate`/`mutate`/`rank`/
+  `idiom-audit`/`critique`/`polish`/`foreword`/`shadow`/`publish`.
 
 `scores.py` is part of this repository and not a read-only import: changes to the
 deterministic check suite land with their golden tests updated in the same
