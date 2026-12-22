@@ -3121,6 +3121,34 @@ def mark_row_waives_gloss(note):
     return bool(NO_GLOSS_RE.search(note or ""))
 
 
+# A MARK note can also defer the kept word's sense to its surroundings instead of
+# refusing a gloss outright ("the paradise context carries it", "source apposition
+# carries it", "context supplies the sense"). Deferral is not permission to demand
+# the definition: the decision does not oblige the text to convey the sense, so a
+# question demanding it is answerable only if the translator happened to gloss it.
+# Verne 2026-12-22: the houris row deferred ("the paradise context carries it"),
+# the drafter asked who they were, and the probe honestly answered NOT TOLD at
+# publish. A deferred row is curated, not forbidden: only the outright
+# definitional interrogative below is dropped - a question asking what the scene
+# establishes around the kept word survives, because such a question naturally
+# restates the obligation's own words and a content-only screen would gut it.
+# The window is deliberately loose: a factual statement whose verb merely
+# follows the carrier noun ("the context in which she carries her daïré") can
+# match too. Over-matching screens a row that perhaps need not be screened, and
+# every drop prints its reason, so the error stays visible to the operator; the
+# reverse miss would silently weaken the gate. Lean toward the visible over-block.
+CONTEXT_CARRIER_RE = re.compile(
+    r"\b(?:context|apposition|description|surroundings?)\b[^.|]*?"
+    r"\b(?:carr(?:y|ies|ied)|suppl(?:y|ies|ied))\b", re.I)
+
+DEFINITION_STEM_RE = re.compile(r"^(?:what|who)\s+(?:is|are)\b")
+
+
+def mark_row_defers_gloss(note):
+    """True when a MARK decision entrusts the kept word's sense to context."""
+    return bool(CONTEXT_CARRIER_RE.search(note or ""))
+
+
 # Single quotes must not be elision apostrophes: "l'U.S. Air-Forces" is not a
 # quotation, and reading it as one reported the French source as a pinned
 # English rendering.
@@ -3665,15 +3693,26 @@ def cmd_reader_obligations(argv):
     ap = argparse.ArgumentParser(prog="scores.py reader-obligations")
     ap.add_argument("brief")
     a = ap.parse_args(argv)
-    rows = [(src, infer) for src, note, infer in mark_rows(a.brief)
-            if infer and infer not in ("-", "\u2014")
-            and not mark_row_waives_gloss(note)]
+    rows = []
+    for src, note, infer in mark_rows(a.brief):
+        if not infer or infer in ("-", "\u2014"):
+            continue
+        if mark_row_waives_gloss(note):
+            continue
+        rows.append((src, infer, mark_row_defers_gloss(note)))
     if not rows:
         return 0
     print("# Reader obligations from MARK decisions")
     print("# A kept French word must still leave the reader understanding this.")
-    for src, infer in rows:
-        print(f"- {src}: {infer}")
+    if any(framed for _src, _infer, framed in rows):
+        print("# A (context-borne) obligation rides on the scene: ask what the English")
+        print("# establishes around the kept word, never what the word itself means.")
+    for src, infer, framed in rows:
+        if framed:
+            print(f"- {src}: {infer} (context-borne: the English conveys this "
+                  f"sense through the scene; never ask what the kept word means)")
+        else:
+            print(f"- {src}: {infer}")
     return 0
 
 
@@ -6549,13 +6588,16 @@ def waived_gloss_reader_questions(questions_path, brief_path):
     explaining the kept foreign word (reader-obligations waives its INFER for
     the same reason). A generated question that still asks what that word means
     is unanswerable by design and would fail the reader gate at publish (the
-    Ribemont `rue du Dome` question did exactly that). Detect it from the
-    brief and the question text, not from a model's opinion.
+    Ribemont `rue du Dome` question did exactly that). A row that defers the
+    sense to the scene ("the paradise context carries it", Verne 2026-12-22)
+    does not oblige the text to convey it either, so a definition-demanding
+    question is flagged the same way - the two reasons are reported distinctly.
+    Detect it from the brief and the question text, not from a model's opinion.
     """
     qs = parse_reader_questions(questions_path)
     waived = []
     for src, note, infer in mark_rows(brief_path):
-        if not mark_row_waives_gloss(note):
+        if not (mark_row_waives_gloss(note) or mark_row_defers_gloss(note)):
             continue
         spans = re.findall(r"`([^`]+)`", src) or [src]
         lit_words = set()
@@ -6565,22 +6607,28 @@ def waived_gloss_reader_questions(questions_path, brief_path):
         infer_words = {w for w in _reader_q_words(infer)
                        if len(w) >= 4 and w not in _READER_Q_STOP}
         if lit_words and infer_words:
-            waived.append((src.strip(), lit_words, infer_words))
+            waived.append((src.strip(), lit_words, infer_words,
+                           mark_row_waives_gloss(note)))
     out = []
     for n in sorted(qs):
         q, must, _keys = qs[n]
         hay = set(_reader_q_words(q)) | set(_reader_q_words(must))
         must_words = set(_reader_q_words(must))
-        for src, lit_words, infer_words in waived:
+        for src, lit_words, infer_words, waives in waived:
             if not (lit_words & hay):
                 continue
+            if not waives and not DEFINITION_STEM_RE.match(_reader_q_fold(q)):
+                continue  # deferred row: only definitional interrogatives drop
             overlap = {w for w in infer_words
                        if any(w == mw or (min(len(w), len(mw)) >= 4
                                           and (w.startswith(mw) or mw.startswith(w)))
                               for mw in must_words)}
             if len(overlap) >= min(2, len(infer_words)):
-                out.append((n, f"demands a gloss the brief's MARK decision waives "
-                               f"({src!r}): {', '.join(sorted(overlap))}"))
+                why = (f"demands a gloss the brief's MARK decision waives ({src!r})"
+                       if waives else
+                       f"demands the meaning of a term the MARK decision defers "
+                       f"to context ({src!r})")
+                out.append((n, f"{why}: {', '.join(sorted(overlap))}"))
                 break
     return out
 

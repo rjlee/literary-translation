@@ -1308,6 +1308,26 @@ class TestMarkInfer(unittest.TestCase):
             "Italicise doutare; source apposition carries it"))
         self.assertFalse(scores.mark_row_waives_gloss(""))
 
+    def test_deferral_is_detected_separately_from_waiver(self):
+        # "context carries"-style notes defer the kept word's sense to the scene
+        # instead of refusing a gloss. They are a separate family: the refusal
+        # wording keeps its exact behaviour, the deferral wording is curated
+        # more gently downstream (only definitional interrogatives drop).
+        self.assertTrue(scores.mark_row_defers_gloss(
+            "Italicise houris at first use; the paradise context carries it."))
+        self.assertTrue(scores.mark_row_defers_gloss(
+            "Italicise doutare; source apposition carries it"))
+        self.assertTrue(scores.mark_row_defers_gloss(
+            "Italicise almées; context supplies the sense"))
+        self.assertFalse(scores.mark_row_defers_gloss("Keep gypsies; no fair gloss"))
+        self.assertFalse(scores.mark_row_defers_gloss(""))
+        self.assertFalse(scores.mark_row_defers_gloss("Keep Italian; gloss if useful"))
+        # The waiver matcher stays refusal-only: a deferral note never waives.
+        self.assertFalse(scores.mark_row_waives_gloss(
+            "Italicise houris at first use; the paradise context carries it."))
+        # A note stating a fact about the context is not a deferral either.
+        self.assertFalse(scores.mark_row_defers_gloss("context = the narrator's rank"))
+
     def test_obligations_waive_a_no_gloss_row(self):
         # A MARK row whose decision says "no gloss" has waived its INFER: the
         # brief forbids the text conveying it, so no reader question may demand
@@ -4506,8 +4526,13 @@ class TestDropWaivedQuestions(unittest.TestCase):
 
     def test_flags_only_waived_gloss_demands(self):
         bad = scores.waived_gloss_reader_questions(self.q, self.brief)
-        self.assertEqual([n for n, _ in bad], [1, 4, 5])
+        # RQ3 (doutare, "apposition carries it") is a deferred row: the decision
+        # entrusts the sense to the apposition, so a definitional demand on the
+        # kept word is flagged too - with a distinct reason.
+        self.assertEqual([n for n, _ in bad], [1, 3, 4, 5])
         self.assertIn("waives", bad[0][1])
+        rq3 = next(why for n, why in bad if n == 3)
+        self.assertIn("defers to context", rq3)
 
     def test_mention_alone_is_not_a_waived_gloss_demand(self):
         # RQ2 names the waived literal but asks an answerable fact (the zones),
@@ -4515,16 +4540,57 @@ class TestDropWaivedQuestions(unittest.TestCase):
         bad = scores.waived_gloss_reader_questions(self.q, self.brief)
         self.assertNotIn(2, [n for n, _ in bad])
 
+    def setUp_verne(self):
+        self.verne_brief = tmpfile(self.d, "verne-brief.md",
+                                   "# Brief\n\n## Appendix A - reader-bridge "
+                                   "decisions\n\n| FR item | DECISION | NOTE | INFER |\n"
+                                   "|---|---|---|---|\n"
+                                   "| « les houris du ciel de Mahomet » | MARK | Italicise "
+                                   "houris at first use; the paradise context carries it. | "
+                                   "Beautiful maidens of Mahomet's paradise, a simile for "
+                                   "graceful ascent. |\n")
+
+    def test_verne_houris_regression_is_dropped(self):
+        # The exact shape that refused publication on Verne 2026-12-22: a deferred
+        # MARK row ("the paradise context carries it") and a question demanding
+        # the kept word's definition from the translation alone.
+        self.setUp_verne()
+        q = tmpfile(self.d, "verne-q.md",
+                    "RQ1|Q: Who are the houris they would be joining?|"
+                    "MUST SAY: the beautiful maidens of Mahomet's paradise|"
+                    "KEY: maiden, paradise, leap, ascent\n")
+        bad = scores.waived_gloss_reader_questions(q, self.verne_brief)
+        self.assertEqual([n for n, _ in bad], [1])
+        self.assertIn("defers to context", bad[0][1])
+
+    def test_deferred_row_still_asks_scene_facts(self):
+        # Curation is not suppression: questions about what the scene establishes
+        # around the kept word - phrased without the definitional copula - survive
+        # even when they touch the term or its sense.
+        self.setUp_verne()
+        q = tmpfile(self.d, "verne-q2.md",
+                    "RQ1|Q: What do the houris remind the narrator of?|"
+                    "MUST SAY: heavenly beauties of Mahomet's heaven|"
+                    "KEY: heavenly, beauties\n"
+                    "RQ2|Q: Which dancers did Michel Strogoff recognise at once?|"
+                    "MUST SAY: another group of a very different race|"
+                    "KEY: recognised, race\n")
+        bad = scores.waived_gloss_reader_questions(q, self.verne_brief)
+        self.assertEqual(bad, [])
+
     def test_command_drops_and_renumbers(self):
         r = run_scores("drop-waived-questions", self.q, "--brief", self.brief)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("dropped RQ1", r.stdout)
+        self.assertIn("dropped RQ3", r.stdout)
         self.assertIn("dropped RQ4", r.stdout)
         self.assertIn("dropped RQ5", r.stdout)
+        # the operator-facing reasons distinguish the two families
+        self.assertIn("MARK decision waives", r.stdout)
+        self.assertIn("defers to context", r.stdout)
         after = scores.parse_reader_questions(self.q)
-        self.assertEqual(sorted(after), [1, 2])
+        self.assertEqual(sorted(after), [1])
         self.assertIn("vanilla zone", after[1][1])
-        self.assertIn("lute", after[2][1])
         r2 = run_scores("drop-waived-questions", self.q, "--brief", self.brief)
         self.assertEqual(r2.returncode, 0, r2.stderr)
         self.assertNotIn("dropped", r2.stdout)

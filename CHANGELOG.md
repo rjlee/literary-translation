@@ -7,6 +7,23 @@ derived from [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **The reader-gate screen covers deferred MARK rows too (Verne run,
+  2026-12-22).** A reader-bridge row whose note entrusts the kept foreign word's
+  sense to the scene ("the paradise context carries it", "source apposition
+  carries it") is neither a refusal ("no gloss") nor a licence: the decision does
+  not oblige the text to convey the word's definition, so a definitional demand
+  on the kept word is unanswerable by design. On the Verne run this exact shape
+  (RQ9 "Who are the houris…?" against « les houris du ciel de Mahomet ») refused
+  publish at the reader gate; a fresh draw dodged it only by luck. A new
+  `mark_row_defers_gloss` predicate is a separate family from the waiver matcher
+  (whose behaviour stays byte-for-byte identical); `drop-waived-questions` drops
+  definitional interrogatives on deferred rows under a distinct reason
+  ("defers to context") while scene-grounded questions survive the curation; and
+  obligations derived from deferred rows are printed "(context-borne)" so the
+  drafter asks what the English establishes around the kept word, never what the
+  word itself means. Pinned expectations updated (the doutare fixture now flags),
+  regression goldens added for tonight's exact failure, suite fully mocked/offline.
+
 - **A lone-dissent change review gets one targeted auto-repair pass
   (Ribemont-Dessaignes run, 2026-12-21).** A change review recording a single
   dissenting judge (CONTESTED — e.g. the "randy dogs" span read as an addition
