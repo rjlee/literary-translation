@@ -446,11 +446,28 @@ class TestIdiomDispositions(unittest.TestCase):
         disp = scores.compute_idiom_dispositions(self.rows(), critique, "", "")
         self.assertEqual([x for x in disp if x[0] == 1], [(1, "FIXED", "P1")])
 
-    def test_an_audit_tag_is_authoritative(self):
+    def test_a_corroborated_audit_tag_closes_its_finding(self):
+        critique = tmpfile(tempfile.mkdtemp(), "c.md",
+                           'P4|UNIDIOMATIC COLLOCATION|"formed a continuous chain" vs « chaîne continue » - x [audit: IDIOM02]\n')
+        disp = scores.compute_idiom_dispositions(self.rows(), critique, "", "")
+        self.assertEqual([x for x in disp if x[0] == 2], [(2, "FIXED", "P4")])
+
+    def test_a_bare_audit_tag_cannot_claim_a_finding_it_does_not_quote(self):
+        # A renumbered audit leaves stale [audit: IDIOMnn] tags behind. The tag
+        # must not outrank the entry's own quote, or a false closure hides a
+        # genuine finding (2026-12-21 RD incident: IDIOM13 mapped onto an
+        # unrelated entry whose quote had vanished from the text).
         critique = tmpfile(tempfile.mkdtemp(), "c.md",
                            'P4|UNIDIOMATIC COLLOCATION|"something else entirely" vs « autre » - x [audit: IDIOM02]\n')
         disp = scores.compute_idiom_dispositions(self.rows(), critique, "", "")
-        self.assertEqual([x for x in disp if x[0] == 2], [(2, "FIXED", "P4")])
+        self.assertEqual([x for x in disp if x[0] == 2], [(2, "OPEN", "")])
+
+    def test_a_stale_tag_falls_through_to_the_entry_that_quotes_the_span(self):
+        critique = tmpfile(tempfile.mkdtemp(), "c.md",
+                           'P4|UNIDIOMATIC COLLOCATION|"something else entirely" vs « autre » - x [audit: IDIOM02]\n'
+                           'P5|UNIDIOMATIC COLLOCATION|"formed a continuous chain" vs « chaîne continue » - x\n')
+        disp = scores.compute_idiom_dispositions(self.rows(), critique, "", "")
+        self.assertEqual([x for x in disp if x[0] == 2], [(2, "FIXED", "P5")])
 
 
 class TestIdiomGate(unittest.TestCase):
@@ -519,7 +536,7 @@ class TestIdiomGate(unittest.TestCase):
         open(self.pol, "w", encoding="utf-8").write(self.CAND)
         r = self.gate()
         self.assertEqual(r.returncode, 2)
-        self.assertIn("still quotes a span present", r.stdout + r.stderr)
+        self.assertIn("audited span survives", r.stdout + r.stderr)
 
     def test_an_inflection_only_fix_counts_as_fixed(self):
         # The idiom fix is often just the natural inflection: "cinched their

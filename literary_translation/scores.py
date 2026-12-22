@@ -1926,8 +1926,7 @@ def _span_present(body, text):
 
     Whole words, not substrings: an idiom fix often changes only an inflection
     ("their waist" -> "their waists"), and a substring test reads the corrected
-    plural as still containing the fault. That turned a correct fix into
-    "still quotes a span present in the polished text" and failed a clean run.
+    plural as still containing the fault, failing a clean run.
     """
     q = re.search(r'["\u201c\u201d]([^"\u201c\u201d]+)["\u201c\u201d]', body)
     if not q:
@@ -3969,9 +3968,10 @@ def compute_idiom_dispositions(audit_rows, critique, brief, questions):
     """Map every audit finding to FIXED|Pn, RULED|Qn/Rn, or OPEN.
 
     Deterministic; no model judgement. A QG or brief pin outranks a polish
-    entry (the pin is the approved requirement). An entry that explicitly
-    carries the audit id is authoritative; otherwise the first quoted English
-    span in any entry is matched to the finding.
+    entry (the pin is the approved requirement). An audit tag claims its
+    finding only when the entry's quoted span also names it: a stale tag
+    left by a renumbered audit must not close a finding it does not address.
+    Otherwise the first quoted English span in any entry is matched.
     """
     qg = qg_pinned_literals(read(questions)) if questions else []
     pins = _idiom_pin_lines(brief) if brief else []
@@ -3987,7 +3987,8 @@ def compute_idiom_dispositions(audit_rows, critique, brief, questions):
             out.append((n, "RULED", f"R{hit[0]}"))
             continue
         tagged = next((pn for pn, _cat, body in entries
-                       if n in [int(x) for x in IDIOM_TAG_RE.findall(body)]), None)
+                       if n in [int(x) for x in IDIOM_TAG_RE.findall(body)]
+                       and _entry_matches_span(body, span)), None)
         if tagged is not None:
             out.append((n, "FIXED", f"P{tagged}"))
             continue
@@ -4251,9 +4252,11 @@ def check_idiom_gate(audit, dispositions, critique, brief, questions, candidate,
         if pn not in entries:
             errs.append(f"IDIOM{n:02d}: FIXED by {target}, but that entry is not in the critique")
             continue
-        if _span_present(entries[pn][1], pol):
-            errs.append(f"IDIOM{n:02d}: {target} still quotes a span present in the polished "
-                        f"text: {span[:60]!r}")
+        # Verify the finding's own span, not the entry's quote: when a mapping
+        # is wrong the wrong string gets checked and the gate passes vacuously.
+        if _idiom_audit_span_ok(span, pol):
+            errs.append(f"IDIOM{n:02d}: FIXED by {target} but the audited span survives "
+                        f"in the polished text: {span[:60]!r}")
         if pn not in pnums:
             errs.append(f"IDIOM{n:02d}: {target} has no FIXLOG entry")
     # An audit tag on a P entry must name a real finding.

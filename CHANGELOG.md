@@ -214,6 +214,23 @@ derived from [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **A stale audit tag can no longer claim a finding it does not quote
+  (Ribemont-Dessaignes run, 2026-12-21).** The dispositions matcher treated an
+  `[audit: IDIOMnn]` tag on a polish entry as authoritative without checking
+  the entry's own quoted span, and the idiom gate verified a FIXED finding
+  against the target entry's quote rather than the audited span. A renumbered
+  audit therefore left yesterday's tags free to remap findings onto unrelated
+  entries: in the RD redo, IDIOM13 («les marches de l'escalier», genuinely
+  unfixed) mapped onto P20 — whose different quote had vanished from the text —
+  so both the link and the gate reported a false closure while the phrase
+  survived. An audit tag now claims its finding only when the entry's quoted
+  span also names it (the machine-appended entries built from audit rows always
+  do), otherwise content matching decides; the gate checks the finding's own
+  span against the polished text, and the deterministic repair pre-check keys
+  on the new message. A finding whose only "closer" was a mis-tagged entry
+  now surfaces as OPEN, where the existing machinery demands a real fix or an
+  approved pin.
+
 - **Reader questions that demand a gloss the brief's MARK decision waives are
   dropped before the probe (Ribemont-Dessaignes run, 2026-12-21).** `publish`
   refused at the reader gate because a generated question asked what "rue du

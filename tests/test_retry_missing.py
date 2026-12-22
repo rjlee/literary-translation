@@ -377,12 +377,12 @@ class DeterministicRepairIdiom(unittest.TestCase):
             ctx = SimpleNamespace(t=t)
             with mock.patch.object(helpers.scores, "check_idiom_gate",
                                    return_value=[
-                                       "IDIOM13: P20 still quotes a span present in the polished text: 'old'",
+                                       "IDIOM13: P20 FIXED but the audited span survives in the polished text: 'old'",
                                        "audit is stale: target-sha does not match the candidate",
                                    ]):
                 misses = helpers._deterministic_repair_misses(ctx, "ds-A-P", "new text")
             self.assertEqual(misses, [("IDIOM",
-                "IDIOM13: P20 still quotes a span present in the polished text: 'old'")])
+                "IDIOM13: P20 FIXED but the audited span survives in the polished text: 'old'")])
         finally:
             import shutil
             shutil.rmtree(td, ignore_errors=True)

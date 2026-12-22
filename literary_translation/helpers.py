@@ -1731,7 +1731,7 @@ def _deterministic_repair_misses(ctx, alias_p, text):
                         str(cand_file), str(pth),
                         str(t / "07_fixes" / f"{base}.fixlog.md"))
                 for e in ierrs:
-                    if ("still quotes a span present" in e
+                    if ("audited span survives" in e
                             or "span is gone from the polished text" in e):
                         misses.append(("IDIOM", e))
     return misses
