@@ -7,6 +7,22 @@ derived from [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **One typographic convention for source terms: italics, never guillemets
+  (Verne run, 2026-12-22).** The foreword prompt taught the model to set a
+  French term in « ... », while the published target set kept terms in
+  *italics*: one package, two conventions for the same mark-up. Worse, the old
+  foreword cited « barbares » - a word the translation renders "barbarians"
+  and never keeps - so the paratext quoted a phrase the reader would never meet
+  in the prose. prompts/foreword.md now instructs that a source term appears in
+  *italics*, as the translation itself sets it; check-foreword's failure hint
+  follows (the guillemet suggestion replaced by the italics rule); the
+  French-render pin for foreword.md is regenerated (accepted prompt change);
+  contract tests pin the convention and the absence of guillemets in the
+  prompt. The Verne redo's foreword was re-run through the producing phase
+  (regeneration path, not a hand edit); approving the new draft stays a user
+  checkpoint recorded in the ledger.
+
+
 - **The reader-gate screen covers deferred MARK rows too (Verne run,
   2026-12-22).** A reader-bridge row whose note entrusts the kept foreign word's
   sense to the scene ("the paradise context carries it", "source apposition

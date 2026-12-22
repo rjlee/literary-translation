@@ -803,6 +803,10 @@ class TestForewordContract(unittest.TestCase):
         self.assertIn("double quotation marks", text)
         self.assertIn("word for word", text)
         self.assertIn("em dash", text)
+        # One typographic convention for source terms: italics, never guillemets.
+        # The published target sets them in *italics*; the foreword must match.
+        self.assertIn("*italics*", text)
+        self.assertNotIn("\u00ab", text)
 
     def test_phase_exists_and_is_a_checkpoint(self):
         authoring = (PHASES / "authoring.py").read_text(encoding="utf-8")

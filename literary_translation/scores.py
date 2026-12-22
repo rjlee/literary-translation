@@ -6092,9 +6092,10 @@ def cmd_check_foreword(argv):
     Every English phrase the translator's foreword puts in double quotation marks
     must be the approved translation's own wording. A first draft quoted
     "Tartar manners" while the text reads "Tartar customs" (Q22's pin), so the
-    reader was sent after a phrase the translation never uses. French terms in
-    guillemets are quotations of the source, not of the translation, and are not
-    checked; emphasis markup is presentation and folds away before comparison."""
+    reader was sent after a phrase the translation never uses. Source terms are
+    set in *italics*, mirroring the translation's own presentation; « ... »
+    spans quote the source, not the translation, and are not checked; emphasis
+    markup is presentation and folds away before comparison."""
     ap = argparse.ArgumentParser(prog="scores.py check-foreword")
     ap.add_argument("foreword")
     ap.add_argument("text")
@@ -6128,7 +6129,7 @@ def cmd_check_foreword(argv):
         print("check-foreword FAIL:")
         for m in missing:
             print(f"  - quoted phrase not found in the translation: \"{m}\"")
-        print("  - quote the translation's own wording, or put a French term in \u00ab ... \u00bb")
+        print("  - quote the translation's own wording, or set a source-language term in *italics*")
         sys.exit(1)
     print(f"foreword OK: {len(spans)} quoted phrase(s) match the translation")
     sys.exit(0)
